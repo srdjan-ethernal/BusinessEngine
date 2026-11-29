@@ -7,7 +7,7 @@ The first server release adds persistent projects, authoritative stage progress,
 ## Editions
 
 - [Public browser demo](https://srdjan-ethernal.github.io/BusinessEngine/): a static GitHub Pages site. Projects and progress use that browser's `localStorage` and do not sync between devices.
-- [Private server edition](https://forge-business-engine.spryhippo8.chatgpt.site): the existing owner-private Site. Signed-in users have separate persisted workspaces in D1. Access remains controlled by the Site's audience settings.
+- [Private server edition](https://forge-business-engine.srdjan149404.chatgpt.site): the existing owner-private Site. Signed-in users have separate persisted workspaces in D1. Access remains controlled by the Site's audience settings.
 - **Local server:** Node.js 24 or newer with SQLite, running as a single-user development workspace on `127.0.0.1`.
 
 The [marketing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) presents the workflow. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes product hypotheses, proposed milestones and an illustrative development budget. Its figures are planning examples, not commercial traction or an active fundraising offer.
