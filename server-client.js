@@ -1,0 +1,84 @@
+(function () {
+  'use strict';
+
+  const configured = typeof window.BUSINESS_ENGINE_API === 'string' && window.BUSINESS_ENGINE_API.length > 0;
+  const base = configured ? window.BUSINESS_ENGINE_API.replace(/\/$/, '') : '';
+  const evaluations = new Map();
+  const pendingEvaluations = new Map();
+
+  async function request(path, options = {}) {
+    if (!configured) throw new Error('The server workspace is not configured.');
+    if (!base.startsWith('/') || base.startsWith('//')) throw new Error('The API must use this website’s own origin.');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60000);
+    try {
+      const response = await fetch(base + path, {
+        method: options.method || 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: options.body === undefined ? {Accept: 'application/json'} : {Accept: 'application/json', 'Content-Type': 'application/json'},
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        signal: controller.signal
+      });
+      let data;
+      try { data = await response.json(); } catch (_) { throw new Error('The server returned an unexpected response. Your local copy is preserved.'); }
+      if (!response.ok) {
+        const description = typeof data.error === 'string' ? data.error : data.error?.message || data.message;
+        const error = new Error(description || (response.status === 401 ? 'Sign in to open this server workspace.' : 'The server could not complete that action.'));
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    } catch (error) {
+      if (error.name === 'AbortError') throw new Error('The server took too long to respond. Your local copy is preserved; try again.');
+      if (error instanceof TypeError) throw new Error('The server is unreachable. Your local copy is preserved; check the connection and try again.');
+      throw error;
+    } finally { clearTimeout(timeout); }
+  }
+
+  async function workspace() {
+    const result = await request('/workspace');
+    if (!Array.isArray(result.businesses)) throw new Error('The saved workspace could not be read. No local data was replaced.');
+    return result;
+  }
+
+  async function bootstrap(businesses) {
+    const config = await request('/config');
+    if (config.mode !== 'server') throw new Error('The server workspace is not available.');
+    let result = await workspace();
+    if (!result.businesses.length && businesses.length) {
+      try { await request('/import', {method: 'POST', body: {businesses}}); }
+      catch (error) { if (error.status !== 409) throw error; }
+      result = await workspace();
+    }
+    return {...result, config};
+  }
+
+  function evaluationKey(business, stage, ideaId) { return `${business.id}:${business.revision}:${stage}:${ideaId}`; }
+  function savedEvaluation(business, stage, ideaId) { return evaluations.get(evaluationKey(business, stage, ideaId)); }
+  async function loadEvaluation(business, stage, ideaId) {
+    const key = evaluationKey(business, stage, ideaId);
+    if (evaluations.has(key)) return evaluations.get(key);
+    if (pendingEvaluations.has(key)) return pendingEvaluations.get(key);
+    const promise = request(`/businesses/${encodeURIComponent(business.id)}/evaluations/${stage}/${ideaId}`).then(result => {
+      if (!Array.isArray(result.ratings) || !result.ratings.length) throw new Error('No saved agent evaluations are available for this idea.');
+      const agentDefinitions = new Map((window.AGENTS || []).map(agent => [agent.id, agent]));
+      result.ratings = result.ratings.map(rating => ({...agentDefinitions.get(rating.id || rating.agentId), ...rating, id: rating.id || rating.agentId}));
+      evaluations.set(key, result);
+      return result;
+    }).finally(() => pendingEvaluations.delete(key));
+    pendingEvaluations.set(key, promise);
+    return promise;
+  }
+
+  window.BusinessServer = {
+    configured, bootstrap, workspace, savedEvaluation, loadEvaluation,
+    save(record) {
+      return record.revision === undefined
+        ? request('/businesses', {method: 'POST', body: {record}})
+        : request(`/businesses/${encodeURIComponent(record.id)}`, {method: 'PUT', body: {record, expectedRevision: record.revision}});
+    },
+    stage(id, stage, action) { return request(`/businesses/${encodeURIComponent(id)}/stages/${stage}/${action}`, {method: 'POST', body: {}}); },
+    launch(id) { return request(`/businesses/${encodeURIComponent(id)}/launch`, {method: 'POST', body: {}}); }
+  };
+})();

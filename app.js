@@ -51,6 +51,8 @@ const LEGACY_DEMO_BUSINESSES = [
 const LEGACY_COPY={"Robotika i automatizacija": "Robotics and automation", "E-commerce i dropshipping": "E-commerce and dropshipping", "Industrijska proizvodnja": "Industrial manufacturing", "Logistika i skladi\u0161tenje": "Logistics and warehousing", "Zdravstvena tehnologija": "Healthcare technology", "Druga industrija": "Other industry", "Srbija i DACH": "Serbia and DACH", "Novi biznis u pripremi.": "New business in preparation.", "Unesite parametre i pokrenite evaluaciju.": "Enter your parameters and start the evaluation.", "Sa\u010duvan projekat iz prethodne verzije.": "Saved project from the previous version.", "Biznis u pripremi.": "Business in preparation.", "Pratite prodaju, tro\u0161kove i prve kupce.": "Track sales, costs and your first customers.", "Demo poslovanje pokrenuto": "Demo business launched", "Validacija je zavr\u0161ena. Operativna zarada po\u010dinje od 0 \u20ac.": "Validation is complete. Operating revenue starts at \u20ac0.", "Validacija zavr\u0161ena. Spremno za demo poslovanje.": "Validation complete. Ready to launch the demo business.", "EU i Srbija": "EU and Serbia", "Maj": "May", "Avg": "Aug", "Okt": "Oct"};
 const STORAGE='forge-businesses-v2';
 const LEGACY_STORAGE='forge-business-engine-v1';
+const serverConfigured=Boolean(window.BUSINESS_ENGINE_API&&window.BusinessServer);
+let serverReady=!serverConfigured,serverBusy=false,serverSyncing=false,serverFailure='',serverEvaluationError=null;
 function today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Belgrade',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
 function freshMeta(){return {kind:'custom',status:'planning',startedOn:null,preparedOn:today(),earned:0,profit:0,orders:0,customers:0,monthlyRevenue:[],description:'New business in preparation.',nextAction:'Enter your parameters and start the evaluation.',activity:[],assets:[]};}
 function freshState(){return {version:1,id:'business-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),params:{...DEFAULT_PARAMS,name:'',advantages:'',linkedin:'',website:'',notes:''},created:false,activeStep:0,phases:PHASES.map(()=>({status:'idle',started:0,elapsed:0})),savedAt:0,meta:freshMeta()};}
@@ -100,11 +102,11 @@ function registerBusiness(){if(!portfolio.businesses.some(b=>b.id===state.id))po
 function selectBusiness(id){const b=portfolio.businesses.find(b=>b.id===id);if(!b)return false;state=b;portfolio.activeId=id;showAll=false;showEliminated=false;persist();return true;}
 function openBusiness(id){if(selectBusiness(id))routeTo('business/'+encodeURIComponent(id));}
 function newBusiness(){state=freshState();portfolio.activeId=null;portfolio.draft=state;persist();if(route==='project'&&!location.hash.includes('/'))render();else routeTo('project');}
-function launchBusiness(){if(!state.phases.every(p=>p.status==='complete')){toast('Complete all four validation stages first.');return;}if(state.meta.startedOn)return;state.meta.startedOn=today();state.meta.status='active';state.meta.nextAction='Track sales, costs and your first customers.';state.meta.activity.unshift({date:today(),label:'Demo business launched',description:'Validation is complete. Operating revenue starts at €0.'});persist();render();toast('Demo business launched.');}
+function launchBusiness(){if(serverConfigured){if(!state.phases.every(p=>p.status==='complete')){toast('Complete all four validation stages first.');return;}return serverMutation(()=>window.BusinessServer.launch(state.id),'Business launch saved on the server.');}if(!state.phases.every(p=>p.status==='complete')){toast('Complete all four validation stages first.');return;}if(state.meta.startedOn)return;state.meta.startedOn=today();state.meta.status='active';state.meta.nextAction='Track sales, costs and your first customers.';state.meta.activity.unshift({date:today(),label:'Demo business launched',description:'Validation is complete. Operating revenue starts at €0.'});persist();render();toast('Demo business launched.');}
 function businessHandlers(){return {openBusiness,newBusiness,openStep,results:()=>routeTo('results'),back:()=>routeTo('businesses'),launch:launchBusiness};}
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3500);}
 function elapsed(p){return p.elapsed+(p.status==='running'?Math.max(0,Date.now()-p.started):0);}
-function progress(i){return state.phases[i].status==='complete'?100:Math.min(100,Math.floor(elapsed(state.phases[i])/PHASES[i].demo*100));}
+function progress(i){return state.phases[i].status==='complete'?100:Math.min(serverConfigured?99:100,Math.floor(elapsed(state.phases[i])/PHASES[i].demo*100));}
 function available(step){return step===0||state.created&&(step===1||state.phases[step-2].status==='complete');}
 function completedCount(){return state.phases.filter(p=>p.status==='complete').length;}
 function completedIds(){return state.phases.flatMap((p,i)=>p.status==='complete'?[i+1]:[]);}
@@ -131,7 +133,7 @@ function setup(){return `<button class="button ghost wizard-back" id="wizard-bac
 function readForm(){const f=$('#project-form');if(!f.reportValidity())return null;const d=Object.fromEntries(new FormData(f));d.capital=Number(d.capital);d.roi=Number(d.roi);for(const key of ['name','region','advantages'])if(!d[key].trim()){toast('Complete all required fields.');return null;}return d;}
 function sameParams(a,b){return Object.keys(DEFAULT_PARAMS).every(k=>String(a[k])===String(b[k]));}
 function commitForm(start){const params=readForm();if(!params)return;if(!sameParams(params,state.params)&&state.phases.some(p=>p.status!=='idle')){showDialog(`<div class="dialog-kicker">PARAMETER CHANGES</div><h2>Restart the evaluation?</h2><p class="dialog-text">Changed inputs affect all ideas and results. Saving new parameters resets the four demo stages for this project.</p><div class="dialog-actions"><button class="button secondary" id="cancel-reset">Cancel</button><button class="button primary" id="confirm-reset">Save and reset</button></div>`);$('#cancel-reset').onclick=()=>$('#detail-dialog').close();$('#confirm-reset').onclick=()=>{$('#detail-dialog').close();applyParams(params,start,true);};return;}applyParams(params,start,false);}
-function applyParams(params,start,reset){state.params=params;if(reset){state.phases=freshState().phases;if(!state.meta.startedOn)state.meta.status='planning';}registerBusiness();if(start){state.created=true;state.activeStep=1;}persist();if(start&&location.hash!=='#project/'+state.id)routeTo('project');else render();toast(start?'Your business is ready for Product Market Fit.':storageOK?'Your draft is saved in My business.':'Saving is unavailable. Export your project before closing.');}
+function applyParams(params,start,reset){if(serverConfigured)return saveServerParams(params,start);state.params=params;if(reset){state.phases=freshState().phases;if(!state.meta.startedOn)state.meta.status='planning';}registerBusiness();if(start){state.created=true;state.activeStep=1;}persist();if(start&&location.hash!=='#project/'+state.id)routeTo('project');else render();toast(start?'Your business is ready for Product Market Fit.':storageOK?'Your draft is saved in My business.':'Saving is unavailable. Export your project before closing.');}
 const names=['Cobot palletizing','Vision QC platform','Robot-as-a-Service','AMR warehouse logistics','Robotic welding','Automated packaging','Robot cell servicing','Digital twin','Order picking robot','Cobot operator training','Modular grippers','Predictive maintenance','Robotic sorting','Laboratory automation','Mobile inspection'];
 const segments=['for small businesses','for the food sector','for the automotive industry','for distribution centers','for the metal industry','for the electronics industry','for the pharmaceutical sector'];
 function hash(s){let n=0;for(const c of s)n=(n*31+c.charCodeAt(0))>>>0;return n;}
@@ -141,22 +143,22 @@ function ideaContext(){
  if(kind==='affiliate')return {kind,names:['Home office guide','Ergonomic chair comparisons','Headphone reviews','Smart home guide','Laptop accessory recommendations','Monitor comparisons','Travel accessory guide','Photography equipment reviews','Kitchen equipment recommendations','Fitness device guide','E-reader comparisons','Gaming equipment recommendations','Office lighting reviews','Hobby equipment guide','Household tool comparisons'],segments:['for beginners','for small budgets','for advanced users','for remote work','for freelancers','for small teams','for shoppers in DACH'],prices:[12,18,8,15,6,20,5,24,7,10,6,16,5,9,8],icp:['Buying guide reader','Comparison shopper','Newsletter subscriber','Search visitor'],model:'Affiliate commission',problem:'Shoppers struggle to choose between competing products. The idea adds value through clear content and help with buying decisions.',solution:'A content website with comparisons, reviews and demo affiliate recommendations. There is no active affiliate account or confirmed commission revenue.',channels:'Organic search, a newsletter and social media. Catalog: guides, comparisons and reviews.',plan:'The founder selects a niche, the editor prepares content, marketing tracks traffic and the analyst checks demo conversions. Demo timeline: research in 2 weeks, initial content in 4 weeks, audience testing in 4 weeks.'};
  return {kind,names,segments,prices:[18500,4200,12500,28000,35000,16000,2900,6400,22000,1200,3400,4800,19000,25000,7800],icp:['Operations director','Quality manager','Production director','Logistics manager'],model:'B2B sales + service',problem:'Manufacturers struggle with repetitive tasks, workforce availability and consistent quality.',solution:'A modular robotic solution with sensors, integration and training. A pilot cell with performance monitoring and a service package.',channels:'Direct B2B sales, LinkedIn and email. Catalog: a core package, integration and annual servicing.',plan:'The founder owns the decisions. The technical team runs the pilot, sales manages customers, and finance and legal agents provide assessments. Demo timeline: research in 2 weeks, pilot in 6 weeks, sales testing in 4 weeks.'};
 }
-function allIdeas(){const seed=hash(JSON.stringify(state.params)),ctx=ideaContext();return Array.from({length:100},(_,i)=>{
+function allIdeas(){if(serverConfigured)return (state.results?.[1]?.ideas||[]).map(x=>({...x}));const seed=hash(JSON.stringify(state.params)),ctx=ideaContext();return Array.from({length:100},(_,i)=>{
  const niche=ctx.segments[Math.floor(i/15)%ctx.segments.length];const name=ctx.names[i%15]+' '+niche;
  const rating=phase=>window.AgentEvaluations.average(window.AgentEvaluations.scores(state.params,i+1,phase));
  const price=ctx.prices[i%15],units=ctx.kind==='dropshipping'?100:ctx.kind==='affiliate'?120:1;
  return {id:i+1,name,score:rating(1),gtmScore:rating(2),marketingAgentScore:rating(3),salesScore:rating(4),metricScore:65+(hash('m'+seed+i)%300)/10,marketingScore:Math.round((rating(3)*.4+(65+(hash('m'+seed+i)%300)/10)*.6)*10)/10,price,investment:Math.round(state.params.capital*(.5+((i+1)%6)*.06)),monthlyCash:Math.round(price*units*(ctx.kind==='dropshipping'?.25:.6+((i+1)%5)*.1)),icp:ctx.icp[i%4],visits:1800+hash('v'+seed+i)%6500,replies:20+hash('e'+seed+i)%160,subscribers:80+hash('s'+seed+i)%600};
 });}
-function rankedIdeas(stage,all=false){let ideas=allIdeas().sort((a,b)=>b.score-a.score||a.id-b.id);if(stage===1)return all?ideas:ideas.slice(0,50);ideas=ideas.slice(0,50).sort((a,b)=>b.gtmScore-a.gtmScore||a.id-b.id);if(stage===2)return all?ideas:ideas.slice(0,30);ideas=ideas.slice(0,30).sort((a,b)=>b.marketingScore-a.marketingScore||a.id-b.id);if(stage===3)return all?ideas:ideas.slice(0,15);return ideas.slice(0,15).map((x,i)=>({...x,preorders:Math.max(3,25-i+hash('o'+x.id)%10)}));}
+function rankedIdeas(stage,all=false){if(serverConfigured){const saved=state.results?.[stage];if(!saved)return [];const selected=new Set(saved.selectedIds||[]);return saved.ideas.filter(x=>all||selected.has(x.id)).map(x=>({...x}));}let ideas=allIdeas().sort((a,b)=>b.score-a.score||a.id-b.id);if(stage===1)return all?ideas:ideas.slice(0,50);ideas=ideas.slice(0,50).sort((a,b)=>b.gtmScore-a.gtmScore||a.id-b.id);if(stage===2)return all?ideas:ideas.slice(0,30);ideas=ideas.slice(0,30).sort((a,b)=>b.marketingScore-a.marketingScore||a.id-b.id);if(stage===3)return all?ideas:ideas.slice(0,15);return ideas.slice(0,15).map((x,i)=>({...x,preorders:Math.max(3,25-i+hash('o'+x.id)%10)}));}
 function financial(x){return {revenue:x.price*(x.preorders||0),roi:Math.round((x.monthlyCash*state.params.roi/x.investment-1)*100),payback:Math.round(x.investment/x.monthlyCash*10)/10};}
 function phaseView(){const i=state.activeStep-1,p=PHASES[i],job=state.phases[i];const statuses={idle:'Ready to start',running:'Processing',paused:'Paused',complete:'Stage complete'};return `${heading(`STAGE ${String(i+1).padStart(2,'0')} / ${esc(state.params.name)}`,p.name,p.desc,statusPill(statuses[job.status],job.status==='complete'?'complete':job.status==='running'?'running':''))}${stepper()}<div class="phase-banner">${ico('clock')}<span><strong>The process can take ${p.duration.toLowerCase()}.</strong> This demo completes the stage in ${p.demo/1000} s.</span><a href="#agents">24 agents ↗</a></div><div class="phase-layout"><section class="panel phase-card"><div class="phase-card-header"><div><div class="phase-number">${i===3?'SALES VALIDATION':'EVALUATION & SELECTION'}</div><h2>${i===3?'From interest to preorders':`Next selection: ${p.output} top ideas`}</h2></div><span class="panel-icon">${ico(i===3?'chart':'funnel')}</span></div><div class="phase-visual"><div class="phase-metric"><strong>${p.input}</strong><small>${i===0?'generated ideas':'input ideas'}</small></div>${ico('arrow')}<div class="phase-metric output"><strong>${p.output}</strong><small>${i===3?'count and revenue per idea':'ideas for the next stage'}</small></div><div class="phase-duration"><strong>${ico('clock').replace('<svg ','<svg style="display:inline;width:13px;height:13px;vertical-align:middle;margin-right:4px" ')}${p.duration}</strong><small>Estimated real process duration</small></div></div><ul class="task-list" id="phase-tasks">${taskMarkup(i)}</ul><div id="progress-section">${progressMarkup(i)}</div><div class="phase-actions" id="phase-actions">${phaseActions(i)}</div><div class="live-log" id="live-log">${liveLog(i)}</div></section><aside><div class="panel phase-aside"><h3>Your project brief</h3><p>${esc(state.params.name)}</p><div class="agent-summary">${avatars()}<p><strong>24 expert agents</strong><a href="#agents">View responsibilities ↗</a></p></div><div class="kv"><span>Industry</span><strong>${esc(state.params.industry)}</strong></div><div class="kv"><span>Market</span><strong>${esc(state.params.region)}</strong></div><div class="kv"><span>Capital</span><strong>${money(state.params.capital)}</strong></div><div class="kv"><span>Target payback</span><strong>${state.params.roi} months</strong></div>${i>=2?`<div class="kv"><span>Budget per idea</span><strong>${money(state.params.capital*(i===2?.1/30:.2/15))}</strong></div>`:''}<p class="small-note">${i===2?'Equal budgets for all 30 ideas.':i===3?'20% of initial capital for marketing: four times the budget per idea compared with the previous stage.':'Every agent evaluates each idea within their area of expertise.'}</p></div><div class="insight-card">${ico('spark')}<h3>${p.hint}</h3><p>${p.hintText}</p></div></aside></div>${job.status==='complete'?resultsTable(i+1):''}<p class="small-note">Demo simulation • No real AI execution, emails, campaigns or payments. Progress and data are saved in this browser.</p>`;}
 function taskMarkup(i){const pct=progress(i),job=state.phases[i];return PHASES[i].tasks.map((t,k)=>{const done=pct>=(k+1)*25;const current=!done&&pct>=k*25&&(job.status==='running'||job.status==='paused');return `<li class="${done?'done':current?'current':''}">${ico(done?'check':current&&job.status==='running'?'loading':'circle')}<span>${t}</span><span class="task-state">${done?'Complete':current?(job.status==='paused'?'Paused':'In progress'):'Pending'}</span></li>`;}).join('');}
 function progressMarkup(i){const pct=progress(i),job=state.phases[i];return `<div class="progress-meta"><span>${job.status==='complete'?'Evaluation complete':job.status==='idle'?'Demo not started':job.status==='paused'?'Progress saved · paused':'Demo evaluation in progress'}</span><strong>${pct}%</strong></div><div class="progress-track" role="progressbar" aria-label="Stage progress" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill" style="width:${pct}%"></div></div><div class="progress-info">${job.status==='complete'?'Results are ready. Review them and move on to the next stage.':job.status==='idle'?'Start the stage when you are ready. The simulation takes less than a minute.':'You can visit the agents page or close the site and return later. Demo time is measured from the moment you start.'}</div>`;}
 function phaseActions(i){const job=state.phases[i];let main=job.status==='idle'?`<button class="button primary" id="run-phase">${ico('play')}Start demo stage</button>`:job.status==='running'?`<button class="button secondary" id="pause-phase">${ico('pause')}Pause process</button>`:job.status==='paused'?`<button class="button primary" id="resume-phase">${ico('play')}Resume process</button>`:i<3?`<button class="button primary" data-next="${i+2}">Continue to ${PHASES[i+1].short}${ico('arrow')}</button>`:`<button class="button primary" id="go-results">View all results${ico('arrow')}</button>`;return `<button class="button ghost" id="back-phase">← ${i===0?'Project parameters':'Previous stage'}</button>${main}`;}
 function liveLog(i){const p=progress(i),job=state.phases[i];if(job.status==='idle')return '<strong>Ready.</strong> Input parameters are saved. All agents receive the same brief.';if(job.status==='complete')return `<strong>24 / 24 evaluations complete.</strong> ${i===3?'Simulated preorders and the financial model are ready.':`${PHASES[i].output} ideas move on to the next stage.`}`;return `<strong>${Math.floor(p*24/100)} / 24 evaluations.</strong> ${job.status==='paused'?'The process is waiting to resume.':PHASES[i].tasks[Math.min(3,Math.floor(p/25))]+'.'}`;}
-function runPhase(i){const job=state.phases[i];if(!available(i+1))return;if(!['idle','paused'].includes(job.status))return;job.status='running';job.started=Date.now();persist();render();toast('Demo stage started.');}
-function pausePhase(i){const job=state.phases[i];if(job.status!=='running')return;job.elapsed=elapsed(job);job.started=0;job.status='paused';persist();render();toast('The process is paused. Your progress is saved.');}
-function tick(){let changed=false;
+function runPhase(i){if(serverConfigured){if(!available(i+1))return;return serverMutation(()=>window.BusinessServer.stage(state.id,i+1,'start'),'Stage started on the server.');}const job=state.phases[i];if(!available(i+1))return;if(!['idle','paused'].includes(job.status))return;job.status='running';job.started=Date.now();persist();render();toast('Demo stage started.');}
+function pausePhase(i){if(serverConfigured)return serverMutation(()=>window.BusinessServer.stage(state.id,i+1,'pause'),'The process is paused. Progress is saved on the server.');const job=state.phases[i];if(job.status!=='running')return;job.elapsed=elapsed(job);job.started=0;job.status='paused';persist();render();toast('The process is paused. Your progress is saved.');}
+function tick(){if(serverConfigured){if(serverReady)refreshProgress();return;}let changed=false;
  const records=[...portfolio.businesses];if(!records.some(b=>b.id===state.id))records.push(state);
  records.forEach(b=>b.phases.forEach((job,i)=>{if(job.status==='running'&&elapsed(job)>=PHASES[i].demo){job.status='complete';job.elapsed=PHASES[i].demo;job.started=0;changed=true;if(b.id===state.id)toast(`${PHASES[i].name}: demo results are ready.`);if(b.phases.every(p=>p.status==='complete')&&!b.meta.startedOn){b.meta.status='validation';b.meta.nextAction='Validation complete. Ready to launch the demo business.';}}}));
  if(changed){persist();render();}else if(route==='project'&&state.activeStep>0&&state.phases[state.activeStep-1].status==='running'){const i=state.activeStep-1;if($('#phase-tasks')){$('#phase-tasks').innerHTML=taskMarkup(i);$('#progress-section').innerHTML=progressMarkup(i);$('#live-log').innerHTML=liveLog(i);}}
@@ -172,9 +174,10 @@ function scoreLink(x,stage,value,label='Average agent score'){
 function bindScoreLinks(){ $$('[data-score-link]').forEach(a=>a.onclick=()=>{if($('#detail-dialog').open)$('#detail-dialog').close();}); }
 function evaluationPayload(stage,id,origin='project'){
  if(!evaluationRouteValid(stage,id))return null;
- const x=(stage===4?rankedIdeas(4):allIdeas()).find(x=>x.id===id);
- const ratings=window.AgentEvaluations.scores(state.params,id,stage);
- return {business:state,idea:x,stage,ratings,average:window.AgentEvaluations.average(ratings),metricScore:stage===3?x.metricScore:null,combinedScore:stage===3?x.marketingScore:null,context:ideaContext(),returnUrl:'#'+(origin==='results'?'results/':'project/')+encodeURIComponent(state.id)+(origin==='results'?'/'+stage:''),stageLinks:PHASES.flatMap((p,i)=>evaluationRouteValid(i+1,id)?[{stage:i+1,label:p.short,url:scoreHref(id,i+1,origin),active:stage===i+1}]:[])};
+ const x=(serverConfigured?(state.results?.[stage]?.ideas||[]):stage===4?rankedIdeas(4):allIdeas()).find(x=>x.id===id);
+ const saved=serverConfigured?window.BusinessServer.savedEvaluation(state,stage,id):null;
+ const ratings=serverConfigured?(saved?.ratings||[]):window.AgentEvaluations.scores(state.params,id,stage);
+ return {business:state,idea:x,stage,ratings,persisted:serverConfigured,generatedAt:saved?.generatedAt,provider:saved?.provider,average:window.AgentEvaluations.average(ratings),metricScore:stage===3?x.metricScore:null,combinedScore:stage===3?x.marketingScore:null,context:ideaContext(),returnUrl:'#'+(origin==='results'?'results/':'project/')+encodeURIComponent(state.id)+(origin==='results'?'/'+stage:''),stageLinks:PHASES.flatMap((p,i)=>evaluationRouteValid(i+1,id)?[{stage:i+1,label:p.short,url:scoreHref(id,i+1,origin),active:stage===i+1}]:[])};
 }
 function ideaScoreSummary(x,stage){
  const links=PHASES.flatMap((p,i)=>i+1<=stage&&evaluationRouteValid(i+1,x.id)?['<a class="dialog-score-link" data-score-link href="'+esc(scoreHref(x.id,i+1))+'">'+p.short+' agent average '+number(i===0?x.score:i===1?x.gtmScore:i===2?x.marketingAgentScore:x.salesScore)+'/100</a>']:[]);
@@ -192,16 +195,17 @@ function refreshTable(stage){if(route==='results')$('#result-table-container').i
 function download(content,name,type){const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);toast('Your export is ready.');}
 function exportCSV(stage){const rows=rankedIdeas(stage,showEliminated);const header=['ID','Idea','PMF score','GTM score','Marketing score','Price EUR','Visits','Email replies','Newsletter subscriptions','Demo preorders','Preorder value EUR','ROI percent','Payback months','Data'];const data=rows.map(x=>[x.id,x.name,x.score,stage>=2?x.gtmScore:'',stage>=3?x.marketingScore:'',x.price,stage>=3?x.visits:'',stage>=3?x.replies:'',stage>=3?x.subscribers:'',stage===4?x.preorders:'',stage===4?financial(x).revenue:'',financial(x).roi,financial(x).payback,'DEMO SIMULATION']);const safe=v=>{const s=String(v??'');return /^[=+\-@\t\r]/.test(s)?"'"+s:s;};download('\ufeff'+[header,...data].map(row=>row.map(x=>'"'+safe(x).replace(/"/g,'""')+'"').join(';')).join('\r\n'),'business-engine-'+PHASES[stage-1].short.toLowerCase().replaceAll(' ','-')+'.csv','text/csv;charset=utf-8');}
 function exportProject(){download(JSON.stringify({application:'FORGE Business Engine',dataType:'DEMO',exportedAt:new Date().toISOString(),project:state,results:completedIds().map(stage=>({phase:PHASES[stage-1].name,ideas:rankedIdeas(stage).map(x=>({...x,financialModel:financial(x)}))}))},null,2),'business-engine-project.json','application/json');}
-function showDialog(html){$('#dialog-content').innerHTML=html;$('#detail-dialog').showModal();}
+function showDialog(html){$('#dialog-content').innerHTML=serverConfigured?html.replaceAll('Projects are saved locally in your browser.','Saved projects and stage results are stored on the server. Unsaved form drafts remain in this browser.'):html;$('#detail-dialog').showModal();}
 function help(){showDialog(`<div class="dialog-kicker">BUSINESS ENGINE / GUIDE</div><h2>Your businesses, from idea to operation</h2><p class="dialog-text">My business brings all your businesses together. New business starts a separate wizard, and each detail page holds preparation, validation and operating information. This demo follows the Business Engine document. Each of the four stages can be a standalone product; here they are connected in one wizard.</p><ol class="help-list"><li><strong>Parameters:</strong> name, industry, capital, target payback period, founder strengths and existing channels.</li><li><strong>Product Market Fit:</strong> 100 ideas and business plans → top 50.</li><li><strong>Go-To-Market:</strong> region, ICP, pricing, catalog and channels → 30 ideas.</li><li><strong>Marketing:</strong> equal budgets, visits, email replies and subscriptions → 15 ideas.</li><li><strong>Sales:</strong> order pages and larger budgets → demo preorders, ROI and payback per idea.</li></ol><p class="dialog-text">Processes take 18–24 seconds in this demo. You can pause, resume and review their results. The real-world durations shown are illustrative; the document specifically allows several weeks for Marketing.</p><p class="small-note">The 24 AI experts, campaigns, websites and orders are simulated. There are no external service connections or payments. Projects are saved locally in your browser.</p>`);}
 function render(){
+ if(serverConfigured&&!serverReady){renderServerOpening();return;}
  sidebar();
  $('#breadcrumb-page').textContent=route==='businesses'?'My business':route==='business'?state.params.name:route==='agents'?'Agent team':route==='evaluations'?'Agent scores · '+state.params.name:route==='results'?'Results · '+state.params.name:state.params.name||'New business';
  const app=$('#app');
- if(route==='businesses'){app.innerHTML=window.BusinessViews.home(portfolio);window.BusinessViews.bindHome(portfolio,businessHandlers());return;}
- if(route==='business'){app.innerHTML=window.BusinessViews.detail(state);window.BusinessViews.bindDetail(state,businessHandlers());return;}
- if(route==='evaluations'){app.innerHTML=window.AgentEvaluations.render(evaluationPayload(evaluationSelection.stage,evaluationSelection.id,evaluationSelection.origin));return;}
- app.innerHTML=route==='agents'?agentsView():route==='results'?resultsView():state.activeStep===0?setup():phaseView();paintIcons(app);
+ if(route==='businesses'){app.innerHTML=serverView(window.BusinessViews.home(portfolio));window.BusinessViews.bindHome(portfolio,businessHandlers());return;}
+ if(route==='business'){app.innerHTML=serverView(window.BusinessViews.detail(state));window.BusinessViews.bindDetail(state,businessHandlers());return;}
+ if(route==='evaluations'){renderEvaluations(app);return;}
+ app.innerHTML=serverView(route==='agents'?agentsView():route==='results'?resultsView():state.activeStep===0?setup():phaseView());paintIcons(app);
  $$('[data-step]',app).forEach(b=>b.onclick=()=>openStep(Number(b.dataset.step)));
  if(route==='project'){
    if(state.activeStep===0){$('#project-form').onsubmit=e=>{e.preventDefault();commitForm(true);};$('#save-draft').onclick=()=>commitForm(false);$('#wizard-back').onclick=()=>portfolio.activeId?openBusiness(state.id):routeTo('businesses');}
@@ -211,9 +215,10 @@ function render(){
  if(route==='results'){if($('#return-project'))$('#return-project').onclick=()=>routeTo('project');if(completedCount()){bindTable(completedIds().includes(resultStagePreference)?resultStagePreference:Math.max(...completedIds()));$$('[data-result-stage]').forEach(b=>b.onclick=()=>{showAll=false;showEliminated=false;resultStagePreference=Number(b.dataset.resultStage);$$('[data-result-stage]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});$('#result-table-container').innerHTML=resultsTable(Number(b.dataset.resultStage));bindTable(Number(b.dataset.resultStage));});$('#export-project').onclick=exportProject;}}
 }
 function changeRoute(){
+ if(serverConfigured&&!serverReady){renderServerOpening();return;}
  const parts=location.hash.slice(1).split('/');
  let desired=['businesses','business','project','agents','results','evaluations'].includes(parts[0])?parts[0]:'businesses';
- if(['business','project','results','evaluations'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast('This business was not found in this browser.');}}
+ if(['business','project','results','evaluations'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast(serverConfigured?'This business was not found in your server workspace.':'This business was not found in this browser.');}}
  if(desired==='business'&&!portfolio.activeId)desired='businesses';
  resultStagePreference=desired==='results'?Number(parts[2])||0:0;
  if(desired==='evaluations'){
@@ -224,4 +229,120 @@ function changeRoute(){
  route=desired;$('#sidebar').classList.remove('open');showAll=false;showEliminated=false;render();window.scrollTo(0,0);
 }
 
-$('#help-button').onclick=help;$('.dialog-close').onclick=()=>$('#detail-dialog').close();$('#detail-dialog').addEventListener('click',e=>{if(e.target===$('#detail-dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}});$('#menu-toggle').onclick=()=>$('#sidebar').classList.toggle('open');document.addEventListener('click',e=>{if(innerWidth<=740&&!e.target.closest('#sidebar')&&!e.target.closest('#menu-toggle'))$('#sidebar').classList.remove('open');});window.addEventListener('hashchange',changeRoute);paintIcons();changeRoute();tick();setInterval(tick,500);
+
+function refreshProgress(){
+ if(route!=='project'||state.activeStep<1||state.phases[state.activeStep-1].status!=='running')return;
+ const i=state.activeStep-1;
+ if($('#phase-tasks')){$('#phase-tasks').innerHTML=taskMarkup(i);$('#progress-section').innerHTML=progressMarkup(i);$('#live-log').innerHTML=liveLog(i);}
+}
+function serverView(html){
+ if(!serverConfigured)return html;
+ const copy=html.replaceAll('Saved locally',state.revision===undefined?'Draft in this browser':'Saved on server').replaceAll('Progress and data are saved in this browser.','Progress and results are saved on the server.').replaceAll('Demo time is measured from the moment you start.','Stage timing is recorded by the server.');
+ return '<div class="server-mode-notice"><strong>Server workspace</strong><p>Projects, stage progress and evaluation snapshots are saved on the server. Agent scores, market metrics and financial outcomes are still simulated.</p><span id="server-connection-message" role="status">'+(serverFailure?'Connection interrupted. Saved data is preserved.':'Connected to your saved workspace.')+'</span></div>'+copy;
+}
+function setServerConnection(message,failed=false){
+ const badge=$('.topbar .demo-tag');
+ if(badge){badge.textContent=message;badge.classList.toggle('server-offline',failed);badge.title='Server workspace with simulated agents';}
+ const note=$('.sidebar .demo-note');
+ if(note){note.innerHTML='<span class="green-dot"></span>Server workspace<small>Saved on server · simulated agents</small>';}
+ const line=$('#server-connection-message');
+ if(line)line.textContent=failed?'Connection interrupted. Saved data is preserved. Use a project action to retry.':'Connected to your saved workspace.';
+}
+function renderServerOpening(){
+ $('#app').innerHTML='<div class="empty-state server-opening" role="status"><h1>'+(serverFailure?'Your server workspace is unavailable':'Opening your server workspace')+'</h1><p>'+(serverFailure?esc(serverFailure):'Loading saved businesses and stage results. Your browser copy will be preserved.')+'</p>'+(serverFailure?'<button class="button primary" id="retry-server">Try again</button>':'')+'</div>';
+ setServerConnection(serverFailure?'Server unavailable':'Connecting',Boolean(serverFailure));
+ if($('#retry-server'))$('#retry-server').onclick=bootServer;
+}
+function mergeServerRecord(record){
+ if(!validRecord(record))throw new Error('The server returned an invalid project. Your local copy is preserved.');
+ const previous=portfolio.businesses.find(b=>b.id===record.id);
+ const selected=state.id===record.id;
+ const merged=normalizeRecord({...record,activeStep:selected?state.activeStep:previous?.activeStep??record.activeStep});
+ const index=portfolio.businesses.findIndex(b=>b.id===record.id);
+ if(index<0)portfolio.businesses.push(merged);else portfolio.businesses[index]=merged;
+ if(selected){state=merged;portfolio.activeId=merged.id;if(portfolio.draft?.id===merged.id)portfolio.draft=null;}
+ return merged;
+}
+function mergeServerWorkspace(data,force=false){
+ if(!Array.isArray(data.businesses)||!data.businesses.every(validRecord))throw new Error('The saved workspace has an invalid project. Your local copy is preserved.');
+ const previous=new Map(portfolio.businesses.map(b=>[b.id,b]));
+ const selectedId=state.id;
+ const editing=!force&&route==='project'&&state.activeStep===0&&Boolean($('#project-form'));
+ let changed=false;
+ portfolio.businesses=data.businesses.map(record=>{
+   const old=previous.get(record.id);
+   if(editing&&record.id===selectedId)return old||state;
+   if(!old||old.revision!==record.revision)changed=true;
+   return normalizeRecord({...record,activeStep:record.id===selectedId?state.activeStep:old?.activeStep??record.activeStep});
+ });
+ if(previous.size!==portfolio.businesses.length)changed=true;
+ const selected=portfolio.businesses.find(b=>b.id===selectedId);
+ state=selected||portfolio.draft||portfolio.businesses.find(b=>b.id===portfolio.activeId)||portfolio.businesses[0]||freshState();
+ if(portfolio.businesses.some(b=>b.id===state.id))portfolio.activeId=state.id;
+ persist();
+ return changed;
+}
+async function bootServer(){
+ if(serverSyncing)return;
+ serverSyncing=true;serverFailure='';renderServerOpening();
+ try{
+   const data=await window.BusinessServer.bootstrap(portfolio.businesses);
+   if(Array.isArray(data.config?.durations))data.config.durations.forEach((duration,i)=>{if(PHASES[i]&&Number.isFinite(duration)&&duration>0)PHASES[i].demo=duration;});
+   mergeServerWorkspace(data,true);serverReady=true;setServerConnection('Server connected');changeRoute();
+ }catch(error){serverFailure=error.message||'The server could not be reached.';serverReady=false;renderServerOpening();}
+ finally{serverSyncing=false;}
+}
+async function refreshServerWorkspace(force=false){
+ if(!serverConfigured||!serverReady||serverSyncing||serverBusy)return;
+ serverSyncing=true;
+ try{
+   const data=await window.BusinessServer.workspace();
+   const changed=mergeServerWorkspace(data,force);serverFailure='';setServerConnection('Server connected');
+   const editing=!force&&route==='project'&&state.activeStep===0&&Boolean($('#project-form'));
+   if((changed||force)&&!editing)render();
+ }catch(error){serverFailure=error.message;setServerConnection('Server unavailable',true);}
+ finally{serverSyncing=false;}
+}
+async function serverMutation(action,message){
+ if(!serverReady){toast('Connect to the server workspace before making changes.');return null;}
+ if(serverBusy){toast('Wait for the current server action to finish.');return null;}
+ serverBusy=true;setServerConnection('Saving');
+ try{
+   const data=await action();
+   const merged=mergeServerRecord(data.business);serverFailure='';persist();render();setServerConnection('Server connected');toast(message);return merged;
+ }catch(error){
+   const conflict=error.status===409;
+   toast(conflict?'This project changed elsewhere. Reload the latest version before saving.':error.message);
+   if(conflict){
+     showDialog('<div class="dialog-kicker">PROJECT CHANGED</div><h2>Review the latest version</h2><p class="dialog-text">Another action updated this project. Your form input has been kept. Reloading replaces that input with the latest server version.</p><div class="dialog-actions"><button class="button secondary" id="keep-server-input">Keep my input</button><button class="button primary" id="reload-server-project">Reload latest</button></div>');
+     $('#keep-server-input').onclick=()=>$('#detail-dialog').close();
+     $('#reload-server-project').onclick=()=>{$('#detail-dialog').close();refreshServerWorkspace(true);};
+   }
+   if(!error.status){serverFailure=error.message;setServerConnection('Server unavailable',true);}else setServerConnection('Server connected');
+   return null;
+ }finally{serverBusy=false;}
+}
+async function saveServerParams(params,start){
+ const target=state,activeStep=start?1:target.activeStep;
+ const record={...target,params:{...params},created:start||target.created,activeStep,meta:{...target.meta,kind:businessKind(params.industry),description:params.notes||'Business in preparation.'}};
+ const saved=await serverMutation(()=>window.BusinessServer.save(record),start?'Your project is saved on the server.':'Your draft is saved on the server.');
+ if(saved&&state.id===target.id){state.activeStep=activeStep;portfolio.activeId=state.id;portfolio.draft=null;persist();if(start&&location.hash!=='#project/'+state.id)routeTo('project');else render();}
+}
+function renderEvaluations(app){
+ const selection=evaluationSelection;
+ if(!serverConfigured){app.innerHTML=window.AgentEvaluations.render(evaluationPayload(selection.stage,selection.id,selection.origin));return;}
+ const business=state,key=business.id+':'+business.revision+':'+selection.stage+':'+selection.id;
+ const saved=window.BusinessServer.savedEvaluation(business,selection.stage,selection.id);
+ if(saved){app.innerHTML=serverView(window.AgentEvaluations.render(evaluationPayload(selection.stage,selection.id,selection.origin)));return;}
+ const failed=serverEvaluationError?.key===key;
+ app.innerHTML=serverView('<div class="empty-state" role="status"><h1>'+(failed?'Saved evaluations could not be loaded':'Loading saved agent evaluations')+'</h1><p>'+(failed?esc(serverEvaluationError.message):'Reading the exact scores and reasoning stored for this project and stage.')+'</p>'+(failed?'<button class="button primary" id="retry-evaluation">Try again</button>':'')+'</div>');
+ if(failed){$('#retry-evaluation').onclick=()=>{serverEvaluationError=null;render();};return;}
+ window.BusinessServer.loadEvaluation(business,selection.stage,selection.id).then(()=>{
+   if(route==='evaluations'&&state.id===business.id&&state.revision===business.revision&&evaluationSelection.stage===selection.stage&&evaluationSelection.id===selection.id)render();
+ }).catch(error=>{
+   serverEvaluationError={key,message:error.message};
+   if(route==='evaluations'&&state.id===business.id&&evaluationSelection.stage===selection.stage&&evaluationSelection.id===selection.id)render();
+ });
+}
+
+$('#help-button').onclick=help;$('.dialog-close').onclick=()=>$('#detail-dialog').close();$('#detail-dialog').addEventListener('click',e=>{if(e.target===$('#detail-dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}});$('#menu-toggle').onclick=()=>$('#sidebar').classList.toggle('open');document.addEventListener('click',e=>{if(innerWidth<=740&&!e.target.closest('#sidebar')&&!e.target.closest('#menu-toggle'))$('#sidebar').classList.remove('open');});window.addEventListener('hashchange',changeRoute);paintIcons();if(serverConfigured){bootServer();setInterval(()=>refreshServerWorkspace(),2000);}else{changeRoute();tick();}setInterval(tick,500);

@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "when": 1795941131439,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0000_business_engine",
+      "idx": 0
+    }
+  ],
+  "dialect": "sqlite",
+  "version": "7"
+}

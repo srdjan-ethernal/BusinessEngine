@@ -222,7 +222,7 @@
   }
 
   function card(agent, view) {
-    const details = assessment(agent, view);
+    const details = view.persisted ? {reasoning: agent.reasoning || 'No saved reasoning is available.', evidence: Array.isArray(agent.evidence) ? agent.evidence : [], next: agent.next || 'No saved next step is available.'} : assessment(agent, view);
     const value = Math.max(0, Math.min(100, numeric(agent.score)));
     return `<article class="evaluation-card" data-agent-id="${esc(agent.id)}">
       <header class="evaluation-card-header"><span class="evaluation-agent-code">${esc(agent.code)}</span><div><h3>${esc(agent.name)}</h3><span class="evaluation-agent-role">${esc(agent.role)}</span></div><strong class="evaluation-score">${scoreLabel(value)}<small>/ 100</small></strong></header>
@@ -235,7 +235,7 @@
   }
 
   function render(payload) {
-    const view = evaluationContext(payload);
+    const view = {...evaluationContext(payload), persisted: Boolean(payload.persisted)};
     const ratings = payload.ratings || scores(view.params, view.idea.id, view.stage);
     const mean = Number.isFinite(Number(payload.average)) ? Number(payload.average) : average(ratings);
     const range = ratings.length ? `${scoreLabel(Math.min(...ratings.map(agent => agent.score)))}–${scoreLabel(Math.max(...ratings.map(agent => agent.score)))}` : '—';
@@ -256,7 +256,7 @@
         <div class="evaluation-summary-metric"><span>Score range</span><strong>${range}</strong><small>Lowest to highest · out of 100</small></div>
       </section>
       ${formula}
-      <p class="evaluation-demo-note">Scores and reasoning are simulated demo evaluation summaries based on the saved project brief and demo metrics. No external agents have run these evaluations.</p>
+      <p class="evaluation-demo-note">${payload.persisted ? 'These scores and reasoning are the saved server evaluation snapshot. The evaluation provider is simulated; no external AI agents or live market services were used.' : 'Scores and reasoning are simulated demo evaluation summaries based on the saved project brief and demo metrics. No external agents have run these evaluations.'}</p>
       ${categories.map(category => { const agents = ratings.filter(agent => agent.category === category); return `<section class="evaluation-category" aria-label="${esc(category)} agent evaluations"><div class="evaluation-category-heading"><h2>${esc(category)}</h2><span>${agents.length} agents · average ${scoreLabel(average(agents))} / 100</span></div><div class="evaluation-grid">${agents.map(agent => card(agent, view)).join('')}</div></section>`; }).join('')}
     </div>`;
   }

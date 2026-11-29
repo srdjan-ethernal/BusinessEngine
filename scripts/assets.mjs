@@ -1,0 +1,7 @@
+export const assets = [
+  'index.html', 'styles.css', 'business.css', 'navigation.css', 'evaluations.css',
+  'agents.js', 'business-data.js', 'business.js', 'evaluations.js', 'app.js',
+  'runtime-config.js', 'server-client.js', 'marketing.html', 'investment.html', 'project-pages.css'
+];
+export const contentType = name => name.endsWith('.html') ? 'text/html; charset=utf-8'
+  : name.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';

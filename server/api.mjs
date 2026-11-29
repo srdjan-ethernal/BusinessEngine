@@ -1,0 +1,433 @@
+// Shared request service for the local SQLite server and the hosted D1 Worker.
+// Authentication is supplied by the host; owner IDs never come from request JSON.
+export function createApi({ db, engine, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
+  const MAX_BODY = 2 * 1024 * 1024;
+  const MAX_ROW = 2000000;
+  const blockedKeys = new Set(['__proto__', 'prototype', 'constructor']);
+  const activeCompletions = new Set();
+  const generate = typeof engine === 'function' ? engine : engine?.generateStage?.bind(engine);
+  if (!db || !generate || durations.length !== 4 || durations.some(value => !Number.isFinite(value) || value <= 0)) {
+    throw new Error('A database, stage engine, and four positive stage durations are required.');
+  }
+
+  class ApiError extends Error {
+    constructor(status, message) { super(message); this.status = status; }
+  }
+  const fail = (status, message) => { throw new ApiError(status, message); };
+  const token = () => crypto.randomUUID();
+  const statement = (sql, ...values) => db.prepare(sql).bind(...values);
+  const rows = async (sql, ...values) => (await statement(sql, ...values).all()).results || [];
+  const first = (sql, ...values) => statement(sql, ...values).first();
+  const iso = value => new Date(value).toISOString();
+  const date = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Belgrade', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now()));
+  const json = (value, status = 200) => new Response(JSON.stringify(value), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
+  });
+  const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
+  const businessGuard = 'EXISTS (SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND mutation_token=?)';
+  const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
+  const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
+
+  function safeTree(value, depth = 0) {
+    if (depth > 14) fail(400, 'The request is nested too deeply.');
+    if (!value || typeof value !== 'object') return;
+    for (const key of Object.keys(value)) {
+      if (blockedKeys.has(key)) fail(400, 'The request contains an invalid property.');
+      safeTree(value[key], depth + 1);
+    }
+  }
+
+  async function body(request, optional = false) {
+    const length = Number(request.headers.get('content-length'));
+    if (Number.isFinite(length) && length > MAX_BODY) fail(413, 'The request exceeds the 2 MB limit.');
+    if (!request.body) {
+      if (optional) return {};
+      fail(400, 'A JSON request body is required.');
+    }
+    if (!(request.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) fail(415, 'Use application/json for request bodies.');
+    const reader = request.body.getReader();
+    const chunks = [];
+    let size = 0;
+    try {
+      while (true) {
+        const item = await reader.read();
+        if (item.done) break;
+        size += item.value.byteLength;
+        if (size > MAX_BODY) { await reader.cancel(); fail(413, 'The request exceeds the 2 MB limit.'); }
+        chunks.push(item.value);
+      }
+    } finally { reader.releaseLock(); }
+    if (!size && optional) return {};
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    let parsed;
+    try { parsed = JSON.parse(new TextDecoder().decode(bytes)); }
+    catch { fail(400, 'The request body is not valid JSON.'); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail(400, 'The request body must be a JSON object.');
+    safeTree(parsed);
+    return parsed;
+  }
+
+  function text(value, label, max, required = false) {
+    if (typeof value !== 'string') {
+      if (value == null && !required) return '';
+      fail(400, `${label} must be text.`);
+    }
+    if (value.length > max || (required && !value.trim())) fail(400, `${label} is required and must be at most ${max} characters.`);
+    return value.trim();
+  }
+
+  function params(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Business parameters are required.');
+    const capital = value.capital, roi = value.roi;
+    if (typeof capital !== 'number' || !Number.isFinite(capital) || capital <= 0 || capital > 100000000) fail(400, 'Capital must be positive and at most 100,000,000.');
+    if (typeof roi !== 'number' || !Number.isInteger(roi) || roi < 1 || roi > 120) fail(400, 'The payback target must be between 1 and 120 months.');
+    const result = {
+      name: text(value.name, 'Business name', 120, true),
+      industry: text(value.industry, 'Industry', 120, true),
+      capital, roi,
+      region: text(value.region, 'Market', 160, true),
+      advantages: text(value.advantages, 'Founder strengths', 6000),
+      linkedin: text(value.linkedin, 'Social profile', 2000),
+      website: text(value.website, 'Website', 2000),
+      notes: text(value.notes, 'Notes', 6000)
+    };
+    for (const key of ['linkedin', 'website']) {
+      if (!result[key]) continue;
+      let url;
+      try { url = new URL(result[key]); } catch { fail(400, `${key} must be an HTTP or HTTPS URL.`); }
+      if (!['http:', 'https:'].includes(url.protocol)) fail(400, `${key} must be an HTTP or HTTPS URL.`);
+    }
+    return result;
+  }
+
+  function metadata(value = {}, base = {}) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Business details must be an object.');
+    const result = { ...base };
+    if (value.description !== undefined) result.description = text(value.description, 'Description', 2000);
+    if (value.nextAction !== undefined) result.nextAction = text(value.nextAction, 'Next action', 1000);
+    if (value.assets !== undefined) {
+      if (!Array.isArray(value.assets) || value.assets.length > 50) fail(400, 'A business can have at most 50 assets.');
+      result.assets = value.assets.map(asset => ({
+        title: text(asset?.title, 'Asset title', 120, true),
+        type: text(asset?.type, 'Asset type', 64),
+        description: text(asset?.description, 'Asset description', 2000)
+      }));
+    }
+    return result;
+  }
+
+  function normalize(input, imported = false) {
+    if (!input || typeof input !== 'object' || !validId(input.id)) fail(400, 'A valid business ID is required.');
+    const cleanParams = params(input.params);
+    const kind = cleanParams.industry.includes('dropshipping') ? 'dropshipping' : cleanParams.industry.includes('Affiliate') ? 'affiliate' : cleanParams.industry.includes('Robotics') ? 'robot' : 'custom';
+    const meta = metadata(input.meta || {}, {
+      kind, status: 'planning', startedOn: null, preparedOn: date(), earned: 0, profit: 0,
+      orders: 0, customers: 0, monthlyRevenue: [], description: cleanParams.notes || 'Business in preparation.',
+      nextAction: 'Enter your parameters and start the evaluation.', activity: [], assets: []
+    });
+    if (imported && input.meta && typeof input.meta === 'object') {
+      // Import is the explicit, once-only migration path for the user's legacy demo.
+      for (const field of ['earned', 'profit', 'orders', 'customers']) {
+        const number = Number(input.meta[field] ?? 0);
+        if (!Number.isFinite(number) || Math.abs(number) > 1000000000000) fail(400, 'An imported financial value is invalid.');
+        meta[field] = number;
+      }
+      for (const field of ['startedOn', 'preparedOn']) {
+        const value = input.meta[field];
+        if (value != null) {
+          if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(400, 'An imported date is invalid.');
+          meta[field] = value;
+        }
+      }
+      if (Array.isArray(input.meta.monthlyRevenue) && input.meta.monthlyRevenue.length <= 120) {
+        meta.monthlyRevenue = input.meta.monthlyRevenue.map(item => {
+          const value = Number(item?.value);
+          if (!Number.isFinite(value) || Math.abs(value) > 1000000000000) fail(400, 'An imported monthly revenue is invalid.');
+          return { month: text(item?.month, 'Month', 30, true), value };
+        });
+      }
+      if (Array.isArray(input.meta.activity) && input.meta.activity.length <= 100) {
+        meta.activity = input.meta.activity.map(item => ({ date: text(item?.date, 'Activity date', 30), label: text(item?.label, 'Activity label', 180), description: text(item?.description, 'Activity description', 2000) }));
+      }
+      meta.status = meta.startedOn ? 'active' : 'planning';
+    }
+    return { version: 1, id: input.id, params: cleanParams, created: !!input.created,
+      activeStep: Math.max(0, Math.min(4, Number(input.activeStep) || 0)), savedAt: now(), meta };
+  }
+
+  function initialJobs(ownerId, record, timestamp, imported) {
+    return durations.map((duration, index) => {
+      const old = imported ? imported.phases?.[index] : null;
+      const status = old?.status === 'complete' ? 'complete' : ['running', 'paused'].includes(old?.status) ? 'paused' : 'idle';
+      const elapsed = status === 'complete' ? duration : Math.max(0, Math.min(duration, Number(old?.elapsed) || 0));
+      return [ownerId, record.id, index + 1, status, 0, elapsed, duration, token(), null, timestamp, timestamp];
+    });
+  }
+
+  // Use at most 90 bound values per statement, below D1's 100-parameter limit.
+  function inserts(table, columns, values, guard, guardValues) {
+    const result = [];
+    const width = Math.max(1, Math.floor((90 - guardValues.length) / columns.length));
+    for (let start = 0; start < values.length; start += width) {
+      const portion = values.slice(start, start + width);
+      const placeholders = portion.map(() => '(' + columns.map(() => '?').join(',') + ')').join(',');
+      result.push(statement(`INSERT OR REPLACE INTO ${table} (${columns.join(',')}) SELECT * FROM (VALUES ${placeholders}) WHERE ${guard}`, ...portion.flat(), ...guardValues));
+    }
+    return result;
+  }
+
+  const jobColumns = ['owner_id', 'business_id', 'stage', 'status', 'started_at', 'elapsed_ms', 'duration_ms', 'token', 'last_error', 'created_at', 'updated_at'];
+  function encoded(value) {
+    const result = JSON.stringify(value);
+    if (new TextEncoder().encode(result).byteLength > MAX_ROW) throw new Error('Generated output exceeds the per-row storage limit.');
+    return result;
+  }
+
+  function outputStatements(ownerId, businessId, stage, output, generatedAt, guard, guardValues) {
+    if (!Array.isArray(output?.ideas) || !Array.isArray(output?.selectedIds) || !output.evaluations || typeof output.evaluations !== 'object') throw new Error('The stage engine returned invalid output.');
+    const provider = output.provider || 'simulation';
+    const outputRow = [ownerId, businessId, stage, provider, generatedAt, encoded(output.ideas), encoded(output.selectedIds)];
+    const queries = inserts('stage_outputs', ['owner_id', 'business_id', 'stage', 'provider', 'generated_at', 'ideas_json', 'selected_ids_json'], [outputRow], guard, guardValues);
+    const evaluations = Object.entries(output.evaluations).map(([ideaId, ratings]) => {
+      const id = Number(ideaId);
+      if (!Number.isInteger(id) || id < 1 || id > 100 || !Array.isArray(ratings)) throw new Error('The stage engine returned invalid evaluations.');
+      return [ownerId, businessId, stage, id, encoded(ratings), provider, generatedAt];
+    });
+    queries.push(...inserts('idea_evaluations', ['owner_id', 'business_id', 'stage', 'idea_id', 'ratings_json', 'provider', 'generated_at'], evaluations, guard, guardValues));
+    return queries;
+  }
+
+  async function findBusiness(ownerId, id) {
+    const row = await first('SELECT * FROM businesses WHERE owner_id=? AND id=?', ownerId, id);
+    if (!row) fail(404, 'Business not found.');
+    return row;
+  }
+
+  function hydrate(row, jobRows, outputRows) {
+    const record = JSON.parse(row.record_json);
+    record.revision = row.revision;
+    record.savedAt = row.updated_at;
+    record.phases = durations.map((duration, index) => {
+      const job = jobRows.find(item => item.stage === index + 1);
+      return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, ...(job.last_error ? { error: job.last_error } : {}) }
+        : { status: 'idle', started: 0, elapsed: 0, duration };
+    });
+    record.results = Object.fromEntries(outputRows.map(output => [output.stage, { stage: output.stage, ideas: JSON.parse(output.ideas_json), selectedIds: JSON.parse(output.selected_ids_json), provider: output.provider, generatedAt: output.generated_at }]));
+    if (!record.meta.startedOn && record.phases.every(phase => phase.status === 'complete')) {
+      record.meta.status = 'validation';
+      record.meta.nextAction = 'Validation complete. Ready to launch the demo business.';
+    }
+    return record;
+  }
+
+  async function business(ownerId, id) {
+    const row = await findBusiness(ownerId, id);
+    const jobRows = await rows('SELECT * FROM jobs WHERE owner_id=? AND business_id=? ORDER BY stage', ownerId, id);
+    const outputRows = await rows('SELECT * FROM stage_outputs WHERE owner_id=? AND business_id=? ORDER BY stage', ownerId, id);
+    return hydrate(row, jobRows, outputRows);
+  }
+
+  async function workspace(ownerId) {
+    const records = await rows('SELECT * FROM businesses WHERE owner_id=? ORDER BY created_at,id', ownerId);
+    const jobRows = await rows('SELECT * FROM jobs WHERE owner_id=? ORDER BY stage', ownerId);
+    const outputRows = await rows('SELECT * FROM stage_outputs WHERE owner_id=? ORDER BY stage', ownerId);
+    return { businesses: records.map(row => hydrate(row, jobRows.filter(job => job.business_id === row.id), outputRows.filter(output => output.business_id === row.id))), provider: 'simulation' };
+  }
+
+  async function complete(job) {
+    const key = `${job.owner_id}\0${job.business_id}\0${job.stage}\0${job.token}`;
+    if (activeCompletions.has(key)) return false;
+    activeCompletions.add(key);
+    try {
+      const source = await business(job.owner_id, job.business_id);
+      const generatedAt = iso(now());
+      const output = await generate(source, job.stage, generatedAt);
+      const fence = token(), timestamp = now();
+      const guardValues = [job.owner_id, job.business_id, job.stage, fence];
+      const queries = [
+        statement("UPDATE jobs SET status='complete',started_at=0,elapsed_ms=duration_ms,token=?,last_error=NULL,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running'", fence, timestamp, job.owner_id, job.business_id, job.stage, job.token),
+        statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, job.owner_id, job.business_id, ...guardValues),
+        ...outputStatements(job.owner_id, job.business_id, job.stage, output, generatedAt, jobGuard, guardValues)
+      ];
+      const result = await db.batch(queries);
+      return !!result[0]?.meta?.changes;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return false;
+      const fence = token(), timestamp = now();
+      const elapsed = Math.max(0, Math.min(job.duration_ms, job.elapsed_ms + Math.max(0, timestamp - job.started_at)));
+      // Never mark a failed generation complete, nor expose provider errors/secrets.
+      await db.batch([
+        statement("UPDATE jobs SET status='paused',started_at=0,elapsed_ms=?,token=?,last_error=?,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running'", elapsed, fence, 'The evaluation could not finish. Resume the stage to retry.', timestamp, job.owner_id, job.business_id, job.stage, job.token),
+        statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, job.owner_id, job.business_id, job.owner_id, job.business_id, job.stage, fence)
+      ]);
+      return false;
+    } finally { activeCompletions.delete(key); }
+  }
+
+  async function processDue(ownerId) {
+    // Leave room for reads and recovery writes within a hosted D1 invocation.
+    // A subsequent local tick or workspace poll continues a larger backlog.
+    const due = await rows(`SELECT * FROM jobs WHERE status='running' AND started_at + duration_ms - elapsed_ms <= ?${ownerId ? ' AND owner_id=?' : ''} ORDER BY updated_at LIMIT 8`, now(), ...(ownerId ? [ownerId] : []));
+    let completed = 0;
+    for (const job of due) if (await complete(job)) completed += 1;
+    return { completed };
+  }
+
+  async function create(ownerId, input) {
+    const record = normalize(input.record);
+    const mutation = token(), timestamp = now();
+    const guardValues = [ownerId, record.id, mutation];
+    const result = await db.batch([
+      statement('INSERT INTO businesses(owner_id,id,record_json,revision,mutation_token,created_at,updated_at) VALUES(?,?,?,1,?,?,?) ON CONFLICT(owner_id,id) DO NOTHING', ownerId, record.id, encoded(record), mutation, timestamp, timestamp),
+      ...inserts('jobs', jobColumns, initialJobs(ownerId, record, timestamp), businessGuard, guardValues)
+    ]);
+    if (!result[0]?.meta?.changes) fail(409, 'A business with that ID already exists.');
+    return json({ business: await business(ownerId, record.id) }, 201);
+  }
+
+  async function update(ownerId, id, input) {
+    const row = await findBusiness(ownerId, id);
+    if (!Number.isInteger(input.expectedRevision) || input.expectedRevision !== row.revision) fail(409, 'This business changed. Refresh it before saving again.');
+    if (!input.record || input.record.id !== id) fail(400, 'The business ID must match the URL.');
+    const old = JSON.parse(row.record_json), nextParams = params(input.record.params);
+    const changed = JSON.stringify(old.params) !== JSON.stringify(nextParams);
+    const next = { ...old, params: nextParams, created: old.created || !!input.record.created,
+      activeStep: Math.max(0, Math.min(4, Number(input.record.activeStep) || 0)),
+      meta: metadata(input.record.meta || {}, old.meta) };
+    if (changed && !next.meta.startedOn) next.meta.status = 'planning';
+    const mutation = token(), timestamp = now();
+    const guardValues = [ownerId, id, mutation];
+    const queries = [statement('UPDATE businesses SET record_json=?,revision=revision+1,mutation_token=?,updated_at=? WHERE owner_id=? AND id=? AND revision=?', encoded(next), mutation, timestamp, ownerId, id, input.expectedRevision)];
+    if (changed) {
+      queries.push(statement(`DELETE FROM jobs WHERE owner_id=? AND business_id=? AND ${businessGuard}`, ownerId, id, ...guardValues));
+      queries.push(statement(`DELETE FROM stage_outputs WHERE owner_id=? AND business_id=? AND ${businessGuard}`, ownerId, id, ...guardValues));
+      queries.push(...inserts('jobs', jobColumns, initialJobs(ownerId, next, timestamp), businessGuard, guardValues));
+    }
+    const result = await db.batch(queries);
+    if (!result[0]?.meta?.changes) fail(409, 'This business changed. Refresh it before saving again.');
+    return json({ business: await business(ownerId, id) });
+  }
+
+  async function stageAction(ownerId, id, stage, action, input) {
+    const row = await findBusiness(ownerId, id);
+    const record = JSON.parse(row.record_json);
+    if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision) fail(409, 'This business changed. Refresh it before continuing.');
+    const job = await first('SELECT * FROM jobs WHERE owner_id=? AND business_id=? AND stage=?', ownerId, id, stage);
+    if (!job) fail(404, 'Stage not found.');
+    if (action === 'start') {
+      if (!record.created) fail(409, 'Save your project parameters before starting a stage.');
+      if (stage > 1) {
+        const previous = await first('SELECT status FROM jobs WHERE owner_id=? AND business_id=? AND stage=?', ownerId, id, stage - 1);
+        if (previous?.status !== 'complete') fail(409, 'Complete the previous stage before continuing.');
+      }
+      if (job.status === 'running' || job.status === 'complete') return json({ business: await business(ownerId, id) });
+    } else if (job.status !== 'running') return json({ business: await business(ownerId, id) });
+    const timestamp = now(), fence = token();
+    const elapsed = action === 'pause' ? Math.max(0, Math.min(job.duration_ms, job.elapsed_ms + Math.max(0, timestamp - job.started_at))) : job.elapsed_ms;
+    const result = await db.batch([
+      statement('UPDATE jobs SET status=?,started_at=?,elapsed_ms=?,token=?,last_error=NULL,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status=? AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND revision=?)', action === 'start' ? 'running' : 'paused', action === 'start' ? timestamp : 0, elapsed, fence, timestamp, ownerId, id, stage, job.token, job.status, ownerId, id, row.revision),
+      statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, ownerId, id, ownerId, id, stage, fence)
+    ]);
+    if (!result[0]?.meta?.changes) {
+      const latest = await business(ownerId, id);
+      const status = latest.phases[stage - 1].status;
+      // Equivalent concurrent actions and an already completed stage are safe
+      // to acknowledge. A changed brief needs an explicit refresh instead.
+      if (status === 'complete' || status === (action === 'start' ? 'running' : 'paused')) return json({ business: latest });
+      fail(409, 'This business changed. Refresh it before continuing.');
+    }
+    return json({ business: await business(ownerId, id) });
+  }
+
+  async function launch(ownerId, id, input) {
+    const row = await findBusiness(ownerId, id);
+    if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision) fail(409, 'This business changed. Refresh it before continuing.');
+    const record = await business(ownerId, id);
+    if (!record.phases.every(phase => phase.status === 'complete')) fail(409, 'Complete all four stages before launching the business.');
+    if (record.meta.startedOn) return json({ business: record });
+    record.meta.startedOn = date(); record.meta.status = 'active';
+    record.meta.nextAction = 'Track sales, costs and your first customers.';
+    record.meta.activity.unshift({ date: date(), label: 'Demo business launched', description: 'Validation is complete. Operating revenue starts at €0.' });
+    delete record.results; delete record.revision; delete record.phases;
+    const result = await statement('UPDATE businesses SET record_json=?,revision=revision+1,mutation_token=?,updated_at=? WHERE owner_id=? AND id=? AND revision=?', encoded(record), token(), now(), ownerId, id, row.revision).run();
+    if (!result.meta?.changes) fail(409, 'This business changed. Refresh it before launching.');
+    return json({ business: await business(ownerId, id) });
+  }
+
+  async function importWorkspace(ownerId, input) {
+    if (!Array.isArray(input.businesses) || input.businesses.length > 100) fail(400, 'Import an array of at most 100 businesses.');
+    if (await first('SELECT id FROM businesses WHERE owner_id=? LIMIT 1', ownerId)) fail(409, 'This workspace already contains businesses.');
+    if (!input.businesses.length) return json(await workspace(ownerId));
+    const records = input.businesses.map(value => normalize(value, true));
+    if (new Set(records.map(record => record.id)).size !== records.length) fail(400, 'Imported business IDs must be unique.');
+    const mutation = token(), timestamp = now(), guardValues = [ownerId, mutation];
+    const queries = [statement('INSERT INTO workspace_imports(owner_id,token,created_at) SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM businesses WHERE owner_id=?) ON CONFLICT(owner_id) DO NOTHING', ownerId, mutation, timestamp, ownerId)];
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index], legacy = input.businesses[index];
+      const jobs = initialJobs(ownerId, record, timestamp, legacy);
+      // Imported stages must remain sequential; an incomplete earlier stage
+      // invalidates any claimed completed later stage.
+      let unlocked = true;
+      for (const job of jobs) { if (!unlocked) { job[3] = 'idle'; job[5] = 0; } if (job[3] !== 'complete') unlocked = false; }
+      queries.push(...inserts('businesses', ['owner_id', 'id', 'record_json', 'revision', 'mutation_token', 'created_at', 'updated_at'], [[ownerId, record.id, encoded(record), 1, mutation, timestamp, timestamp]], importGuard, guardValues));
+      queries.push(...inserts('jobs', jobColumns, jobs, importGuard, guardValues));
+      const generationRecord = { ...record, phases: jobs.map(item => ({ status: item[3], started: item[4], elapsed: item[5] })), results: {} };
+      for (const job of jobs) {
+        if (job[3] !== 'complete') continue;
+        const generatedAt = iso(timestamp);
+        const output = await generate(generationRecord, job[2], generatedAt);
+        generationRecord.results[job[2]] = { stage: job[2], ideas: output.ideas, selectedIds: output.selectedIds, provider: output.provider || 'simulation', generatedAt };
+        queries.push(...outputStatements(ownerId, record.id, job[2], output, generatedAt, importGuard, guardValues));
+      }
+    }
+    const result = await db.batch(queries);
+    if (!result[0]?.meta?.changes) fail(409, 'This workspace was initialized by another request. Refresh it to continue.');
+    return json(await workspace(ownerId));
+  }
+
+  async function fetch(request, ownerId) {
+    try {
+      if (typeof ownerId !== 'string' || !ownerId || ownerId.length > 256) fail(401, 'Sign in to open your workspace.');
+      const url = new URL(request.url);
+      const method = request.method.toUpperCase();
+      if (!['GET', 'POST', 'PUT'].includes(method)) fail(405, 'Method not allowed.');
+      if (method !== 'GET') {
+        const origin = request.headers.get('origin');
+        if ((origin && origin !== url.origin) || request.headers.get('sec-fetch-site') === 'cross-site') fail(403, 'Requests must come from this application.');
+      }
+      const path = url.pathname.replace(/\/$/, '');
+      if (method === 'GET' && path === '/api/config') return json({ mode: 'server', provider: 'simulation', durations });
+      if (method === 'GET' && path === '/api/workspace') { await processDue(ownerId); return json(await workspace(ownerId)); }
+      if (method === 'POST' && path === '/api/import') return await importWorkspace(ownerId, await body(request));
+      if (method === 'POST' && path === '/api/businesses') return await create(ownerId, await body(request));
+      const match = path.match(/^\/api\/businesses\/([^/]+)(?:\/(.*))?$/);
+      if (!match) fail(404, 'API endpoint not found.');
+      let id;
+      try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
+      if (!validId(id)) fail(400, 'Invalid business ID.');
+      const suffix = match[2] || '';
+      if (method === 'PUT' && !suffix) return await update(ownerId, id, await body(request));
+      if (method === 'POST' && suffix === 'launch') return await launch(ownerId, id, await body(request, true));
+      const action = suffix.match(/^stages\/([1-4])\/(start|pause)$/);
+      if (method === 'POST' && action) return await stageAction(ownerId, id, Number(action[1]), action[2], await body(request, true));
+      const evaluation = suffix.match(/^evaluations\/([1-4])\/(\d{1,3})$/);
+      if (method === 'GET' && evaluation) {
+        await findBusiness(ownerId, id);
+        await processDue(ownerId);
+        const ideaId = Number(evaluation[2]);
+        if (ideaId < 1 || ideaId > 100) fail(400, 'Invalid idea ID.');
+        const result = await first('SELECT ratings_json,provider,generated_at FROM idea_evaluations WHERE owner_id=? AND business_id=? AND stage=? AND idea_id=?', ownerId, id, Number(evaluation[1]), ideaId);
+        if (!result) fail(404, 'This evaluation is not available. Complete the stage first.');
+        return json({ ratings: JSON.parse(result.ratings_json), provider: result.provider, generatedAt: result.generated_at });
+      }
+      fail(404, 'API endpoint not found.');
+    } catch (error) {
+      return json({ error: error instanceof ApiError ? error.message : 'The server could not complete this request.' }, error instanceof ApiError ? error.status : 500);
+    }
+  }
+
+  return { fetch, processDue };
+}

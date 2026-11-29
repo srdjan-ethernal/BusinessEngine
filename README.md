@@ -1,27 +1,70 @@
-# Business Engine
+# BusinessEngine
 
-A static demo website for managing and preparing businesses. The **My business** home page shows three examples: **Robot factory**, **Dropshipping**, and **Amazon referrals**. The first two have demo start dates and earnings, while Amazon referrals has not launched yet.
+BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.
 
-**New business** opens a wizard with input parameters and four stages: Product Market Fit, Go-To-Market, Marketing, and Sales. Each business has its own details, from preparation to operation. The agents page introduces 24 expert agents. Stages are accelerated simulations that can be paused and resumed.
+The first server release adds persistent projects, authoritative stage progress, stored results and individual agent reasoning. The stages and all 24 agent assessments still use a deterministic **simulation provider**. No external AI, advertising, email, payment, or order services are connected. Earnings, demand signals, preorders and financial outcomes remain illustrative.
 
-Data is saved locally in the browser (`localStorage`).
+## Editions
 
-The [product marketing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) explains the BusinessEngine workflow and links to the demo. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes the product thesis, business model hypotheses, milestones, and an illustrative development budget. Both are accessible from the workspace navigation. All investment figures are planning examples, not commercial traction or an active fundraising offer.
+- [Public browser demo](https://srdjan-ethernal.github.io/BusinessEngine/): a static GitHub Pages site. Projects and progress use that browser's `localStorage` and do not sync between devices.
+- [Private server edition](https://forge-business-engine.spryhippo8.chatgpt.site): the existing owner-private Site. Signed-in users have separate persisted workspaces in D1. Access remains controlled by the Site's audience settings.
+- **Local server:** Node.js 24 or newer with SQLite, running as a single-user development workspace on `127.0.0.1`.
 
-Select an average agent score in any wizard stage, result table, or business plan to open the individual evaluations. Each idea and completed stage has 24 simulated agent scores, an explanation, evidence, and a suggested next step. Marketing shows the agent average separately from its combined score (40% agents and 60% market metrics).
+The [marketing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) presents the workflow. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes product hypotheses, proposed milestones and an illustrative development budget. Its figures are planning examples, not commercial traction or an active fundraising offer.
 
-## Verification
+## Run the local server
 
-If you have Node.js, run `node tests/portfolio.cjs`. The checks cover independent projects, background stages, pause and resume, persistence, and financial exports.
-
-## Running locally
-
-Open `index.html` in a browser, or start a local server from this directory:
+From this directory, with Node.js 24 or newer:
 
 ```sh
-python -m http.server 8080
+npm start
 ```
 
-Then open [http://localhost:8080](http://localhost:8080).
+No dependency installation or API key is required. Open the URL printed by the server; the default is [http://127.0.0.1:4173](http://127.0.0.1:4173).
 
-This is a demo without a backend or connections to real AI agents, sales, or payments. All financial data, results, and preorders are illustrative.
+Set environment variables in your shell before starting when needed:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `4173` | Local HTTP port |
+| `BUSINESS_ENGINE_DB` | `data/business-engine.sqlite` under this project | SQLite database filename |
+
+The server binds only to loopback and uses one local development identity. It is not a public multi-user authentication service. The `data/` directory and SQLite files are ignored by Git. Keep the database file to preserve the workspace between restarts.
+
+The local process checks due jobs once per second, so stages continue while the browser is closed **as long as the server is running**. After a restart, persisted elapsed time lets due jobs recover.
+
+## Persistence and stage behavior
+
+Server mode stores business briefs, stage jobs, ranked ideas and each agent's score, reasoning, evidence and suggested next step. Selecting an average score opens those saved evaluations. Marketing retains its separate combined ranking: 40% agent average and 60% simulated market metrics.
+
+The API owns stage transitions, validates stage dependencies and supports pause/resume. Parameter changes reset obsolete jobs and results. Optimistic revisions reject stale edits; job and operation tokens fence completions from an older brief. Records and queries are scoped to the signed-in user's identity.
+
+An empty server workspace can import the browser portfolio available on that origin, or its sample businesses. This bootstrap does not overwrite an existing server workspace. Browser storage is separate for the GitHub demo, the private Site and localhost. Unsaved drafts and view preferences remain local.
+
+The hosted Worker persists authoritative elapsed time and finalizes due work on the next authenticated API request. It does **not** have an always-on queue or autonomous AI orchestration yet. The local ticker and hosted request-driven recovery are different execution modes.
+
+## Static demo
+
+Open `index.html` directly, or serve this directory with any static HTTP server. The checked-in `runtime-config.js` sets `window.BUSINESS_ENGINE_API` to `null`, so static mode keeps the existing browser-local behavior and makes no backend requests.
+
+The local server and hosted Worker serve a runtime configuration pointing to their same-origin `/api`. Server mode shows connection errors and retries rather than silently treating failed server writes as saved browser data.
+
+## Verify
+
+```sh
+npm test
+```
+
+This runs the portfolio regression suite, API/SQLite integration tests, local HTTP server tests and server-client tests. Coverage includes independent projects, migration, background progress, restart recovery, pause/resume, owner isolation, validation, stale revisions, completion/reset races, stored reasoning and financial exports.
+
+## Hosted build
+
+In the managed Sites checkout, preserve the existing `.openai/hosting.json` `project_id`, declare `"d1": "DB"`, and omit `static` for the Worker deployment.
+
+```sh
+node scripts/build.mjs
+```
+
+The build embeds the static assets and portable API/engine into `dist/server/index.js`, then includes the hosting manifest and schema migrations from `drizzle/`. Sites provisions D1 and applies the committed migrations through its publishing workflow. Runtime secrets belong in Sites settings, never in source or browser assets. This release needs no external model secret.
+
+Next work includes live agent orchestration with cost controls, attributable research, team collaboration, and customer validation. These capabilities are not provided by the current simulation.
