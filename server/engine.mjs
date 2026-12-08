@@ -277,7 +277,7 @@ return {allIdeas, rankedIdeas, ideaContext};
 export function generateStage(record, stage, generatedAt = Date.now()) {
   if (!Number.isInteger(stage) || stage < 1 || stage > 4) throw new Error('Invalid stage');
   const domain = calculation(record);
-  const continuation = stage > 1 && record.results?.[1]?.provider === 'openai';
+  const continuation = stage > 1 && ['openai','gemini'].includes(record.results?.[1]?.provider);
   let ideas, selectedIds;
   if (continuation) {
     const simulated = new Map(domain.allIdeas().map(idea => [idea.id, idea]));

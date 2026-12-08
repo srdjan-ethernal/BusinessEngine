@@ -13,12 +13,13 @@ function plan(concept,sourceIds) {
     risks:Array.from({length:3},(_,i)=>({risk:'Unverified customer or delivery constraint '+i,mitigation:'Run a bounded pilot and document the measured outcome.'})),
     validationExperiments:Array.from({length:2},(_,i)=>({hypothesis:'The customer has a costly repetitive task '+i,test:'Observe five customer workflows and compare a bounded pilot.',successCriterion:'At least three customers commit to a pilot conversation.'})),sourceIds,dataGaps:['Actual customer willingness to pay is not established.']};
 }
-function fixture({fault,concurrency=3}={}) {
+function fixture({fault,concurrency=3,provider:providerName='openai',maxRequests,extraAttempts=0}={}) {
   const checkpoints=new Map(),calls=[],progress=[],reservations=[],usage=[];
   const client={ready:true,async request(options){
     const prompt=JSON.parse(options.input[1].content);
     const key=options.name+':'+(prompt.area||prompt.concepts?.[0].id||prompt.agent?.id+':'+prompt.plans?.[0].id||'concepts');
     await options.beforeRequest?.({kind:options.kind,estimatedInputTokens:100,maxOutputTokens:options.maxOutputTokens,attempt:1,model:options.model});
+    if(!calls.length)for(let i=0;i<extraAttempts;i++)await options.beforeRequest?.({kind:options.kind,estimatedInputTokens:100,maxOutputTokens:options.maxOutputTokens,attempt:i+2,model:options.model});
     calls.push({key,kind:options.kind,model:options.model,prompt});
     let data,sources=[];
     if(options.kind==='research'){
@@ -33,7 +34,7 @@ function fixture({fault,concurrency=3}={}) {
     await options.onUsage?.({...result.usage,responseId:result.responseId,model:result.model});
     return result;
   }};
-  const provider=createLivePmf({client,agents,config:{concurrency}});
+  const provider=createLivePmf({client,agents,config:{concurrency,provider:providerName,maxRequests}});
   const context={load:async key=>checkpoints.has(key)?structuredClone(checkpoints.get(key)):null,save:async(key,value)=>checkpoints.set(key,structuredClone(value)),report:async value=>progress.push(value),reserveRequest:async value=>reservations.push(value),recordUsage:async value=>usage.push(value)};
   return {provider,context,checkpoints,calls,progress,reservations,usage};
 }
@@ -93,4 +94,39 @@ test('missing source diversity and budget exhaustion cannot produce synthetic su
   const b=fixture({concurrency:1});let reserved=0;
   await assert.rejects(b.provider.run(record,{...b.context,reserveRequest:async()=>{if(++reserved>5){const error=new Error('Configured request budget reached');error.code='budget';throw error;}}}),e=>e.code==='budget');
   assert.equal(b.calls.length,5);assert.equal(b.checkpoints.size,5);assert.notEqual(b.progress.at(-1)?.phase,'complete');
+});
+
+test('Gemini and Tavily provenance survives all 100 plans and 2400 assessments',async()=>{
+  const f=fixture({provider:'gemini',fault:({options,result})=>{
+    if(options.kind==='research'){
+      assert.equal(typeof options.searchCheckpoint.load,'function');assert.equal(typeof options.searchCheckpoint.save,'function');
+      assert.equal(options.searchQuery,record.params.industry+' '+record.params.region+' '+JSON.parse(options.input[1].content).area+' '+new Date().getUTCFullYear());assert.equal(options.searchQuery.includes(record.params.advantages),false);assert.equal(options.searchQuery.includes(record.params.notes),false);
+      result.sources.forEach(source=>source.retrievedAt='2026-12-01T12:00:00Z');result.researchProvenance={provider:'tavily',generatedAt:'2026-12-01T12:00:00Z',responseId:'original-search'};
+    }
+  }});
+  const output=await f.provider.run(record,f.context);assert.equal(output.provider,'gemini');assert.equal(output.research.searchProvider,'tavily');assert.equal(output.research.sources.length,16);assert.equal(output.research.researchedAt,'2026-12-01T12:00:00.000Z');
+  assert.ok(output.ideas.every(idea=>idea.provider==='gemini'&&idea.plan.provenance.provider==='gemini'));assert.ok(Object.values(output.evaluations).flat().every(rating=>rating.provider==='gemini'));assert.ok(f.progress.every(item=>item.provider==='gemini'));assert.ok([...f.checkpoints.values()].every(item=>item.provider==='gemini'));assert.ok(f.calls.every(item=>item.model==='gemini-3.5-flash-lite'));
+  assert.equal(output.research.sources[0].retrievedAt,'2026-12-01T12:00:00Z');
+});
+
+test('cached OpenAI research cannot silently become Gemini research',async()=>{
+  const openai=fixture({concurrency:1});await openai.provider.run(record,openai.context);const gemini=fixture({provider:'gemini',concurrency:1});
+  await assert.rejects(gemini.provider.run(record,{...gemini.context,load:openai.context.load}),error=>error.code==='model_configuration');assert.equal(gemini.calls.length,0);
+});
+
+test('Tavily search has a separate durable checkpoint that survives Gemini extraction failure',async()=>{
+  const f=fixture({provider:'gemini',concurrency:1});let searches=0,fail=true;
+  const context={...f.context,save:async(key,value)=>{if(key==='research:0'&&fail){fail=false;throw new Error('Process stopped after extraction');}return f.context.save(key,value);}};
+  const client={async request(options){
+    if(options.webSearch){const saved=await options.searchCheckpoint.load();if(!saved){searches++;await options.searchCheckpoint.save({version:2,provider:'tavily',saved:true});}}
+    const prompt=JSON.parse(options.input[1].content);const i=PMF_RESEARCH_AREAS.indexOf(prompt.area);const sources=[0,1].map(j=>({url:`https://source${i%3}.example/${i}/${j}`,title:'Public source'}));
+    return {data:{summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source describes a customer or sector constraint.',sourceUrls:[source.url]})),gaps:['Customer interviews remain necessary.'],queries:['Actual query']},sources,usage:{totalTokens:100},model:'gemini-3.5-flash-lite',responseId:'search-extraction'};
+  }};
+  const provider=createLivePmf({client,agents,config:{provider:'gemini',concurrency:1}});
+  await assert.rejects(provider.run(record,context),/Process stopped/);assert.equal(searches,1);assert.ok(f.checkpoints.has('research:0:search'));
+  const abort=new AbortController();await assert.rejects(provider.run(record,{...context,signal:abort.signal,report:async()=>abort.abort()}),error=>error.name==='AbortError');assert.equal(searches,1);assert.ok(f.checkpoints.has('research:0'));
+});
+
+test('configured Gemini request limits above 300 allow accounted search and retry attempts',async()=>{
+  const f=fixture({provider:'gemini',concurrency:1,maxRequests:320,extraAttempts:40});const output=await f.provider.run(record,f.context);assert.equal(output.ideas.length,100);assert.equal(f.reservations.length,309);
 });

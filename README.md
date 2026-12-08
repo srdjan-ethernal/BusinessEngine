@@ -2,7 +2,7 @@
 
 BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.
 
-The Node/Hetzner edition supports real Product Market Fit research through the OpenAI Responses API: public web research, 100 detailed business plans, and 24 role-specific AI assessments per plan (2,400 saved assessments). An API key and API billing are required. See [AI setup](deploy/AI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
+The Node/Hetzner edition supports real Product Market Fit research through OpenAI or Gemini: public web research, 100 detailed business plans, and 24 role-specific AI assessments per plan (2,400 saved assessments). Configure a server API key and the provider's required search access. See [OpenAI setup](deploy/AI.md) or [Gemini setup and free-tier limits](deploy/GEMINI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
 
 ## Editions
 
@@ -22,6 +22,8 @@ npm start
 ```
 
 No dependency installation or API key is required for the default local simulation. Open the URL printed by the server; the default is [http://127.0.0.1:4173](http://127.0.0.1:4173). To enable real first-stage research locally, set `BUSINESS_ENGINE_PMF_PROVIDER=openai` and `OPENAI_API_KEY` in the server process environment. The server does not load `.env` files itself.
+
+For Gemini, use `BUSINESS_ENGINE_PMF_PROVIDER=gemini`, `GEMINI_API_KEY` and `TAVILY_API_KEY`. The default model is `gemini-3.5-flash-lite`; Tavily retrieves public evidence and Gemini writes plans and assessments. Both services offer limited free quotas; account billing settings determine any charges. Changing providers or models requires restarting PMF; saved results keep their original provider identity. No provider, model, paid plan or simulation fallback is selected automatically.
 
 Set environment variables in your shell before starting when needed:
 

@@ -59,7 +59,9 @@ export function createLivePmf({client,agents,config={}}={}) {
   if(!client||typeof client.request!=='function')throw new Error('A model client is required');
   if(!Array.isArray(agents)||agents.length!==24||new Set(agents.map(a=>a.id)).size!==24||agents.some(a=>typeof a.id!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/i.test(a.id)||!a.name||!a.role||!a.category||!a.code))throw new Error('Exactly 24 uniquely identified agent roles are required');
   const concurrency=Math.min(4,Math.max(1,Number(config.concurrency)||3));
-  const model=config.model||'gpt-6.1-terra';
+  const provider=config.provider||'openai';
+  if(!['openai','gemini'].includes(provider))throw new OpenAIRequestError('A supported research provider is required.','configuration');
+  const model=config.model||(provider==='gemini'?'gemini-3.5-flash-lite':'gpt-6.1-terra');
   const models={research:config.researchModel||model,planning:config.planningModel||model,evaluation:config.evaluationModel||model};
   return {models,totalTasks:PMF_TOTAL_TASKS,
     async run(record,context={}) {
@@ -72,36 +74,38 @@ export function createLivePmf({client,agents,config={}}={}) {
       const usage={inputTokens:0,outputTokens:0,totalTokens:0,webSearchCalls:0,completedRequests:0};
       const completed=new Set(); let researchCompleted=0,plansCompleted=0,evaluationsCompleted=0;
       let attemptedRequests=0;
-      const requestLimit=Math.min(300,Math.max(1,Number(config.maxRequests)||300));
+      const requestLimit=Math.min(10000,Math.max(1,Number(config.maxRequests)||(provider==='gemini'?320:300)));
       const reserveRequest=async meta=>{
         if(++attemptedRequests>requestLimit)throw new OpenAIRequestError('The configured request budget was reached. Completed work is preserved.','budget');
         return context.reserveRequest(meta);
       };
       const progress=async phase=>{
         throwIfAborted(signal);
-        await context.report?.({phase,completed:completed.size,total:PMF_TOTAL_TASKS,researchCompleted,researchTotal:8,plansCompleted,plansTotal:100,evaluationsCompleted,evaluationsTotal:2400,provider:'openai'});
+        await context.report?.({phase,completed:completed.size,total:PMF_TOTAL_TASKS,researchCompleted,researchTotal:8,plansCompleted,plansTotal:100,evaluationsCompleted,evaluationsTotal:2400,provider});
       };
       const account = result => {
         for(const key of ['inputTokens','outputTokens','totalTokens','webSearchCalls'])usage[key]+=Number(result.usage?.[key])||0;
         usage.completedRequests++;
       };
-      async function task(key,{kind,chosenModel,schema,input,maxOutputTokens,webSearch=false,validate}) {
+      async function task(key,{kind,chosenModel,schema,input,maxOutputTokens,webSearch=false,searchQuery,validate}) {
         throwIfAborted(signal);
         let result=await context.load?.(key);
         if(result!=null) {
           if(result.version!==1||!result.data||typeof result.model!=='string'||!Number.isFinite(Date.parse(result.generatedAt)))fail('A saved research checkpoint has an unsupported format.');
+          if((result.provider||'openai')!==provider)throw new OpenAIRequestError('Saved research uses a different provider. Restart Product Market Fit before continuing.','model_configuration');
           validateSchema(result.data,schema); validate?.(result);
         } else {
-          result=await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage});
+          result=await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,
+            ...(provider==='gemini'&&webSearch?{searchQuery,searchCheckpoint:{load:()=>context.load(key+':search'),save:value=>context.save(key+':search',value)}}:{})});
           validateSchema(result.data,schema);validate?.(result);
-          result={version:1,...result,generatedAt:new Date().toISOString()};
+          result={version:1,...result,provider,generatedAt:new Date().toISOString()};
           throwIfAborted(signal);
           await context.save?.(key,result);
         }
         account(result);completed.add(key);return result;
       }
       const research = await pool(PMF_RESEARCH_AREAS,concurrency,async(area,index)=>{
-        const result=await task('research:'+index,{kind:'research',chosenModel:models.research,schema:researchSchema,webSearch:true,maxOutputTokens:4000,
+        const result=await task('research:'+index,{kind:'research',chosenModel:models.research,schema:researchSchema,webSearch:true,searchQuery:`${brief.industry} ${brief.region} ${area} ${new Date(generatedAt).getUTCFullYear()}`,maxOutputTokens:4000,
           input:JSON.stringify({task:'Search public web sources for this research area. Prefer official data, industry associations, public regulatory documents, current competitor offers and attributable research. Execute web search; distinguish dates and region. Every factual finding must cite URLs from the sources actually consulted. Identify gaps rather than invent facts.',area,brief}),
           validate:result=>{
             if(!Array.isArray(result.sources)||!result.sources.length)fail('A research checkpoint has no retrieved sources.');
@@ -114,15 +118,15 @@ export function createLivePmf({client,agents,config={}}={}) {
       for(const part of research)for(const source of part.sources) {
         const url=safeSourceUrl(source.url);if(!url||sourceMap.has(url))continue;
         if(sourceMap.size>=160)break;
-        sourceMap.set(url,{id:'S'+String(sourceMap.size+1).padStart(3,'0'),url,title:String(source.title||new URL(url).hostname).slice(0,500),retrievedAt:part.generatedAt,areas:[part.area]});
+        sourceMap.set(url,{id:'S'+String(sourceMap.size+1).padStart(3,'0'),url,title:String(source.title||new URL(url).hostname).slice(0,500),retrievedAt:source.retrievedAt||part.researchProvenance?.generatedAt||part.generatedAt,areas:[part.area]});
       }
       if(sourceMap.size<8||new Set([...sourceMap.values()].map(s=>new URL(s.url).hostname.replace(/^www\./,''))).size<3)fail('Research needs at least eight usable public sources from three domains. Refine the brief or resume research later.');
       const sources=[...sourceMap.values()],registry=new Map(sources.map(source=>[source.id,source]));
-      const researchTimes=research.map(part=>Date.parse(part.generatedAt)).filter(Number.isFinite);
+      const researchTimes=research.map(part=>Date.parse(part.researchProvenance?.generatedAt||part.generatedAt)).filter(Number.isFinite);
       const researchedAt=new Date(Math.max(...researchTimes)).toISOString();
       const researchStartedAt=new Date(Math.min(...researchTimes)).toISOString();
       const findings=research.flatMap(part=>part.data.findings.map(finding=>({area:part.area,claim:finding.claim,sourceIds:[...new Set(finding.sourceUrls.map(url=>sourceMap.get(safeSourceUrl(url))?.id).filter(Boolean))]}))).filter(finding=>finding.sourceIds.length);
-      const evidence={sources,findings,gaps:research.flatMap(part=>part.data.gaps),coverageLimit:PMF_COVERAGE_LIMIT};
+      const evidence={sources,findings,gaps:research.flatMap(part=>part.data.gaps),coverageLimit:PMF_COVERAGE_LIMIT,...(provider==='gemini'?{searchProvider:'tavily'}:{})};
       const reviewEvidence=batch=>{
         const wanted=new Set(batch.flatMap(plan=>plan.sourceIds));
         // Retain one evidence source per research area as well as every source
@@ -137,7 +141,7 @@ export function createLivePmf({client,agents,config={}}={}) {
       const written=await pool(planBatches,concurrency,async(batch,index)=>{
         const result=await task('plans:'+index,{kind:'plans',chosenModel:models.planning,schema:plansSchema,maxOutputTokens:16000,
           input:JSON.stringify({task:'Write five substantive, distinct business plans for these exact IDs and names, using the saved brief and supplied research. Keep each plan concise, around 500–700 words and below 10,000 JSON bytes. Each plan needs concrete product/customer/competition, technology, go-to-market, implementation owners/timelines, RACI, risks, measurable validation experiments and explicit financial assumptions in EUR. The initial investment must not exceed initial capital. Do not claim customer validation, market figures or legal eligibility without source evidence. Cite at least two supplied source IDs, and mark forecasts and uncertain facts as hypotheses. Do not provide generic repeated templates.',brief,concepts:batch,research:evidence}),validate:result=>validatePlans(result.data,batch,registry,brief.capital)});
-        plansCompleted+=5;await progress('planning');return validatePlans(result.data,batch,registry,brief.capital).map(plan=>({...plan,provenance:{provider:'openai',model:result.model,responseId:result.responseId,generatedAt:result.generatedAt}}));
+        plansCompleted+=5;await progress('planning');return validatePlans(result.data,batch,registry,brief.capital).map(plan=>({...plan,provenance:{provider,model:result.model,responseId:result.responseId,generatedAt:result.generatedAt}}));
       },signal);
       const plans=written.flat().sort((a,b)=>a.id-b.id);
       if(plans.length!==100||!uniqueIds(plans))fail('The completed writing stage does not contain 100 unique plans.');
@@ -150,7 +154,7 @@ export function createLivePmf({client,agents,config={}}={}) {
         const suppliedResearch=reviewEvidence(batch),reviewRegistry=new Map(suppliedResearch.sources.map(source=>[source.id,source]));
         const result=await task('evaluation:'+agent.id+':'+index,{kind:'agent_review',chosenModel:models.evaluation,schema:ratingsSchema,maxOutputTokens:10000,
           input:JSON.stringify({task:'Assess each of these ten plans independently from your assigned specialist perspective. You have no other agent scores. Use a 0–100 score with a concise, auditable business assessment summary (80–500 characters), 1–3 evidence observations, unresolved risks and one concrete next step. This is a model assessment of a proposal, not validated market truth. Do not expose hidden chain-of-thought. Cite supplied source IDs and separate evidence from assumptions. Do not reward confident claims that lack evidence.',agent:{id:agent.id,name:agent.name,role:agent.role,category:agent.category,description:agent.description,input:agent.input,output:agent.output},rubric:{0:'Unworkable or unsupported',25:'Major feasibility or evidence gaps',50:'Plausible but unvalidated, material risks',75:'Concrete, evidence-informed and feasible with explicit remaining tests',100:'Exceptional fit and unusually strong attributable evidence; very rare before customer validation'},brief,plans:batch,research:suppliedResearch}),validate:result=>validateRatings(result.data,batch,reviewRegistry)});
-        for(const rating of validateRatings(result.data,batch,reviewRegistry)) evaluations[rating.ideaId].push({id:agent.id,name:agent.name,role:agent.role,category:agent.category,code:agent.code,score:rating.score,reasoning:rating.reasoning,evidence:rating.evidence,sourceIds:rating.sourceIds,next:rating.next,provider:'openai',model:result.model,generatedAt:result.generatedAt,responseId:result.responseId});
+        for(const rating of validateRatings(result.data,batch,reviewRegistry)) evaluations[rating.ideaId].push({id:agent.id,name:agent.name,role:agent.role,category:agent.category,code:agent.code,score:rating.score,reasoning:rating.reasoning,evidence:rating.evidence,sourceIds:rating.sourceIds,next:rating.next,provider,model:result.model,generatedAt:result.generatedAt,responseId:result.responseId});
         evaluationsCompleted+=10;await progress('evaluation');
       },signal);
       const ideas=plans.map(plan=>{
@@ -159,13 +163,13 @@ export function createLivePmf({client,agents,config={}}={}) {
         ratings.sort((a,b)=>agents.findIndex(agent=>agent.id===a.id)-agents.findIndex(agent=>agent.id===b.id));
         const f=plan.financials,revenue=round(f.price*f.expectedMonthlyUnits),cash=round((f.price-f.variableCostPerUnit)*f.expectedMonthlyUnits-f.monthlyFixedCosts);
         const score=Math.round(ratings.reduce((sum,r)=>sum+r.score,0)/24*10)/10;
-        return {id:plan.id,name:plan.name,icp:plan.targetCustomer,price:f.price,investment:f.initialInvestment,monthlyCash:cash,score,provider:'openai',model:plan.provenance.model,
+        return {id:plan.id,name:plan.name,icp:plan.targetCustomer,price:f.price,investment:f.initialInvestment,monthlyCash:cash,score,provider,model:plan.provenance.model,
           plan:{...plan,financials:{...f,monthlyRevenueEstimate:revenue,monthlyOperatingProfit:cash,paybackMonths:cash>0?round(f.initialInvestment/cash):null,roiPercent:round((cash*brief.roi/f.initialInvestment-1)*100),currency:'EUR',isForecast:true}},
           research:{sourceIds:plan.sourceIds},generatedAt};
       }).sort((a,b)=>b.score-a.score||a.id-b.id);
       if(new TextEncoder().encode(JSON.stringify(ideas)).byteLength>1800000)fail('The completed plans exceed the stored-output size limit.');
       await progress('complete');
-      return {stage:1,provider:'openai',generatedAt,ideas,selectedIds:ideas.slice(0,50).map(idea=>idea.id),evaluations,research:{...evidence,queries:research.flatMap(part=>part.data.queries),researchedAt,researchStartedAt},usage};
+      return {stage:1,provider,generatedAt,ideas,selectedIds:ideas.slice(0,50).map(idea=>idea.id),evaluations,research:{...evidence,queries:research.flatMap(part=>part.data.queries),researchedAt,researchStartedAt},usage};
     }
   };
 }

@@ -2,6 +2,8 @@
 
 Real PMF is available on the Node/Hetzner server. GitHub Pages and the managed Worker remain demos. A new Hetzner deployment selects the real provider but blocks starting PMF until an API key is configured. Existing sample results retain their simulation labels.
 
+This page describes OpenAI. For Google's provider, see [Gemini setup](GEMINI.md), including its Tavily research key and free-tier limits. Use `--provider openai` when switching back from Gemini; provider or model changes require an explicit PMF restart.
+
 ## 1. Create an API project and key
 
 Sign in to the [OpenAI API platform](https://platform.openai.com/). Configure [API billing](https://platform.openai.com/settings/organization/billing/overview) for your API organization, then create a project API key in [API keys](https://platform.openai.com/api-keys). Keep the key private; do not paste it into chat, GitHub, browser code or a shell command. API billing is separate from a ChatGPT subscription. See [OpenAI billing guidance](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform) and the [API quickstart](https://developers.openai.com/api/docs/quickstart).

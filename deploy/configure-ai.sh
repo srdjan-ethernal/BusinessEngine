@@ -6,52 +6,108 @@ usage() {
   cat <<'USAGE'
 Configure real Product Market Fit research on the Hetzner server.
   sudo bash /opt/businessengine/deploy/configure-ai.sh
+  sudo bash /opt/businessengine/deploy/configure-ai.sh --provider gemini
+  sudo bash /opt/businessengine/deploy/configure-ai.sh --provider gemini --keep-key --max-tokens 10000000
   sudo bash /opt/businessengine/deploy/configure-ai.sh --keep-key --max-tokens 10000000
 
 The API key is entered privately at a prompt, never as a command argument.
-Options: --model ID, --max-requests N, --max-tokens N, --concurrency 1..4, --keep-key.
-Defaults: gpt-6.1-terra, 300 requests, 8000000 tokens, concurrency 3.
+Options: --provider openai|gemini, --model ID, --max-requests N, --max-tokens N,
+         --concurrency 1..4, --keep-key.
+OpenAI defaults: gpt-6.1-terra, 300 requests, 8000000 tokens, concurrency 3.
+Gemini defaults: gemini-3.5-flash-lite, 320 requests, 8000000 tokens, concurrency 1.
+Gemini uses Tavily for public-source research. Both keys are entered privately.
+Both providers have limited free quotas; account settings determine any charges.
+This helper never upgrades account billing. --keep-key preserves unspecified settings.
 Limits are per research run, including retries; they are not a guaranteed dollar cap.
-Changing models requires restarting an existing research run in the application.
+Changing providers or models requires restarting an existing research run.
 USAGE
 }
 
 main() {
-  local model=gpt-6.1-terra requests=300 tokens=8000000 concurrency=3 keep=0 arg
+  local provider='' model='' requests='' tokens='' concurrency='' keep=0 arg
   while (($#));do
     arg=$1;shift
     case "$arg" in
       --help|-h) usage;return;;
       --keep-key) keep=1;;
-      --model|--max-requests|--max-tokens|--concurrency)
+      --provider|--model|--max-requests|--max-tokens|--concurrency)
         (($#))||{ printf 'Missing option value.\n' >&2;return 1; }
-        case "$arg" in --model) model=$1;;--max-requests) requests=$1;;--max-tokens) tokens=$1;;--concurrency) concurrency=$1;;esac;shift;;
+        case "$arg" in --provider) provider=$1;;--model) model=$1;;--max-requests) requests=$1;;--max-tokens) tokens=$1;;--concurrency) concurrency=$1;;esac;shift;;
       *) printf 'Unknown option.\n' >&2;return 1;;
     esac
   done
   [[ $(uname -s) == Linux && $(id -u) == 0 ]]||{ printf 'Run with sudo on the Hetzner Linux server.\n' >&2;return 1; }
-  [[ "$model" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$ && "$model" != sk-* ]]||{ printf 'Invalid model ID.\n' >&2;return 1; }
-  [[ "$requests" =~ ^[1-9][0-9]{0,4}$ && "$requests" -le 10000 ]]||{ printf 'Request limit must be 1..10000.\n' >&2;return 1; }
-  [[ "$tokens" =~ ^[1-9][0-9]{3,8}$ && "$tokens" -le 100000000 ]]||{ printf 'Token limit must be 1000..100000000.\n' >&2;return 1; }
-  [[ "$concurrency" =~ ^[1-4]$ ]]||{ printf 'Concurrency must be 1..4.\n' >&2;return 1; }
   local app_dir=/opt/businessengine config_dir=/etc/businessengine ai_file=/etc/businessengine/ai.env
   [[ -f "$app_dir/compose.yaml" && -f "$config_dir/.env" ]]||{ printf 'Run deploy/hetzner.sh first.\n' >&2;return 1; }
   [[ -f "$ai_file" && ! -L "$ai_file" ]]||{ printf 'AI configuration must be a regular file.\n' >&2;return 1; }
   exec 9>/run/lock/businessengine-deploy.lock
   flock -n 9||{ printf 'Another deployment/configuration is running.\n' >&2;return 1; }
-  docker image inspect businessengine-app:current >/dev/null
-  local key='' temp_file='' backup="$config_dir/ai.env.previous" mode domain ip
-  trap 'unset key; if [[ -n "${temp_file:-}" ]];then rm -f -- "$temp_file";fi' EXIT
+  read_saved() {
+    sed -n "s/^${1}='\([^']*\)'$/\1/p; s/^${1}=\([A-Za-z0-9_.:-]*\)$/\1/p" "$ai_file"
+  }
+  if [[ -z "$provider" && "$keep" == 1 ]];then
+    provider=$(read_saved BUSINESS_ENGINE_PMF_PROVIDER)
+    if [[ "$provider" == simulation ]];then provider=openai;fi
+  fi
+  provider=${provider:-openai}
+  local prefix label
+  case "$provider" in
+    openai) prefix=OPENAI;label=OpenAI;;
+    gemini) prefix=GEMINI;label=Gemini;;
+    *) printf 'Provider must be openai or gemini.\n' >&2;return 1;;
+  esac
   if ((keep));then
-    key=$(sed -n "s/^OPENAI_API_KEY='\([^']*\)'$/\1/p" "$ai_file")
+    model=${model:-$(read_saved "${prefix}_PMF_MODEL")}
+    requests=${requests:-$(read_saved "${prefix}_PMF_MAX_REQUESTS")}
+    tokens=${tokens:-$(read_saved "${prefix}_PMF_MAX_TOKENS")}
+    concurrency=${concurrency:-$(read_saved "${prefix}_PMF_CONCURRENCY")}
+  fi
+  if [[ "$provider" == gemini ]];then
+    model=${model:-gemini-3.5-flash-lite};requests=${requests:-320};concurrency=${concurrency:-1}
+  else
+    model=${model:-gpt-6.1-terra};requests=${requests:-300};concurrency=${concurrency:-3}
+  fi
+  tokens=${tokens:-8000000}
+  [[ "$model" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$ && "$model" != sk-* && "$model" != AIza* && "$model" != tvly-* ]]||{ printf 'Invalid model ID.\n' >&2;return 1; }
+  [[ "$requests" =~ ^[1-9][0-9]{0,4}$ && "$requests" -le 10000 ]]||{ printf 'Request limit must be 1..10000.\n' >&2;return 1; }
+  [[ "$tokens" =~ ^[1-9][0-9]{3,8}$ && "$tokens" -le 100000000 ]]||{ printf 'Token limit must be 1000..100000000.\n' >&2;return 1; }
+  [[ "$concurrency" =~ ^[1-4]$ ]]||{ printf 'Concurrency must be 1..4.\n' >&2;return 1; }
+  local -a retained_settings=()
+  local role model_override
+  if ((keep));then
+    for role in RESEARCH PLANNING EVALUATION;do
+      model_override=$(read_saved "${prefix}_${role}_MODEL")
+      if [[ -n "$model_override" ]];then
+        [[ "$model_override" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$ && "$model_override" != sk-* && "$model_override" != AIza* && "$model_override" != tvly-* ]]||{ printf 'Invalid saved role model ID.\n' >&2;return 1; }
+        retained_settings+=("${prefix}_${role}_MODEL='$model_override'")
+      fi
+    done
+  fi
+  if [[ "$provider" == gemini ]];then
+    printf 'Gemini writes plans and assessments; Tavily searches public sources. Both have limited free quotas.\n'
+    printf 'Account billing settings determine charges. No billing plan or paid fallback is enabled here.\n'
+  fi
+  docker image inspect businessengine-app:current >/dev/null
+  local key='' search_key='' temp_file='' backup="$config_dir/ai.env.previous" mode domain ip
+  trap 'unset key search_key; if [[ -n "${temp_file:-}" ]];then rm -f -- "$temp_file";fi' EXIT
+  if ((keep));then
+    key=$(read_saved "${prefix}_API_KEY")
+    if [[ "$provider" == gemini ]];then search_key=$(read_saved TAVILY_API_KEY);fi
   else
     [[ -t 0 ]]||{ printf 'Run in an interactive SSH terminal to enter the key privately.\n' >&2;return 1; }
-    read -r -s -p 'OpenAI API key (hidden): ' key
+    read -r -s -p "$label API key (hidden): " key
     printf '\n'
+    if [[ "$provider" == gemini ]];then read -r -s -p 'Tavily API key (hidden): ' search_key;printf '\n';fi
   fi
-  [[ "$key" =~ ^sk-[A-Za-z0-9_-]+$ && ${#key} -ge 19 && ${#key} -le 1003 ]]||{ printf 'A valid OpenAI key is required; configuration was not changed.\n' >&2;return 1; }
+  if [[ "$provider" == openai ]];then
+    [[ "$key" =~ ^sk-[A-Za-z0-9_-]+$ && ${#key} -ge 19 && ${#key} -le 1003 ]]||{ printf 'A valid OpenAI key is required; configuration was not changed.\n' >&2;return 1; }
+  else
+    [[ "$key" =~ ^AIza[A-Za-z0-9_-]+$ && ${#key} -ge 24 && ${#key} -le 255 ]]||{ printf 'A valid Gemini key is required; configuration was not changed.\n' >&2;return 1; }
+    [[ "$search_key" =~ ^tvly-[A-Za-z0-9_-]+$ && ${#search_key} -ge 21 && ${#search_key} -le 255 ]]||{ printf 'A valid Tavily key is required; configuration was not changed.\n' >&2;return 1; }
+  fi
   # Both values are restricted above. The key travels only through stdin and memory.
-  printf '{"apiKey":"%s","model":"%s"}' "$key" "$model" | docker run --rm -i --network bridge businessengine-app:current node server/check-openai.mjs
+  printf '{"apiKey":"%s","model":"%s"}' "$key" "$model" | docker run --rm -i --network bridge businessengine-app:current node "server/check-$provider.mjs"
+  if [[ "$provider" == gemini ]];then printf '{"apiKey":"%s"}' "$search_key" | docker run --rm -i --network bridge businessengine-app:current node server/check-tavily.mjs;fi
   mode=$(sed -n "s/^BUSINESS_ENGINE_MODE='\([^']*\)'$/\1/p" "$config_dir/.env")
   if [[ -z "$mode" ]];then
     domain=$(sed -n "s/^BUSINESS_ENGINE_DOMAIN='\([^']*\)'$/\1/p" "$config_dir/.env")
@@ -63,8 +119,10 @@ main() {
   cp -p "$ai_file" "$backup"
   temp_file=$(mktemp "$config_dir/.ai.env.XXXXXXXX")
   chmod 0600 "$temp_file"
-  printf "BUSINESS_ENGINE_PMF_PROVIDER=openai\nOPENAI_API_KEY='%s'\nOPENAI_PMF_MODEL='%s'\nOPENAI_PMF_MAX_REQUESTS=%s\nOPENAI_PMF_MAX_TOKENS=%s\nOPENAI_PMF_CONCURRENCY=%s\n" "$key" "$model" "$requests" "$tokens" "$concurrency" > "$temp_file"
-  unset key
+  printf "BUSINESS_ENGINE_PMF_PROVIDER=%s\n%s_API_KEY='%s'\n%s_PMF_MODEL='%s'\n%s_PMF_MAX_REQUESTS=%s\n%s_PMF_MAX_TOKENS=%s\n%s_PMF_CONCURRENCY=%s\n" "$provider" "$prefix" "$key" "$prefix" "$model" "$prefix" "$requests" "$prefix" "$tokens" "$prefix" "$concurrency" > "$temp_file"
+  if [[ "$provider" == gemini ]];then printf "GEMINI_SEARCH_PROVIDER=tavily\nTAVILY_API_KEY='%s'\n" "$search_key" >> "$temp_file";fi
+  if ((${#retained_settings[@]}));then printf '%s\n' "${retained_settings[@]}" >> "$temp_file";fi
+  unset key search_key
   mv "$temp_file" "$ai_file";temp_file=''
   if ! "${compose[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 120 app;then
     cp -p "$backup" "$ai_file"

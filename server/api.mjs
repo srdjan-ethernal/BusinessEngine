@@ -29,6 +29,18 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
   const capabilities = () => typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}};
+  const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
+  const providerName = () => capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
+  function generationError(error) {
+    if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
+    if(error?.provider==='tavily')return error.code==='rate_limit'?'Tavily search quota or rate limit was reached. Resume later.':error.code==='search_configuration'?'Configure a valid TAVILY_API_KEY on the server before resuming source research.':'Tavily source search could not finish. Resume later to retry.';
+    if(error?.code==='configuration')return configurationMessage();
+    if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider or model settings changed or the model is unavailable. Update the server settings and restart Product Market Fit.';
+    if(['search_configuration','search_unavailable'].includes(error?.code))return `${providerName()} source search is unavailable. Check the search provider and API key on the server before resuming.`;
+    if(['rate_limit','quota'].includes(error?.code))return `${providerName()} account quota or rate limit was reached. Resume later.`;
+    if(error?.code==='http'&&[401,403].includes(error?.status))return `${providerName()} API key was rejected. Update it on the server.`;
+    return 'The evaluation could not finish. Resume the stage to retry.';
+  }
   const liveStage = stage => typeof engine?.isBackgroundStage === 'function' && engine.isBackgroundStage(stage);
   function invalidateResearch(ownerId,id,timestamp,guardValues) {
     return liveStage(1)?[statement(`UPDATE pmf_runs SET status='superseded',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND status!='superseded' AND ${businessGuard}`,timestamp,ownerId,id,...guardValues)]:[];
@@ -36,7 +48,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   const enrich = (record,ownerId) => typeof engine?.enrichBusiness === 'function' ? engine.enrichBusiness(record,ownerId) : record;
   async function validateStart(stage) {
     if(typeof engine?.validateStart !== 'function')return;
-    try {await engine.validateStart(stage);} catch(error) {fail(error?.status===422?422:409, error?.code==='configuration'?'Configure OPENAI_API_KEY on the server to enable real research and agent assessments.':'This stage is not available.');}
+    try {await engine.validateStart(stage);} catch(error) {fail(error?.status===422?422:409, error?.code==='configuration'?configurationMessage():'This stage is not available.');}
   }
 
   function safeTree(value, depth = 0) {
@@ -272,7 +284,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       const fence = token(), timestamp = now();
       const elapsed = Math.max(0, Math.min(job.duration_ms, job.elapsed_ms + Math.max(0, timestamp - job.started_at)));
       // Never mark a failed generation complete, nor expose provider errors/secrets.
-      const publicError=error?.code==='budget'?'Research reached its request or token budget. Increase the server limit before resuming.':error?.code==='configuration'?'Configure OPENAI_API_KEY on the server before resuming.':error?.code==='model_configuration'?'Research model settings changed. Restart Product Market Fit to use the new settings.':error?.code==='rate_limit'?'The model account quota or rate limit was reached. Resume later.':error?.code==='http'&&error?.status===401?'The model API key was rejected. Update it on the server.':'The evaluation could not finish. Resume the stage to retry.';
+      const publicError=generationError(error);
       await db.batch([
         statement("UPDATE jobs SET status='paused',started_at=0,elapsed_ms=?,token=?,last_error=?,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running'", elapsed, fence, publicError, timestamp, job.owner_id, job.business_id, job.stage, job.token),
         statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, job.owner_id, job.business_id, job.owner_id, job.business_id, job.stage, fence)

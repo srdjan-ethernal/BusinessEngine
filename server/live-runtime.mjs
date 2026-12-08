@@ -1,5 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {createOpenAIClient, OpenAIRequestError} from './openai-client.mjs';
+import {createGeminiClient} from './gemini-client.mjs';
+import {createTavilyClient} from './tavily-client.mjs';
 import {createLivePmf, PMF_TOTAL_TASKS} from './live-pmf.mjs';
 
 const abort = () => new DOMException('The research run was paused, replaced, or claimed by another worker.', 'AbortError');
@@ -9,28 +11,47 @@ const encode = value => {const result=JSON.stringify(value);if(Buffer.byteLength
 
 export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,now=Date.now,leaseMs=60000,heartbeatMs=10000}={}) {
   if(!db||typeof simulation?.generateStage!=='function')throw new Error('A database and simulation provider are required');
-  const live=env.BUSINESS_ENGINE_PMF_PROVIDER==='openai';
+  const requested=env.BUSINESS_ENGINE_PMF_PROVIDER===undefined?'simulation':env.BUSINESS_ENGINE_PMF_PROVIDER;
+  const provider=['openai','gemini','simulation'].includes(requested)?requested:'unavailable';
+  const live=provider!=='simulation',supported=provider==='openai'||provider==='gemini';
+  const prefix=provider==='gemini'?'GEMINI':'OPENAI';
+  const displayName=provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':provider==='simulation'?'Simulation':'Unavailable provider';
+  const keyEnv=supported?prefix+'_API_KEY':null;
+  const requestedSearch=env.GEMINI_SEARCH_PROVIDER===undefined?'tavily':env.GEMINI_SEARCH_PROVIDER;
+  const searchProvider=provider==='gemini'?(requestedSearch==='tavily'?'tavily':'unavailable'):null;
+  const searchKeyEnv=provider==='gemini'?'TAVILY_API_KEY':null;
+  const searchNotice=provider==='gemini'?'Gemini and Tavily have limited free quotas. Your provider account settings determine billing.':null;
+  const defaultModel=provider==='gemini'?'gemini-3.5-flash-lite':'gpt-6.1-terra';
+  const model=env[prefix+'_PMF_MODEL']||defaultModel;
   const config={
-    model:env.OPENAI_PMF_MODEL||'gpt-6.1-terra',
-    researchModel:env.OPENAI_RESEARCH_MODEL||env.OPENAI_PMF_MODEL||'gpt-6.1-terra',
-    planningModel:env.OPENAI_PLANNING_MODEL||env.OPENAI_PMF_MODEL||'gpt-6.1-terra',
-    evaluationModel:env.OPENAI_EVALUATION_MODEL||env.OPENAI_PMF_MODEL||'gpt-6.1-terra',
-    concurrency:integer(env.OPENAI_PMF_CONCURRENCY,3,1,4)
+    provider,model,
+    researchModel:env[prefix+'_RESEARCH_MODEL']||model,
+    planningModel:env[prefix+'_PLANNING_MODEL']||model,
+    evaluationModel:env[prefix+'_EVALUATION_MODEL']||model,
+    concurrency:integer(env[prefix+'_PMF_CONCURRENCY'],provider==='gemini'?1:3,1,4)
   };
-  const requestLimit=integer(env.OPENAI_PMF_MAX_REQUESTS,300,1,10000);
-  const tokenLimit=integer(env.OPENAI_PMF_MAX_TOKENS,8000000,1000,100000000);
-  const client=injectedClient||createOpenAIClient({apiKey:env.OPENAI_API_KEY,model:config.model});
-  const ready=Boolean(client.ready);
+  const requestLimit=integer(env[prefix+'_PMF_MAX_REQUESTS'],provider==='gemini'?320:300,1,10000);
+  const tokenLimit=integer(env[prefix+'_PMF_MAX_TOKENS'],8000000,1000,100000000);
+  config.maxRequests=requestLimit;
+  const models={research:config.researchModel,planning:config.planningModel,evaluation:config.evaluationModel};
+  const validModel=value=>typeof value==='string'&&!/^(?:sk-|AIza|tvly-)/i.test(value)&&(provider==='gemini'?/^gemini-[A-Za-z0-9][A-Za-z0-9._-]{1,119}$/:/^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$/).test(value);
+  const modelsValid=[config.model,...Object.values(models)].every(validModel);
+  const searchClient=searchProvider==='tavily'?createTavilyClient({apiKey:env.TAVILY_API_KEY}):null;
+  const client=supported?(injectedClient||(provider==='gemini'?createGeminiClient:createOpenAIClient)({apiKey:env[keyEnv],model:config.model,...(provider==='gemini'?{searchClient}:{})})):null;
+  const keyReady=Boolean(client?.ready);
+  const ready=!live||supported&&modelsValid&&keyReady&&(provider!=='gemini'||searchProvider==='tavily'&&searchClient.ready);
   const active=new Map();
   const statement=(sql,...values)=>db.prepare(sql).bind(...values);
   const one=(sql,...values)=>statement(sql,...values).first();
   const all=async(sql,...values)=>(await statement(sql,...values).all()).results||[];
   const currentJob='EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=pmf_runs.owner_id AND j.business_id=pmf_runs.business_id AND j.stage=1 AND j.token=pmf_runs.job_token AND j.status=\'running\')';
   const guard=`id=? AND lease_token=? AND lease_expires>? AND status='running' AND ${currentJob}`;
-  const pmf=live&&ready?(injectedPmf||createLivePmf({client,agents,config})):null;
-  const modelSnapshot=JSON.stringify({research:config.researchModel,planning:config.planningModel,evaluation:config.evaluationModel});
+  const pmf=supported&&ready?(injectedPmf||createLivePmf({client,agents,config})):null;
+  const modelSnapshot=JSON.stringify({provider,...models,...(provider==='gemini'?{searchProvider}:{})});
+  function savedProvider(run){try{return JSON.parse(run.config_json).provider||'openai';}catch{return 'openai';}}
+  function sameConfiguration(snapshot){try{const saved=JSON.parse(snapshot);return (saved.provider||'openai')===provider&&Object.entries(models).every(([key,value])=>saved[key]===value)&&(provider!=='gemini'||saved.searchProvider===searchProvider);}catch{return false;}}
 
-  function capabilities(){return {pmf:{provider:live?'openai':'simulation',ready:!live||ready,reason:live&&!ready?'Configure OPENAI_API_KEY on the server to enable real research and agent assessments.':null,models:live?{research:config.researchModel,planning:config.planningModel,evaluation:config.evaluationModel}:null,requestLimit,tokenLimit,concurrency:config.concurrency,assessments:2400,plans:100}};}
+  function capabilities(){return {pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:provider==='gemini'&&searchProvider!=='tavily'?'Set GEMINI_SEARCH_PROVIDER to tavily on the server.':provider==='gemini'&&!searchClient.ready?'Configure TAVILY_API_KEY on the server to enable source research with Gemini.':null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,requestLimit,tokenLimit,concurrency:config.concurrency,assessments:2400,plans:100}};}
   function validateStart(stage){if(live&&stage===1&&!ready){const error=new Error(capabilities().pmf.reason);error.code='configuration';error.status=422;throw error;}}
 
   async function cancel(ownerId,businessId,{invalidate=false,exceptParams,jobToken,staleOnly=false}={}) {
@@ -53,13 +74,14 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   }
 
   async function enrichBusiness(record,ownerId){
-    if(record.phases[0].status==='complete'&&record.results?.[1]?.provider!=='openai'){
+    const storedProvider=record.results?.[1]?.provider;
+    if(record.phases[0].status==='complete'&&!['openai','gemini'].includes(storedProvider)){
       record.phases[0].live=false;record.phases[0].provider=record.results?.[1]?.provider||'simulation';return record;
     }
     const run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND brief_hash=? AND status!='superseded' ORDER BY created_at DESC LIMIT 1",ownerId,record.id,briefHash(record.params));
-    if(live||run||record.results?.[1]?.provider==='openai'){
+    if(live||run||['openai','gemini'].includes(storedProvider)){
       const stats=run?JSON.parse(run.progress_json):{completed:0,total:PMF_TOTAL_TASKS,researchCompleted:0,researchTotal:8,plansCompleted:0,plansTotal:100,evaluationsCompleted:0,evaluationsTotal:2400,phase:'ready'};
-      Object.assign(record.phases[0],{live:true,provider:'openai',progress:record.phases[0].status==='complete'?100:Math.min(99,Math.floor((stats.completed||0)/PMF_TOTAL_TASKS*100)),workTotal:PMF_TOTAL_TASKS,message:stats.phase||'ready',stats,runId:run?.id||null,usage:run?{requests:run.requests,tokens:run.tokens,reservedTokens:run.reserved_tokens,inputTokens:run.input_tokens,outputTokens:run.output_tokens,webSearchCalls:run.search_calls,requestLimit:run.request_limit,tokenLimit:run.token_limit}:null});
+      Object.assign(record.phases[0],{live:true,provider:record.phases[0].status==='complete'&&storedProvider?storedProvider:run?savedProvider(run):provider,progress:record.phases[0].status==='complete'?100:Math.min(99,Math.floor((stats.completed||0)/PMF_TOTAL_TASKS*100)),workTotal:PMF_TOTAL_TASKS,message:stats.phase||'ready',stats,runId:run?.id||null,usage:run?{requests:run.requests,tokens:run.tokens,reservedTokens:run.reserved_tokens,inputTokens:run.input_tokens,outputTokens:run.output_tokens,webSearchCalls:run.search_calls,requestLimit:run.request_limit,tokenLimit:run.token_limit}:null});
     }
     return record;
   }
@@ -75,7 +97,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     await statement(`INSERT INTO pmf_runs(id,owner_id,business_id,brief_hash,job_token,status,config_json,request_limit,token_limit,created_at,updated_at) SELECT ?,?,?,?,?,'paused',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=1 AND token=? AND status='running') ON CONFLICT DO NOTHING`,id,ownerId,businessId,hash,jobToken,modelSnapshot,requestLimit,tokenLimit,timestamp,timestamp,ownerId,businessId,jobToken).run();
     const run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND brief_hash=? AND status!='superseded'",ownerId,businessId,hash);
     if(!run)throw abort();
-    if(run.config_json!==modelSnapshot)throw new OpenAIRequestError('Research model settings changed. Restart Product Market Fit to use the new settings.','model_configuration');
+    if(!sameConfiguration(run.config_json))throw new OpenAIRequestError('Research provider or model settings changed. Restart Product Market Fit to use the new settings.','model_configuration');
     const acquired=await statement("UPDATE pmf_runs SET status='running',job_token=?,lease_token=?,lease_expires=?,request_limit=?,token_limit=?,updated_at=? WHERE id=? AND (lease_expires<=? OR lease_token='') AND EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=1 AND token=? AND status='running')",jobToken,lease,timestamp+leaseMs,requestLimit,tokenLimit,timestamp,run.id,timestamp,ownerId,businessId,jobToken).run();
     if(!acquired.meta?.changes){const error=new Error('Another worker is processing this research run.');error.code='lease_busy';throw error;}
     const controller=new AbortController();
