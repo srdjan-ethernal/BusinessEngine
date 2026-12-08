@@ -101,7 +101,10 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     return value.trim();
   }
 
-  function params(value) {
+  const innovationLevels=['standard','incremental','innovative','disruptive','breakthrough','new_category'];
+  const ideaDiversities=['concentrated','focused','balanced','broad','wide'];
+  const canonicalParams=value=>{const result={...value};if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;return result;};
+  function params(value,existing={}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Business parameters are required.');
     const capital = value.capital, roi = value.roi;
     if (typeof capital !== 'number' || !Number.isFinite(capital) || capital <= 0 || capital > 100000000) fail(400, 'Capital must be positive and at most 100,000,000.');
@@ -110,12 +113,16 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       name: text(value.name, 'Business name', 120, true),
       industry: text(value.industry, 'Industry', 120, true),
       capital, roi,
-      region: text(value.region, 'Market', 160, true),
+      region: text(value.region===undefined?existing.region??'Europe':value.region, 'Market', 160, true),
       advantages: text(value.advantages, 'Founder strengths', 6000),
       linkedin: text(value.linkedin, 'Social profile', 2000),
       website: text(value.website, 'Website', 2000),
-      notes: text(value.notes, 'Notes', 6000)
+      notes: text(value.notes, 'Notes', 6000),
+      innovationLevel:value.innovationLevel===undefined?existing.innovationLevel??'standard':value.innovationLevel,
+      ideaDiversity:value.ideaDiversity===undefined?existing.ideaDiversity??'balanced':value.ideaDiversity
     };
+    if(!innovationLevels.includes(result.innovationLevel))fail(400,'Choose a valid innovation level.');
+    if(!ideaDiversities.includes(result.ideaDiversity))fail(400,'Choose a valid idea diversity.');
     for (const key of ['linkedin', 'website']) {
       if (!result[key]) continue;
       let url;
@@ -144,7 +151,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   function normalize(input, imported = false) {
     if (!input || typeof input !== 'object' || !validId(input.id)) fail(400, 'A valid business ID is required.');
     const cleanParams = params(input.params);
-    const kind = cleanParams.industry.includes('dropshipping') ? 'dropshipping' : cleanParams.industry.includes('Affiliate') ? 'affiliate' : cleanParams.industry.includes('Robotics') ? 'robot' : 'custom';
+    const industry=cleanParams.industry.toLowerCase();
+    const kind = industry.includes('dropshipping') ? 'dropshipping' : industry.includes('affiliate')||industry.includes('referral') ? 'affiliate' : industry.includes('robot') ? 'robot' : 'custom';
     const meta = metadata(input.meta || {}, {
       kind, status: 'planning', startedOn: null, preparedOn: date(), earned: 0, profit: 0,
       orders: 0, customers: 0, monthlyRevenue: [], description: cleanParams.notes || 'Business in preparation.',
@@ -231,6 +239,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
 
   function hydrate(row, jobRows, outputRows,metadataRows=[],evaluationRows=[]) {
     const record = JSON.parse(row.record_json);
+    record.params.innovationLevel??='standard';record.params.ideaDiversity??='balanced';
     record.revision = row.revision;
     record.savedAt = row.updated_at;
     record.phases = durations.map((duration, index) => {
@@ -323,8 +332,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     const row = await findBusiness(ownerId, id);
     if (!Number.isInteger(input.expectedRevision) || input.expectedRevision !== row.revision) fail(409, 'This business changed. Refresh it before saving again.');
     if (!input.record || input.record.id !== id) fail(400, 'The business ID must match the URL.');
-    const old = JSON.parse(row.record_json), nextParams = params(input.record.params);
-    const changed = JSON.stringify(old.params) !== JSON.stringify(nextParams);
+    const old = JSON.parse(row.record_json), nextParams = params(input.record.params,old.params);
+    const changed = JSON.stringify(canonicalParams(old.params)) !== JSON.stringify(canonicalParams(nextParams));
     const next = { ...old, params: nextParams, created: old.created || !!input.record.created,
       activeStep: Math.max(0, Math.min(4, Number(input.record.activeStep) || 0)),
       meta: metadata(input.record.meta || {}, old.meta) };

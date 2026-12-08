@@ -7,6 +7,7 @@ const dist = path.join(__dirname, '..');
 const STORAGE = 'forge-businesses-v2';
 const LEGACY = 'forge-business-engine-v1';
 const INITIAL_TIME = Date.UTC(2026, 9, 11, 10, 0);
+const defaultedParameters=params=>({...params,innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity});
 
 function boot(initialStorage = {}) {
   let now = INITIAL_TIME;
@@ -64,6 +65,7 @@ assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.s
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.startedOn'), null);
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.earned'), 0);
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").phases.every(p=>p.status==="idle")'), true);
+assert.deepEqual(json('portfolio.businesses.map(b=>b.params.region)'),['Serbia and DACH','EU and Serbia','DACH'],'Existing example markets remain unchanged');
 assert.equal(run('window.AGENTS.length'), 22);
 assert.equal(run('new Set(window.AGENTS.map(a=>a.id)).size'), 22);
 assert.equal(run('window.AGENTS.some(agent=>["robotics","government"].includes(agent.id))'),false);
@@ -76,6 +78,9 @@ assert.deepEqual(json('portfolio.businesses'), originalRecords);
 assert.equal(run('portfolio.activeId'), null);
 assert.equal(run('state.created'), false);
 assert.equal(run('state.params.name'), '');
+assert.equal(run('state.params.region'),'Europe');
+assert.equal(run('state.params.innovationLevel'),'standard');
+assert.equal(run('state.params.ideaDiversity'),'balanced');
 assert.equal(run('location.hash'), 'project');
 assert.equal(run('available(1)'), false);
 const newId = run('state.id');
@@ -211,7 +216,7 @@ assert.equal(persisted.businesses.length, 4);
 assert.equal(persisted.activeId, newId);
 const reloaded = boot(app.stored);
 assert.equal(reloaded.run('state.id'), newId);
-assert.deepEqual(reloaded.json('portfolio.businesses'), json('portfolio.businesses'));
+assert.deepEqual(reloaded.json('portfolio.businesses'), json('portfolio.businesses').map(record=>({...record,params:defaultedParameters(record.params)})),'Reload only fills missing ideation defaults and preserves every saved result');
 assert.equal(reloaded.run('state.phases.every(p=>p.status==="complete")'), true);
 assert.equal(reloaded.run('state.meta.earned'), 0);
 
@@ -275,7 +280,7 @@ for (let i = 0; i < oldV2.businesses.length; i++) {
   assert.equal(after.activeStep, before.activeStep);
   assert.equal(after.savedAt, before.savedAt);
   assert.deepEqual(after.phases, before.phases, 'Copy migration must retain job status and elapsed time');
-  assert.deepEqual(after.params, english.params, 'Untouched demo parameters become English');
+  assert.deepEqual(after.params, defaultedParameters(english.params), 'Untouched demo parameters become English and receive default ideation settings');
   for (const field of ['kind', 'status', 'startedOn', 'preparedOn', 'earned', 'profit', 'orders', 'customers']) {
     assert.equal(after.meta[field], before.meta[field], `Migration must preserve ${field}`);
   }
@@ -380,8 +385,14 @@ function legacyHash(value) {
   for (const char of value) result = (result * 31 + char.charCodeAt(0)) >>> 0;
   return result;
 }
+function legacySeed(params){
+  const saved={...params};
+  if(saved.innovationLevel===undefined||saved.innovationLevel==='standard')delete saved.innovationLevel;
+  if(saved.ideaDiversity===undefined||saved.ideaDiversity==='balanced')delete saved.ideaDiversity;
+  return legacyHash(JSON.stringify(saved));
+}
 function legacyScores(params, ideaId, stage, roster) {
-  const seed = legacyHash(JSON.stringify(params));
+  const seed = legacySeed(params);
   return roster.map(agent =>
     62 + (legacyHash(seed + '|' + (ideaId - 1) + '|' + stage + '|' + (Number(agent.code.slice(1))-1)) % 370) / 10);
 }
@@ -411,7 +422,7 @@ for (const idea of scoredIdeas) {
     if (stage === 1) assert.equal(average, idea.score, 'PMF displayed average agrees with all active score details');
     if (stage === 2) assert.equal(average, idea.gtmScore, 'GTM displayed average agrees with all active score details');
     if (stage === 3) {
-      const seed = legacyHash(JSON.stringify(scoredParams));
+      const seed = legacySeed(scoredParams);
       const metricScore = 65 + (legacyHash('m' + seed + (idea.id - 1)) % 300) / 10;
       assert.equal(Math.round((average * .4 + metricScore * .6) * 10) / 10, idea.marketingScore,
         'Marketing remains the documented 40% agents / 60% metrics combination');

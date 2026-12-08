@@ -183,3 +183,26 @@ test('the real SQLite API supports frontend create, all four stages, stored eval
     assert.equal(freshBrowser.calls.filter(call => call.url === '/api/import').length, 0);
   } finally {db.close();}
 });
+
+test('custom-industry and ideation simulations retain browser and server parity across the funnel',async()=>{
+  const {generateStage}=await import(pathToFileURL(path.join(root,'server/engine.mjs')).href);
+  for(const settings of [
+    {industry:'Ocean cleanup services',innovationLevel:'standard',ideaDiversity:'balanced'},
+    {industry:'Ocean cleanup services',innovationLevel:'breakthrough',ideaDiversity:'wide'},
+    {industry:'ROBOTICS AND AUTOMATION',innovationLevel:'incremental',ideaDiversity:'concentrated'}
+  ]){
+    const app=harness(false,()=>{throw new Error('Static simulation must not call an API');});
+    app.run(`newBusiness();applyParams({...state.params,name:'Custom industry test',region:'Europe',capital:80000,advantages:'Qualified delivery team',notes:'Customer discovery first',...${JSON.stringify(settings)}},true,false)`);
+    const record=app.json('state'),browserIdeas=app.json('allIdeas()'),serverFirst=generateStage(record,1);
+    const browserById=new Map(browserIdeas.map(idea=>[idea.id,idea]));
+    for(const idea of serverFirst.ideas){
+      const browser=browserById.get(idea.id);
+      for(const field of ['name','icp','price','investment','monthlyCash','score','gtmScore','marketingScore','salesScore'])assert.equal(idea[field],browser[field],`${field} parity for ${settings.industry}/${settings.innovationLevel}/${settings.ideaDiversity}`);
+    }
+    if(settings.industry==='Ocean cleanup services'){
+      assert.equal(app.run('ideaContext().kind'),'custom');
+      assert.doesNotMatch(browserIdeas.map(idea=>idea.name).join(' '),/Robotic cell|Palletizing|Welding|Robot-as-a-Service/i);
+    }
+    for(const stage of [1,2,3,4])assert.deepEqual(generateStage(record,stage).selectedIds,app.json(`rankedIdeas(${stage}).map(idea=>idea.id)`),`Stage ${stage} rankings must agree for custom ideation`);
+  }
+});

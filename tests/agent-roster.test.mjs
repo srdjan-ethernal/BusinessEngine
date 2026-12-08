@@ -11,7 +11,11 @@ const originalIds=['technical','robotics','research','pmf','product','market','f
 const activeIds=originalIds.filter(id=>!['robotics','government'].includes(id));
 const record=(id='roster-project')=>({id,created:true,activeStep:1,params:{name:'Robotics integration',industry:'Robotics and automation',capital:150000,roi:18,region:'Serbia',advantages:'Engineering team',linkedin:'',website:'',notes:'Measured manufacturing pilots'}});
 const hash=value=>{let result=0;for(const character of value)result=(result*31+character.charCodeAt(0))>>>0;return result;};
-const originalScore=(params,ideaId,stage,code)=>62+hash(hash(JSON.stringify(params))+'|'+(ideaId-1)+'|'+stage+'|'+(Number(code.slice(1))-1))%370/10;
+const originalScore=(params,ideaId,stage,code)=>{
+  // Historical seeds predate these default-valued fields added by API hydration.
+  const originalParams={...params};if(originalParams.innovationLevel==='standard')delete originalParams.innovationLevel;if(originalParams.ideaDiversity==='balanced')delete originalParams.ideaDiversity;
+  return 62+hash(hash(JSON.stringify(originalParams))+'|'+(ideaId-1)+'|'+stage+'|'+(Number(code.slice(1))-1))%370/10;
+};
 const generatedOutput=()=>({stage:1,provider:'openai',ideas:Array.from({length:100},(_,index)=>({id:index+1,name:'Current plan '+(index+1),score:80})),selectedIds:Array.from({length:50},(_,index)=>index+1),evaluations:Object.fromEntries(Array.from({length:100},(_,index)=>[index+1,simulation.agentDefinitions.map(agent=>({...agent,score:80,provider:'openai',reasoning:'A saved assessment for the current team',evidence:['Recorded source evidence'],next:'Validate the pilot with customers.'}))]))});
 
 function fixture(run){

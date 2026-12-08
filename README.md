@@ -2,6 +2,15 @@
 
 BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.
 
+Industry accepts free text. New projects start with **Europe** as the target market; existing project markets stay unchanged. Two additional brief settings control the proposals:
+
+| Setting | Options | Default |
+| --- | --- | --- |
+| Innovation level | Standard business; Incremental innovation; Innovative business; Market disruption; Breakthrough innovation; Entirely new idea | Standard business |
+| Idea diversity | Concentrated; Moderately concentrated; Balanced; Broad; Very broad | Balanced |
+
+Innovation controls the intended novelty of the business approach. Diversity controls whether the 100 ideas explore related variations or a wider range of customers, problems and business models within the chosen industry and market. Both settings are saved with the brief and explicitly guide research, concept generation, detailed plans and agent reviews for OpenAI and Gemini. Higher novelty does not automatically mean a higher score: feasibility, evidence and capital constraints still apply. Meaningful changes to either setting reset obsolete analysis after confirmation; simply reopening an older project does not rewrite its results.
+
 The Node/Hetzner edition supports real Product Market Fit research through OpenAI or Gemini: public web research, 100 detailed business plans, and 22 role-specific AI assessments per plan (2,200 saved assessments). Configure a server API key and the provider's required search access. See [OpenAI setup](deploy/AI.md) or [Gemini setup and free-tier limits](deploy/GEMINI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
 
 ## Editions

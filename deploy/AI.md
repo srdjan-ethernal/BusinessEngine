@@ -28,6 +28,8 @@ Do not enter the API key in the website. It remains on the server and is never s
 
 Open your business on the server and save its brief: industry, available capital, target market, founder strengths and constraints. In Product Market Fit, choose **Start real research**. For an existing demo result, use **Run real PMF again**; the confirmation explains that later results are reset.
 
+Industry is free text and new projects default to Europe. Choose an innovation level and idea diversity before starting: these selections guide the research, the range of 100 proposals, detailed plans and all specialist assessments. A concentrated request still requires distinct proposals; a wide request remains within the saved industry, region and capital constraints. Novelty is a target to assess, not proof that a proposal is unprecedented or an automatic scoring bonus.
+
 The job researches eight areas, writes 100 detailed plans and evaluates every plan from 22 specialist AI roles. Each plan includes implementation, RACI, financial assumptions, risks, validation experiments and retrieved source references. Clicking an average score opens the individual assessments with model identity, evidence and concise reasoning summaries. The roles use the same configured model by default; they are not 22 separate people or model providers.
 
 Progress shows completed research tasks, plans and assessments. You can leave the browser while the server works. Pause/resume and server restarts reuse saved checkpoints. Editing the brief or explicitly restarting PMF discards obsolete results and starts fresh work. Completed external requests may still be billed when paused, and an interrupted request whose result was not saved may need to be repeated.

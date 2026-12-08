@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,rmdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {createApi} from '../server/api.mjs';
 import {createGeminiClient} from '../server/gemini-client.mjs';
+import {createOpenAIClient} from '../server/openai-client.mjs';
 import {createTavilyClient} from '../server/tavily-client.mjs';
 import {createRuntimeEngine} from '../server/live-runtime.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
 import * as simulation from '../server/engine.mjs';
-import {createGeminiHttpMock} from './fixtures/gemini-http.mjs';
+import {createGeminiHttpMock,createOpenAIHttpMock} from './fixtures/gemini-http.mjs';
 
 test('Gemini HTTP, durable runtime and API publish 100 plans with 2200 saved ratings in 257 requests',async t=>{
   const folder=await mkdtemp(join(tmpdir(),'businessengine-gemini-integration-')),filename=join(folder,'workspace.sqlite');
@@ -32,4 +34,54 @@ test('Gemini HTTP, durable runtime and API publish 100 plans with 2200 saved rat
   const browserPayload=JSON.stringify([await call('/api/config'),workspace,evaluation]);assert.equal(browserPayload.includes(apiKey),false);assert.equal(browserPayload.includes(searchApiKey),false);assert.equal(browserPayload.includes('api.openai.com'),false);
   await runtime.close();db.close();db=openSqliteDatabase(filename);connect();workspace=await call('/api/workspace');project=workspace.body.businesses[0];assert.deepEqual(project.results[1].research,research);assert.equal(http.requests.length,257);assert.equal((await call('/api/businesses/integrated-robot-factory/evaluations/1/100')).body.ratings.length,simulation.agentDefinitions.length);
   const accepted=new Set(project.results[1].selectedIds);assert.equal((await call('/api/businesses/integrated-robot-factory/stages/2/start','POST',{expectedRevision:project.revision})).status,200);timestamp+=20;assert.equal((await api.processDue()).completed,1);project=(await call('/api/workspace')).body.businesses[0];assert.equal(project.results[2].provider,'simulation');assert.equal(project.results[2].ideas.length,50);assert.ok(project.results[2].ideas.every(idea=>accepted.has(idea.id)&&idea.plan.provenance.provider==='gemini'&&idea.plan.executiveSummary===ideas.find(original=>original.id===idea.id).plan.executiveSummary));assert.equal(http.requests.length,257,'later simulation stages must not add Gemini calls');
+});
+
+for(const provider of ['openai','gemini'])test(`${provider} persists custom industry and propagates nondefault ideation through every real prompt`,async()=>{
+  const industry='Ocean cleanup and circular marine services',innovationLevel='new_category',ideaDiversity='wide',apiKey='mock-model-key-never-live',searchApiKey='tvly-mock-private-key-never-live';
+  const options={apiKey,searchApiKey,industry,region:'Europe',year:2026,innovationLevel,ideaDiversity,privateValues:['PRIVATE_ADVANTAGES','PRIVATE_NOTES']};
+  const http=provider==='gemini'?createGeminiHttpMock(options):createOpenAIHttpMock(options);
+  const client=provider==='gemini'?createGeminiClient({apiKey,searchClient:createTavilyClient({apiKey:searchApiKey,fetchImpl:http.fetchImpl}),fetchImpl:http.fetchImpl}):createOpenAIClient({apiKey,fetchImpl:http.fetchImpl,maxAttempts:1});
+  const db=openSqliteDatabase(':memory:'),env={BUSINESS_ENGINE_PMF_PROVIDER:provider,[provider==='gemini'?'GEMINI_API_KEY':'OPENAI_API_KEY']:apiKey,TAVILY_API_KEY:searchApiKey};
+  const runtime=createRuntimeEngine({db,env,simulation,client,now:()=>Date.UTC(2026,11,8,12)}),api=createApi({db,engine:runtime,now:()=>Date.UTC(2026,11,8,12)});
+  const call=async(path,method='GET',body)=>{const response=await api.fetch(new Request('https://parameters.test'+path,{method,headers:{Origin:'https://parameters.test','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'custom-owner');return {status:response.status,body:await response.json()};};
+  try{
+    const record={id:'custom-ideation',created:true,activeStep:1,params:{name:'Marine opportunity studio',industry,innovationLevel,ideaDiversity,region:'Europe',capital:150000,roi:18,advantages:'PRIVATE_ADVANTAGES',notes:'PRIVATE_NOTES',linkedin:'',website:''}};
+    const created=await call('/api/businesses','POST',{record});assert.equal(created.status,201);assert.equal(created.body.business.params.innovationLevel,innovationLevel);assert.equal(created.body.business.params.ideaDiversity,ideaDiversity);
+    assert.equal((await call('/api/businesses/custom-ideation/stages/1/start','POST',{})).status,200);
+    assert.equal((await api.processDue()).completed,1,JSON.stringify((await call('/api/workspace')).body));
+    const project=(await call('/api/workspace')).body.businesses[0];assert.equal(project.params.industry,industry);assert.equal(project.params.region,'Europe');assert.equal(project.params.innovationLevel,innovationLevel);assert.equal(project.params.ideaDiversity,ideaDiversity);assert.equal(project.results[1].provider,provider);assert.equal(project.results[1].ideas.length,100);
+    const generation=http.requests.filter(request=>request.kind!=='search');assert.equal(generation.length,249);assert.equal(http.requests.length,provider==='gemini'?257:249);
+    assert.deepEqual(new Set(generation.map(request=>request.kind)),new Set(['research_json','concepts_json','plans_json','ratings_json']));
+    assert.ok(generation.every(request=>request.prompt.brief.industry===industry&&request.prompt.brief.innovationLevel===innovationLevel&&request.prompt.brief.ideaDiversity===ideaDiversity));
+    const original=JSON.parse((await db.prepare('SELECT record_json FROM businesses WHERE owner_id=? AND id=?').bind('custom-owner','custom-ideation').first()).record_json);
+    assert.equal(original.params.innovationLevel,innovationLevel);assert.equal(original.params.ideaDiversity,ideaDiversity);
+  }finally{await runtime.close();db.close();}
+});
+
+test('normalizing legacy default parameters resumes the same Tavily checkpoint without another search credit',async()=>{
+  const apiKey='mock-model-key-never-live',searchApiKey='tvly-mock-key-never-live',industry='Ocean cleanup services',region='Europe';
+  const http=createGeminiHttpMock({apiKey,searchApiKey,industry,region,year:2026}),transport=[];let failFirstGeneration=true;
+  const fetchImpl=async(url,options)=>{transport.push(url);if(url.startsWith('https://generativelanguage.googleapis.com/')&&failFirstGeneration){failFirstGeneration=false;return new Response('private quota details',{status:429});}return http.fetchImpl(url,options);};
+  const client=createGeminiClient({apiKey,fetchImpl,searchClient:createTavilyClient({apiKey:searchApiKey,fetchImpl})}),db=openSqliteDatabase(':memory:');
+  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'gemini',GEMINI_API_KEY:apiKey,TAVILY_API_KEY:searchApiKey},simulation,client,now:()=>Date.UTC(2026,11,8,12)}),api=createApi({db,engine:runtime,now:()=>Date.UTC(2026,11,8,12)});
+  const call=async(path,method='GET',body)=>{const response=await api.fetch(new Request('https://resume.test'+path,{method,headers:{Origin:'https://resume.test','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'legacy-owner');return {status:response.status,body:await response.json()};};
+  try{
+    const record={id:'legacy-parameters',created:true,activeStep:1,params:{name:'Legacy project',industry,region,capital:150000,roi:18,advantages:'A delivery team',notes:'Customer discovery first',linkedin:'',website:''}};
+    assert.equal((await call('/api/businesses','POST',{record})).status,201);assert.equal((await call('/api/businesses/legacy-parameters/stages/1/start','POST',{})).status,200);assert.equal((await api.processDue()).completed,0);
+    const run=await db.prepare('SELECT * FROM pmf_runs').first();assert.equal(run.status,'paused');assert.equal(run.requests,2);
+    const checkpoint=await db.prepare("SELECT * FROM pmf_checkpoints WHERE task_key='research:0:search'").first();assert.ok(checkpoint);
+    const legacySearch=JSON.parse(checkpoint.value_json);legacySearch.version=2;legacySearch.inputHash='a'.repeat(64);
+    await db.prepare('UPDATE pmf_checkpoints SET value_json=? WHERE run_id=? AND task_key=?').bind(JSON.stringify(legacySearch),run.id,checkpoint.task_key).run();
+    const stored=await db.prepare('SELECT * FROM businesses').first(),legacyRecord=JSON.parse(stored.record_json);delete legacyRecord.params.innovationLevel;delete legacyRecord.params.ideaDiversity;
+    await db.prepare('UPDATE businesses SET record_json=? WHERE owner_id=? AND id=?').bind(JSON.stringify(legacyRecord),'legacy-owner',record.id).run();
+    await db.prepare('UPDATE pmf_runs SET brief_hash=? WHERE id=?').bind(createHash('sha256').update(JSON.stringify(legacyRecord.params)).digest('hex'),run.id).run();
+    const hydrated=(await call('/api/workspace')).body.businesses[0];assert.equal(hydrated.params.innovationLevel,'standard');assert.equal(hydrated.params.ideaDiversity,'balanced');
+    const saved=await call('/api/businesses/legacy-parameters','PUT',{record:hydrated,expectedRevision:hydrated.revision});assert.equal(saved.status,200);assert.equal(saved.body.business.phases[0].status,'paused');
+    assert.equal((await db.prepare('SELECT id FROM pmf_runs WHERE status!=?').bind('superseded').first()).id,run.id,'Adding default fields must preserve the original run');
+    assert.deepEqual(JSON.parse((await db.prepare('SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key=?').bind(run.id,checkpoint.task_key).first()).value_json),legacySearch,'Default normalization must preserve paid search evidence');
+    assert.equal((await call('/api/businesses/legacy-parameters/stages/1/start','POST',{})).status,200);assert.equal((await api.processDue()).completed,1);
+    assert.equal(transport.filter(url=>url==='https://api.tavily.com/search').length,8,'Each research area consumes one search credit, including the area completed before normalization');
+    assert.equal(transport.length,258,'Only the failed generation is repeated; no successful search is repeated');
+    const complete=(await call('/api/workspace')).body.businesses[0];assert.equal(complete.results[1].ideas.length,100);assert.equal((await db.prepare('SELECT search_calls FROM pmf_runs WHERE id=?').bind(run.id).first()).search_calls,8);
+  }finally{await runtime.close();db.close();}
 });

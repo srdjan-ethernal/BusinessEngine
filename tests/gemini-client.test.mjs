@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createGeminiClient,GeminiRequestError} from '../server/gemini-client.mjs';
 import {createTavilyClient} from '../server/tavily-client.mjs';
+import {createHash} from 'node:crypto';
 
 const secret='AIza-test-only-not-a-real-key-0123456789',searchKey='tvly-test-only-not-a-real-key-0123456789';
 const schema={type:'object',properties:{answer:{type:'string',minLength:2,maxLength:30}},required:['answer'],additionalProperties:false};
@@ -55,11 +56,37 @@ test('cached search survives failed extraction and retains original source times
   const fetchImpl=async(url)=>{if(url==='https://api.tavily.com/search'){searchCalls++;return json(searchResult());}return json(result(++generationCalls===1?'not-json':JSON.stringify(researchData())));};
   const client=createGeminiClient({apiKey:secret,fetchImpl,searchClient:createTavilyClient({apiKey:searchKey,fetchImpl})});
   const options={...args,schema:researchSchema,webSearch:true,searchQuery:query,searchCheckpoint:{load:async()=>checkpoint,save:async value=>{checkpoint=structuredClone(value);saves++;}},onUsage:value=>usages.push(value)};
-  await assert.rejects(client.request(options),error=>error.code==='validation');assert.equal(searchCalls,1);assert.equal(generationCalls,1);assert.equal(saves,1);assert.equal(checkpoint.provider,'tavily');assert.equal(checkpoint.version,2);assert.equal(usages.length,2);
+  await assert.rejects(client.request(options),error=>error.code==='validation');assert.equal(searchCalls,1);assert.equal(generationCalls,1);assert.equal(saves,1);assert.equal(checkpoint.provider,'tavily');assert.equal(checkpoint.version,3);assert.equal(Object.hasOwn(checkpoint,'inputHash'),false);assert.equal(usages.length,2);
   checkpoint.generatedAt='2026-01-01T12:00:00.000Z';checkpoint.sources.forEach(source=>source.retrievedAt=checkpoint.generatedAt);
   const value=await client.request(options);assert.equal(searchCalls,1);assert.equal(generationCalls,2);assert.equal(saves,1);assert.equal(usages.length,3);assert.equal(value.usage.totalTokens,20);assert.equal(value.researchProvenance.generatedAt,checkpoint.generatedAt);assert.equal(value.sources[0].retrievedAt,checkpoint.generatedAt);
   for(const mutation of [{provider:'gemini'},{version:1},{queryHash:'wrong'},{requestedModel:'gemini-another-model'}]){const original=structuredClone(checkpoint);Object.assign(checkpoint,mutation);await assert.rejects(client.request(options),error=>error.code==='model_configuration');checkpoint=original;}
   assert.equal(searchCalls,1);assert.equal(generationCalls,2);
+});
+
+test('legacy query-matched search survives added default parameters and directives without another Tavily credit',async()=>{
+  let checkpoint=null,searchCalls=0,generationCalls=0,extractionInput;const billed=[];
+  const fetchImpl=async(url,options)=>{
+    if(url==='https://api.tavily.com/search'){searchCalls++;return json(searchResult());}
+    generationCalls++;extractionInput=JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    return json(result(generationCalls===1?'incomplete-json':JSON.stringify(researchData())));
+  };
+  const client=createGeminiClient({apiKey:secret,fetchImpl,searchClient:createTavilyClient({apiKey:searchKey,fetchImpl})});
+  const oldInput=[{role:'system',content:'Use source evidence.'},{role:'user',content:JSON.stringify({brief:{industry:'Robotics',region:'Serbia'},task:'Research demand'})}];
+  const options={...args,input:oldInput,schema:researchSchema,webSearch:true,searchQuery:query,onUsage:usage=>billed.push(usage),searchCheckpoint:{load:async()=>checkpoint,save:async value=>{checkpoint=structuredClone(value);}}};
+  await assert.rejects(client.request(options),error=>error.code==='validation');
+  checkpoint.version=2;checkpoint.inputHash=createHash('sha256').update(JSON.stringify(oldInput)).digest('hex');
+  const normalized=[{role:'system',content:'Use source evidence and apply explicit innovation and diversity directives.'},{role:'user',content:JSON.stringify({brief:{industry:'Robotics',region:'Serbia',innovationLevel:'standard',ideaDiversity:'balanced'},task:'Research demand',ideation:{innovation:'Use established business models.',diversity:'Balance adjacent customer segments.'}})}];
+  assert.notEqual(checkpoint.inputHash,createHash('sha256').update(JSON.stringify(normalized)).digest('hex'));
+  const value=await client.request({...options,input:normalized});
+  assert.equal(searchCalls,1);assert.equal(generationCalls,2);assert.equal(billed.filter(usage=>usage.provider==='tavily').length,1);assert.equal(value.usage.searchCredits,1);
+  assert.deepEqual(extractionInput.originalInput,normalized,'Extraction must receive new default fields and instructions while reusing identical public search');
+  const original=structuredClone(checkpoint);
+  await assert.rejects(client.request({...options,input:normalized,searchQuery:query+' disruptive wide'}),error=>error.code==='model_configuration');
+  checkpoint=structuredClone(original);checkpoint.sources[0].url='http://127.0.0.1/private';
+  await assert.rejects(client.request({...options,input:normalized}),error=>error.code==='validation');
+  checkpoint=structuredClone(original);checkpoint.content[0].url='https://unretrieved.example/source';
+  await assert.rejects(client.request({...options,input:normalized}),error=>error.code==='validation');
+  assert.equal(searchCalls,1);assert.equal(generationCalls,2,'Rejected query or source changes must not make a model request');
 });
 
 test('failed search stops before any generation and extraction cannot invent URLs or queries',async()=>{

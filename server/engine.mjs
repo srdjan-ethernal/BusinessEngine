@@ -43,8 +43,25 @@ const AGENTS = [
     return result;
   }
 
+  function simulationParams(params){const copy={...params};if(copy.innovationLevel===undefined||copy.innovationLevel==='standard')delete copy.innovationLevel;if(copy.ideaDiversity===undefined||copy.ideaDiversity==='balanced')delete copy.ideaDiversity;return copy;}
+  function simulationProposal(ctx,index,params){
+    const novelty=['standard','incremental','innovative','disruptive','breakthrough','new_category'].includes(params.innovationLevel)?params.innovationLevel:'standard';
+    const diversity=['concentrated','focused','balanced','broad','wide'].includes(params.ideaDiversity)?params.ideaDiversity:'balanced';
+    const familyCount=diversity==='concentrated'?1:diversity==='focused'?Math.min(3,ctx.names.length):ctx.names.length;
+    const segmentCount=diversity==='concentrated'?1:diversity==='focused'?Math.min(2,ctx.segments.length):ctx.segments.length;
+    const nameIndex=index%familyCount,segmentIndex=Math.floor(index/familyCount)%segmentCount;
+    const prefixes={standard:'',incremental:'Improved ',innovative:'New approach to ',disruptive:'Alternative model for ',breakthrough:'Advanced concept for ',new_category:'New category: '};
+    const approaches={incremental:'Improve an established offer with a practical customer benefit.',innovative:'Combine familiar solutions into a new customer experience.',disruptive:'Test a different way to deliver or charge for an existing customer need.',breakthrough:'Explore a substantial technical or service advance and test its feasibility.',new_category:'Explore a new type of offer and test whether customers understand and need it.'};
+    const scopes={concentrated:'Close variations of one core offer for the same customers.',focused:'Several related offers for a small set of customers.',broad:'Related offers for neighboring customer needs and sales channels.',wide:'Different business models and customer groups across the chosen industry value chain.'};
+    let suffix='';
+    if(diversity==='concentrated'||diversity==='focused')suffix=' · variation '+(Math.floor(index/(familyCount*segmentCount))+1);
+    if(diversity==='broad')suffix=' · '+['adjacent customers','partner delivery','a new sales channel','a related service'][Math.floor(index/familyCount)%4];
+    if(diversity==='wide')suffix=' · '+['value-chain services','a platform model','shared ownership','a licensing model','a new customer group'][index%5];
+    return {name:prefixes[novelty]+ctx.names[nameIndex]+' '+ctx.segments[segmentIndex]+suffix,nameIndex,icpIndex:diversity==='concentrated'?0:diversity==='focused'?index%Math.min(2,ctx.icp.length):index%ctx.icp.length,innovationApproach:approaches[novelty],ideaScope:scopes[diversity]};
+  }
+
   function scores(params, ideaId, stage, agents = AGENTS || []) {
-    const seed = hash(JSON.stringify(params));
+    const seed = hash(JSON.stringify(simulationParams(params)));
     const index = Number(ideaId) - 1;
     return agents.map((agent, agentIndex) => ({
       ...agent,
@@ -63,8 +80,8 @@ const AGENTS = [
     const context = payload.context || {};
     const stage = Math.max(1, Math.min(4, numeric(payload.stage) || 1));
     const kind = context.kind || 'robot';
-    const offer = kind === 'dropshipping' ? 'a curated store and supplier delivery' : kind === 'affiliate' ? 'comparison content and affiliate recommendations' : 'a robotic pilot, integration and service';
-    const channels = kind === 'dropshipping' ? 'Instagram, search, content and email' : kind === 'affiliate' ? 'organic search, a newsletter and social media' : 'direct B2B outreach, LinkedIn and email';
+    const offer = kind === 'dropshipping' ? 'a curated store and supplier delivery' : kind === 'affiliate' ? 'comparison content and affiliate recommendations' : kind === 'custom' ? context.offer||'a proposed industry-specific product or service' : 'a robotic pilot, integration and service';
+    const channels = kind === 'dropshipping' ? 'Instagram, search, content and email' : kind === 'affiliate' ? 'organic search, a newsletter and social media' : kind === 'custom' ? context.channels||'customer interviews, relevant communities and partnerships' : 'direct B2B outreach, LinkedIn and email';
     const stageEvidence = stage === 1 ? `Saved problem statement: ${excerpt(context.problem) || 'Customer problem still needs validation.'}`
       : stage === 2 ? `Proposed channels: ${channels}.`
       : stage === 3 ? `Demo campaign: ${number(idea.visits)} visits, ${number(idea.replies)} email replies and ${number(idea.subscribers)} subscriptions.`
@@ -239,22 +256,23 @@ const AGENTS = [
 
 
 const AgentEvaluations = {scores, average};
-function businessKind(industry){return industry.includes('dropshipping')?'dropshipping':industry.includes('Affiliate')?'affiliate':industry.includes('Robotics')?'robot':'custom';}
+function businessKind(industry){const value=String(industry||'').toLocaleLowerCase();return value.includes('dropshipping')?'dropshipping':value.includes('affiliate')||value.includes('referral')?'affiliate':value.includes('robot')?'robot':'custom';}
 function calculation(state) {
 const names=['Cobot palletizing','Vision QC platform','Robot-as-a-Service','AMR warehouse logistics','Robotic welding','Automated packaging','Robot cell servicing','Digital twin','Order picking robot','Cobot operator training','Modular grippers','Predictive maintenance','Robotic sorting','Laboratory automation','Mobile inspection'];
 const segments=['for small businesses','for the food sector','for the automotive industry','for distribution centers','for the metal industry','for the electronics industry','for the pharmaceutical sector'];
 function hash(s){let n=0;for(const c of s)n=(n*31+c.charCodeAt(0))>>>0;return n;}
 function ideaContext(){
  const kind=businessKind(state.params.industry);
+ if(kind==='custom')return {kind,names:['Specialist consulting','Managed service','Customer training','Product customization','Maintenance service','Equipment rental','Quality review','Planning support','Subscription service','Local delivery','Partner marketplace','Research service','Workflow support','Digital resources','Customer support'],segments:['for small businesses','for independent professionals','for local organizations','for growing teams','for established companies','for new customers','for specialist buyers'],prices:[500,1200,150,350,450,250,800,600,90,300,75,900,400,50,200],icp:['Business owner','Team manager','Independent professional','Service buyer'],model:'Industry-specific products and services',offer:'a proposed industry-specific product or service',problem:'The project brief suggests customer needs to investigate. The simulation does not establish demand or verified industry facts.',solution:'An illustrative offer, a small customer test and a delivery process adapted to the chosen industry.',channels:'Customer interviews, relevant professional communities, partnerships and a focused test page.',plan:'The founder defines the offer, a delivery owner prepares a small pilot, marketing tests the message and finance checks the assumptions. Demo timeline: customer research in 2 weeks, pilot preparation in 3 weeks and market testing in 4 weeks.'};
  if(kind==='dropshipping')return {kind,names:['Desk organizers','Home office accessories','Travel organizers','Smart kitchen equipment','Pet supplies','Fitness accessories','Home decor','Eco-friendly accessories','Personalized gifts','LED lighting','Phone accessories','Camping equipment','Practical household tools','Personal care accessories','Hobby equipment'],segments:['for home offices','for young families','for travel enthusiasts','for small apartments','for active shoppers','for gifts','for creative users'],prices:[39,59,29,69,45,55,49,35,65,79,25,89,49,35,59],icp:['Home office shopper','Online shopper','Home goods shopper','Gift shopper'],model:'Online sales',problem:'Online shoppers want practical products, clear information and reliable delivery. We test the problem through offer quality, pricing and the buying experience.',solution:'A test store, a curated product catalog, partner suppliers, an ordering flow and customer support.',channels:'Instagram, search, content and email. Catalog: a core product, bundles and accessories.',plan:'The founder manages the assortment and decisions, marketing manages ads, the partner ships products and support tracks orders. Demo timeline: supplier checks in 2 weeks, store in 3 weeks, campaign testing in 4 weeks.'};
  if(kind==='affiliate')return {kind,names:['Home office guide','Ergonomic chair comparisons','Headphone reviews','Smart home guide','Laptop accessory recommendations','Monitor comparisons','Travel accessory guide','Photography equipment reviews','Kitchen equipment recommendations','Fitness device guide','E-reader comparisons','Gaming equipment recommendations','Office lighting reviews','Hobby equipment guide','Household tool comparisons'],segments:['for beginners','for small budgets','for advanced users','for remote work','for freelancers','for small teams','for shoppers in DACH'],prices:[12,18,8,15,6,20,5,24,7,10,6,16,5,9,8],icp:['Buying guide reader','Comparison shopper','Newsletter subscriber','Search visitor'],model:'Affiliate commission',problem:'Shoppers struggle to choose between competing products. The idea adds value through clear content and help with buying decisions.',solution:'A content website with comparisons, reviews and demo affiliate recommendations. There is no active affiliate account or confirmed commission revenue.',channels:'Organic search, a newsletter and social media. Catalog: guides, comparisons and reviews.',plan:'The founder selects a niche, the editor prepares content, marketing tracks traffic and the analyst checks demo conversions. Demo timeline: research in 2 weeks, initial content in 4 weeks, audience testing in 4 weeks.'};
  return {kind,names,segments,prices:[18500,4200,12500,28000,35000,16000,2900,6400,22000,1200,3400,4800,19000,25000,7800],icp:['Operations director','Quality manager','Production director','Logistics manager'],model:'B2B sales + service',problem:'Manufacturers struggle with repetitive tasks, workforce availability and consistent quality.',solution:'A modular robotic solution with sensors, integration and training. A pilot cell with performance monitoring and a service package.',channels:'Direct B2B sales, LinkedIn and email. Catalog: a core package, integration and annual servicing.',plan:'The founder owns the decisions. The technical team runs the pilot, sales manages customers, and finance and legal agents provide assessments. Demo timeline: research in 2 weeks, pilot in 6 weeks, sales testing in 4 weeks.'};
 }
-function allIdeas(){const seed=hash(JSON.stringify(state.params)),ctx=ideaContext();return Array.from({length:100},(_,i)=>{
- const niche=ctx.segments[Math.floor(i/15)%ctx.segments.length];const name=ctx.names[i%15]+' '+niche;
- const rating=phase=>AgentEvaluations.average(AgentEvaluations.scores(state.params,i+1,phase));
- const price=ctx.prices[i%15],units=ctx.kind==='dropshipping'?100:ctx.kind==='affiliate'?120:1;
- return {id:i+1,name,score:rating(1),gtmScore:rating(2),marketingAgentScore:rating(3),salesScore:rating(4),metricScore:65+(hash('m'+seed+i)%300)/10,marketingScore:Math.round((rating(3)*.4+(65+(hash('m'+seed+i)%300)/10)*.6)*10)/10,price,investment:Math.round(state.params.capital*(.5+((i+1)%6)*.06)),monthlyCash:Math.round(price*units*(ctx.kind==='dropshipping'?.25:.6+((i+1)%5)*.1)),icp:ctx.icp[i%4],visits:1800+hash('v'+seed+i)%6500,replies:20+hash('e'+seed+i)%160,subscribers:80+hash('s'+seed+i)%600};
+function allIdeas(){const params=simulationParams(state.params),seed=hash(JSON.stringify(params)),ctx=ideaContext();return Array.from({length:100},(_,i)=>{
+ const proposal=simulationProposal(ctx,i,state.params),name=proposal.name;
+ const rating=phase=>AgentEvaluations.average(AgentEvaluations.scores(params,i+1,phase));
+ const price=ctx.prices[proposal.nameIndex],units=ctx.kind==='dropshipping'?100:ctx.kind==='affiliate'?120:1;
+ return {id:i+1,name,score:rating(1),gtmScore:rating(2),marketingAgentScore:rating(3),salesScore:rating(4),metricScore:65+(hash('m'+seed+i)%300)/10,marketingScore:Math.round((rating(3)*.4+(65+(hash('m'+seed+i)%300)/10)*.6)*10)/10,price,investment:Math.round(state.params.capital*(.5+((i+1)%6)*.06)),monthlyCash:Math.round(price*units*(ctx.kind==='dropshipping'?.25:.6+((i+1)%5)*.1)),icp:ctx.icp[proposal.icpIndex],...(proposal.innovationApproach?{innovationApproach:proposal.innovationApproach}:{}),...(proposal.ideaScope?{ideaScope:proposal.ideaScope}:{}),visits:1800+hash('v'+seed+i)%6500,replies:20+hash('e'+seed+i)%160,subscribers:80+hash('s'+seed+i)%600};
 });}
 function rankedIdeas(stage,all=false){let ideas=allIdeas().sort((a,b)=>b.score-a.score||a.id-b.id);if(stage===1)return all?ideas:ideas.slice(0,50);ideas=ideas.slice(0,50).sort((a,b)=>b.gtmScore-a.gtmScore||a.id-b.id);if(stage===2)return all?ideas:ideas.slice(0,30);ideas=ideas.slice(0,30).sort((a,b)=>b.marketingScore-a.marketingScore||a.id-b.id);if(stage===3)return all?ideas:ideas.slice(0,15);return ideas.slice(0,15).map((x,i)=>({...x,preorders:Math.max(3,25-i+hash('o'+x.id)%10)}));}
 function financial(x){return {revenue:x.price*(x.preorders||0),roi:Math.round((x.monthlyCash*state.params.roi/x.investment-1)*100),payback:Math.round(x.investment/x.monthlyCash*10)/10};}

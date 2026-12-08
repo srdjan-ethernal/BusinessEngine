@@ -4,10 +4,11 @@ import {createGeminiClient} from './gemini-client.mjs';
 import {createTavilyClient} from './tavily-client.mjs';
 import {createLivePmf, PMF_RESEARCH_AREAS, pmfWorkTotal} from './live-pmf.mjs';
 import {agentDefinitions} from './engine.mjs';
+import {canonicalBrief} from './project-parameters.mjs';
 
 const abort = () => new DOMException('The research run was paused, replaced, or claimed by another worker.', 'AbortError');
 const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) && Number(value)>=min && Number(value)<=max ? Number(value) : fallback;
-const briefHash = params => createHash('sha256').update(JSON.stringify(params)).digest('hex');
+const briefHash = params => createHash('sha256').update(JSON.stringify(canonicalBrief(params))).digest('hex');
 const encode = value => {const result=JSON.stringify(value);if(Buffer.byteLength(result)>1900000)throw new Error('Research checkpoint exceeds its storage limit');return result;};
 
 export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,now=Date.now,leaseMs=60000,heartbeatMs=10000}={}) {

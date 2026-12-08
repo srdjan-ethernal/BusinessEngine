@@ -18,7 +18,10 @@
   }
 
   function scores(params, ideaId, stage, agents = window.AGENTS || []) {
-    const seed = hash(JSON.stringify(params));
+    const seedParams = {...params};
+    if(seedParams.innovationLevel === undefined || seedParams.innovationLevel === 'standard') delete seedParams.innovationLevel;
+    if(seedParams.ideaDiversity === undefined || seedParams.ideaDiversity === 'balanced') delete seedParams.ideaDiversity;
+    const seed = hash(JSON.stringify(seedParams));
     const index = Number(ideaId) - 1;
     return agents.map((agent, agentIndex) => {
       const code = /^A(\d+)$/.exec(String(agent.code || ''));
@@ -38,8 +41,8 @@
     const context = payload.context || {};
     const stage = Math.max(1, Math.min(4, numeric(payload.stage) || 1));
     const kind = context.kind || 'robot';
-    const offer = kind === 'dropshipping' ? 'a curated store and supplier delivery' : kind === 'affiliate' ? 'comparison content and affiliate recommendations' : 'a robotic pilot, integration and service';
-    const channels = kind === 'dropshipping' ? 'Instagram, search, content and email' : kind === 'affiliate' ? 'organic search, a newsletter and social media' : 'direct B2B outreach, LinkedIn and email';
+    const offer = kind === 'custom' ? context.offer || 'a proposed industry-specific product or service' : kind === 'dropshipping' ? 'a curated store and supplier delivery' : kind === 'affiliate' ? 'comparison content and affiliate recommendations' : 'a robotic pilot, integration and service';
+    const channels = kind === 'custom' ? context.channels || 'customer interviews, relevant communities and partnerships' : kind === 'dropshipping' ? 'Instagram, search, content and email' : kind === 'affiliate' ? 'organic search, a newsletter and social media' : 'direct B2B outreach, LinkedIn and email';
     const stageEvidence = stage === 1 ? `Saved problem statement: ${excerpt(context.problem) || 'Customer problem still needs validation.'}`
       : stage === 2 ? `Proposed channels: ${channels}.`
       : stage === 3 ? `Demo campaign: ${number(idea.visits)} visits, ${number(idea.replies)} email replies and ${number(idea.subscribers)} subscriptions.`

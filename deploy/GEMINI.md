@@ -53,6 +53,6 @@ GEMINI_PMF_MAX_TOKENS=8000000
 GEMINI_PMF_CONCURRENCY=1
 ```
 
-Optional `GEMINI_RESEARCH_MODEL`, `GEMINI_PLANNING_MODEL` and `GEMINI_EVALUATION_MODEL` select models for each task type. Tavily receives only the industry, target region and research-area query; the full founder brief goes to Gemini. Source snippets are treated as untrusted evidence. Citations must use actual returned public URLs; invented references fail validation.
+Optional `GEMINI_RESEARCH_MODEL`, `GEMINI_PLANNING_MODEL` and `GEMINI_EVALUATION_MODEL` select models for each task type. Tavily receives the industry, target region, research area and public keywords for non-default innovation/diversity preferences; the full founder brief goes to Gemini. The selected innovation level and idea diversity explicitly guide research, concepts, plan writing and specialist reviews. Source snippets are treated as untrusted evidence. Citations must use actual returned public URLs; invented references fail validation.
 
 Tests mock both services and consume no real search credits or model tokens. A live run still needs validation with your own accounts after setup.
