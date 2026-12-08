@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateStage} from '../server/engine.mjs';
+import {generateStage,agentDefinitions} from '../server/engine.mjs';
 
 test('later simulated stages keep actual PMF plans and respect the previous selected IDs', () => {
   const ideas=Array.from({length:100},(_,index)=>({id:index+1,name:'Researched offer '+(index+1),score:70,price:220,investment:4000,monthlyCash:600,icp:'Actual target buyer',plan:{executiveSummary:'Stored AI plan',problem:'Actual researched problem',solution:'Actual proposed solution',businessModel:'A documented offer',goToMarket:'Pilot customers',sourceIds:['S001','S002']},provider:'openai'}));
@@ -12,7 +12,7 @@ test('later simulated stages keep actual PMF plans and respect the previous sele
     assert.equal(output.ideas.length,previous.size);
     assert.ok(output.ideas.every(idea=>previous.has(idea.id)&&idea.name==='Researched offer '+idea.id&&idea.plan.executiveSummary==='Stored AI plan'&&idea.icp==='Actual target buyer'));
     assert.equal(output.selectedIds.length,stage===2?30:15);
-    assert.ok(Object.values(output.evaluations).every(ratings=>ratings.length===24&&ratings.every(r=>r.provider==='simulation')));
+    assert.ok(Object.values(output.evaluations).every(ratings=>ratings.length===agentDefinitions.length&&ratings.every(r=>r.provider==='simulation'&&!['robotics','government'].includes(r.id))));
     record.results[stage]=output;
   }
 });

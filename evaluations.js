@@ -20,10 +20,11 @@
   function scores(params, ideaId, stage, agents = window.AGENTS || []) {
     const seed = hash(JSON.stringify(params));
     const index = Number(ideaId) - 1;
-    return agents.map((agent, agentIndex) => ({
-      ...agent,
-      score: 62 + (hash(seed + '|' + index + '|' + stage + '|' + agentIndex) % 370) / 10
-    }));
+    return agents.map((agent, agentIndex) => {
+      const code = /^A(\d+)$/.exec(String(agent.code || ''));
+      const ordinal = code && Number(code[1]) > 0 ? Number(code[1]) - 1 : agentIndex;
+      return {...agent, score: 62 + (hash(seed + '|' + index + '|' + stage + '|' + ordinal) % 370) / 10};
+    });
   }
 
   function average(ratings) {
@@ -272,7 +273,7 @@
         <div class="evaluation-summary-metric"><span>Score range</span><strong>${range}</strong><small>Lowest to highest · out of 100</small></div>
       </section>
       ${formula}
-      <p class="evaluation-demo-note">${view.live ? 'These are saved '+esc(providerName(view.provider))+' responses from 24 specialized AI roles, not reviews by 24 people. Each role assessed the plans without the other roles’ scores. The explanations are concise assessment summaries. Source coverage is limited to retrieved public material; proposals and financial forecasts still need human verification and customer testing.' : payload.persisted ? 'These scores and reasoning are the saved server evaluation snapshot. The evaluation provider is simulated; no external AI agents or live market services were used.' : 'Scores and reasoning are simulated demo evaluation summaries based on the saved project brief and demo metrics. No external agents have run these evaluations.'}</p>
+      <p class="evaluation-demo-note">${view.live ? 'These are saved '+esc(providerName(view.provider))+' responses from '+ratings.length+' specialized AI roles, not reviews by '+ratings.length+' people. Each role assessed the plans without the other roles’ scores. The explanations are concise assessment summaries. Source coverage is limited to retrieved public material; proposals and financial forecasts still need human verification and customer testing.' : payload.persisted ? 'These scores and reasoning are the saved server evaluation snapshot. The evaluation provider is simulated; no external AI agents or live market services were used.' : 'Scores and reasoning are simulated demo evaluation summaries based on the saved project brief and demo metrics. No external agents have run these evaluations.'}</p>
       ${categories.map(category => { const agents = ratings.filter(agent => agent.category === category); return `<section class="evaluation-category" aria-label="${esc(category)} agent evaluations"><div class="evaluation-category-heading"><h2>${esc(category)}</h2><span>${agents.length} agents · average ${scoreLabel(average(agents))} / 100</span></div><div class="evaluation-grid">${agents.map(agent => card(agent, view)).join('')}</div></section>`; }).join('')}
     </div>`;
   }

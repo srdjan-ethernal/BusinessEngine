@@ -2,7 +2,6 @@
 // Score/ranking parity with the static demo is covered by integration tests.
 const AGENTS = [
   {id:'technical',name:'Technical architect',role:'Solution feasibility',category:'Product',description:'Checks the technical assumptions behind an idea, existing components and development complexity.',input:'Solution description, technology and available team.',output:'Independent feasibility score, development plan and technical risks.',phases:[1,2,3,4],code:'A01'},
-  {id:'robotics',name:'Robotics expert',role:'Robots and applications',category:'Product',description:'Checks whether the proposed robotics application solves a specific customer problem and can be integrated into their process.',input:'Robot application, customer environment and process requirements.',output:'Application assessment, constraints and pilot requirements.',phases:[1,2,3,4],code:'A02'},
   {id:'research',name:'User researcher',role:'Customer problems',category:'Product',description:'Assesses the severity of the problem, existing alternatives and the quality of evidence from customer interviews.',input:'Customer profile, problem and demo interview responses.',output:'Needs assessment and questions that still require validation.',phases:[1,2,3,4],code:'A03'},
   {id:'pmf',name:'PMF analyst',role:'Demand and value',category:'Product',description:'Assesses how well the problem, value proposition and customer willingness to pay align.',input:'Business plan, ideal customer profile and signals of interest.',output:'Independent product–market fit score and a proposed next experiment.',phases:[1,2,3,4],code:'A04'},
   {id:'product',name:'Product strategist',role:'Offer and scope',category:'Product',description:'Separates the initial offer from future features and determines what must be ready before accepting preorders.',input:'Solution, customer expectations and pilot timeline.',output:'Minimum viable offer, scope and acceptance criteria.',phases:[1,2,3,4],code:'A05'},
@@ -11,7 +10,6 @@ const AGENTS = [
   {id:'economics',name:'Unit economics expert',role:'Margins and acquisition costs',category:'Capital',description:'Checks the economics of each sale or subscription, service costs and customer acquisition costs.',input:'Pricing, delivery costs, customer acquisition cost and retention.',output:'Margin assessment, revenue-to-cost ratio and break-even point.',phases:[1,2,3,4],code:'A08'},
   {id:'vc',name:'Venture capital analyst',role:'Scaling and investment',category:'Capital',description:'Assesses growth potential, the size of the investment opportunity and future funding needs.',input:'Market, growth, capital requirements and business model.',output:'Investment readiness score and conditions for the next funding round.',phases:[1,2,3,4],code:'A09'},
   {id:'angel',name:'Angel investor',role:'Early validation',category:'Capital',description:'Assesses the team, early traction and how a small investment could accelerate testing of key assumptions.',input:'Founder advantages, pilot plan and early demand signals.',output:'Early investment readiness score and pilot objectives.',phases:[1,2,3,4],code:'A10'},
-  {id:'government',name:'Public funding expert',role:'Grants and support',category:'Capital',description:'Assesses the project’s fit with funding programs and documentation requirements. The demo does not confirm that a specific funding call is available.',input:'Region, innovation type, costs and company structure.',output:'Map of potential support sources and requirements to verify.',phases:[1,2,3,4],code:'A11'},
   {id:'exit',name:'Exit strategist',role:'Long-term value',category:'Capital',description:'Assesses which capabilities, customers and intellectual property could create value for a future buyer of the business.',input:'Business model, intellectual property, customer base and revenue mix.',output:'Strategic value assessment and potential exit scenarios.',phases:[1,2,3,4],code:'A12'},
   {id:'gtm',name:'Go-to-market strategist',role:'Reaching customers',category:'Growth',description:'Combines the region, ideal customer profile, channels and initial offer into a market launch plan.',input:'Selected business plan, founder advantages and region.',output:'Independent go-to-market score, channel priorities and a plan for the first customers.',phases:[1,2,3,4],code:'A13'},
   {id:'marketing',name:'Marketing strategist',role:'Campaigns and experiments',category:'Growth',description:'Assesses experiments with equal starting budgets and compares measurable signals of interest.',input:'Campaigns, budget allocation, visits and conversions.',output:'Marketing performance score and a proposed next experiment.',phases:[1,2,3,4],code:'A14'},
@@ -50,7 +48,7 @@ const AGENTS = [
     const index = Number(ideaId) - 1;
     return agents.map((agent, agentIndex) => ({
       ...agent,
-      score: 62 + (hash(seed + '|' + index + '|' + stage + '|' + agentIndex) % 370) / 10
+      score: 62 + (hash(seed + '|' + index + '|' + stage + '|' + (/^A\d+$/.test(agent.code)?Number(agent.code.slice(1))-1:agentIndex)) % 370) / 10
     }));
   }
 
@@ -94,11 +92,6 @@ const AGENTS = [
         evidence: [`Solution in the brief: ${excerpt(context.solution) || offer + '.'}`, financialEvidence],
         next: kind === 'robot' ? 'Define the pilot interface, safety constraints and one measurable acceptance test.' : 'Prototype the core customer flow and check the supplier or content integrations.'
       },
-      robotics: {
-        reasoning: kind === 'robot' ? `For “${x.name}”, the key question is whether the robotic application fits the customer's existing workflow. The brief proposes a pilot, but cycle time and integration performance have not been measured.` : `Robotics is not central to “${x.name}”. This demo review instead considers whether automation could simplify ${kind === 'affiliate' ? 'content operations without reducing editorial quality' : 'order handling without introducing delivery errors'}.`,
-        evidence: [`Industry: ${p.industry || 'Not provided'}.`, audienceEvidence],
-        next: kind === 'robot' ? 'Observe the customer process and record throughput, operating conditions and integration requirements.' : 'Map one repetitive workflow and test whether automation improves accuracy or time.'
-      },
       research: {
         reasoning: `The brief describes a problem for the target customer (${icp}), but a clear description alone does not establish demand. This review prioritizes the frequency and cost of the problem over general interest.`,
         evidence: [audienceEvidence, stageEvidence],
@@ -138,11 +131,6 @@ const AGENTS = [
         reasoning: `Founder strengths can reduce the cost and time of the first experiment for “${x.name}”. This review looks for a small pilot that tests a decisive assumption before committing more capital.`,
         evidence: [`Founder strengths: ${excerpt(p.advantages) || 'Not provided.'}`, `Planned investment: ${money(x.investment)}.`],
         next: 'Choose one founder advantage to use in a low-cost pilot and define a clear success threshold.'
-      },
-      government: {
-        reasoning: `The project's industry and market provide a starting point for checking public support. This score does not confirm eligibility, an open funding call or an award.`,
-        evidence: [`Industry and location: ${p.industry || 'Not provided'} · ${region}.`, `Capital requirement: ${money(x.investment)}.`],
-        next: 'Verify current program requirements, eligible costs and documentation with the relevant funding body.'
       },
       exit: {
         reasoning: `Long-term value would come from repeatable revenue, customer relationships and ownership of useful assets. The “${model}” model needs evidence that value can persist beyond the founder's daily work.`,
@@ -277,7 +265,7 @@ return {allIdeas, rankedIdeas, ideaContext};
 export function generateStage(record, stage, generatedAt = Date.now()) {
   if (!Number.isInteger(stage) || stage < 1 || stage > 4) throw new Error('Invalid stage');
   const domain = calculation(record);
-  const continuation = stage > 1 && ['openai','gemini'].includes(record.results?.[1]?.provider);
+  const continuation = stage > 1 && Array.isArray(record.results?.[1]?.ideas) && Array.isArray(record.results?.[stage - 1]?.selectedIds);
   let ideas, selectedIds;
   if (continuation) {
     const simulated = new Map(domain.allIdeas().map(idea => [idea.id, idea]));

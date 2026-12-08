@@ -6,14 +6,15 @@ import {join} from 'node:path';
 import {createApi} from '../server/api.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
 import {createRuntimeEngine} from '../server/live-runtime.mjs';
+import {agentDefinitions} from '../server/engine.mjs';
 
 const origin='https://businessengine.test';
 const env={BUSINESS_ENGINE_PMF_PROVIDER:'openai',OPENAI_API_KEY:'not-an-actual-key'};
 const record=(id='real-business')=>({id,created:true,activeStep:1,params:{name:'Robotic cell integrator',industry:'Robotics and automation',capital:100000,roi:18,region:'Serbia',advantages:'Experienced integration team',linkedin:'',website:'',notes:'Pilot projects for SMEs'}});
 const output=(provider='openai')=>({stage:1,provider,generatedAt:'2026-12-08T12:00:00Z',ideas:[{id:1,name:'Source-grounded pilot',score:80,plan:{sourceIds:['S001'],executiveSummary:'A saved plan'}}],selectedIds:[1],evaluations:{1:[{id:'technical',score:80,reasoning:'Saved assessment',evidence:['A source'],next:'Interview a customer'}]},research:{sources:[{id:'S001',url:'https://example.com/research',title:'Research'}]},usage:{totalTokens:80}});
-const simulation={generateStage:()=>output('simulation')};
+const simulation={generateStage:()=>output('simulation'),agentDefinitions};
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};
-const stats=completed=>({completed,total:269,phase:'planning',researchCompleted:8,researchTotal:8,plansCompleted:5,plansTotal:100,evaluationsCompleted:0,evaluationsTotal:2400});
+const stats=completed=>({completed,total:249,phase:'planning',researchCompleted:8,researchTotal:8,plansCompleted:5,plansTotal:100,evaluationsCompleted:0,evaluationsTotal:2200});
 
 function fixture(options={}){
   const db=options.db||openSqliteDatabase(':memory:');let timestamp=Date.UTC(2026,11,8,12,0);
@@ -128,7 +129,7 @@ test('changed model configuration requires an explicit research restart',async t
   const pmf={async run(_,ctx){calls++;await ctx.save('research:0',{version:1,data:{saved:true}});throw new Error('interrupted');}};
   let f=fixture({db,pmf});await create(f);await start(f);await f.api.processDue();await f.runtime.close();
   f=fixture({db,env:{...env,OPENAI_PMF_MODEL:'another-model'},pmf});t.after(()=>f.runtime.close());await start(f);await f.api.processDue();
-  const project=(await f.call('/api/workspace')).body.businesses[0];assert.match(project.phases[0].error,/model settings changed/);assert.equal(calls,1);
+  const project=(await f.call('/api/workspace')).body.businesses[0];assert.match(project.phases[0].error,/provider, model or agent team changed/);assert.equal(calls,1);
 });
 
 test('a stale pre-reset invocation cannot supersede the newer brief',async t=>{

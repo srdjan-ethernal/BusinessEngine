@@ -58,7 +58,7 @@ test('live task counts and progress come from saved work rather than the demo cl
   const app=fixture();
   app.run('state.phases[0]={status:"running",live:true,provider:"openai",elapsed:999999999,started:0,progress:17,message:"Reviewing plans",stats:{researchCompleted:8,plansCompleted:40,evaluationsCompleted:700},usage:{requests:70,tokens:80000}}');
   assert.equal(app.run('progress(0)'),17);
-  const html=app.run('phaseView()');assert.match(html,/40 \/ 100/);assert.match(html,/700 \/ 2400/);assert.match(html,/17%/);assert.doesNotMatch(html,/This demo completes|18 s/);
+  const html=app.run('phaseView()');assert.match(html,/40 \/ 100/);assert.match(html,/700 \/ 2200/);assert.match(html,/17%/);assert.doesNotMatch(html,/This demo completes|18 s/);
   const next=app.json('state');next.phases[0].progress=18;next.phases[0].stats.evaluationsCompleted=710;
   assert.equal(app.run(`mergeServerWorkspace({businesses:[${JSON.stringify(next)}]})`),true,'a progress-only update must be visible without a revision change');
   assert.equal(app.run('progress(0)'),18);
@@ -79,7 +79,7 @@ test('real AI evaluation pages use persisted model summaries and retrieved sourc
   const app=fixture(),idea=liveIdea();
   const ratings=app.json('window.AGENTS').map(agent=>({...agent,score:76.5,reasoning:'Saved AI assessment <script>',evidence:['A source-informed observation <img>'],sourceIds:['S001','S002'],next:'Interview target buyers',provider:'openai',model:'test-model',generatedAt:'2026-12-08'}));
   const html=app.run(`window.AgentEvaluations.render(${JSON.stringify({business:app.business,idea,stage:1,persisted:true,provider:'openai',ratings,research})})`);
-  assert.match(html,/not reviews by 24 people/);assert.match(html,/test-model/);assert.match(html,/Saved AI assessment &lt;script&gt;/);
+  assert.match(html,new RegExp('not reviews by '+ratings.length+' people'));assert.match(html,/test-model/);assert.match(html,/Saved AI assessment &lt;script&gt;/);
   assert.match(html,/href="https:\/\/example.org\/report"/);assert.doesNotMatch(html,/href="javascript:|<script>|<img>|provider is simulated/);
 });
 

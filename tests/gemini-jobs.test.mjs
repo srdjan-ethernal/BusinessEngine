@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createApi} from '../server/api.mjs';
 import {createRuntimeEngine} from '../server/live-runtime.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
-import {generateStage} from '../server/engine.mjs';
+import {generateStage,agentDefinitions} from '../server/engine.mjs';
 
 const origin='https://businessengine.test';
 const geminiEnv={BUSINESS_ENGINE_PMF_PROVIDER:'gemini',GEMINI_API_KEY:'private-gemini-test-key',TAVILY_API_KEY:'tvly-private-search-test-key'};
@@ -14,7 +14,7 @@ const requestMeta={estimatedInputTokens:100,maxOutputTokens:100};
 async function settled(ctx){const reservationId=await ctx.reserveRequest(requestMeta);await ctx.recordUsage({reservationId,inputTokens:30,outputTokens:50,totalTokens:80,webSearchCalls:0});}
 function fixture({env=geminiEnv,client={ready:true},pmf,db:sharedDb}={}){
   const db=sharedDb||openSqliteDatabase(':memory:');let calls=0,simulated=0;
-  const runtime=createRuntimeEngine({db,env,client,simulation:{generateStage(){simulated++;return output('simulation');}},livePmf:{async run(...args){calls++;return pmf?pmf(...args):output(env.BUSINESS_ENGINE_PMF_PROVIDER);}},heartbeatMs:100000});
+  const runtime=createRuntimeEngine({db,env,client,simulation:{agentDefinitions,generateStage(){simulated++;return output('simulation');}},livePmf:{async run(...args){calls++;return pmf?pmf(...args):output(env.BUSINESS_ENGINE_PMF_PROVIDER);}},heartbeatMs:100000});
   const api=createApi({db,engine:runtime,durations:[10,10,10,10]});
   return {db,runtime,api,get calls(){return calls;},get simulated(){return simulated;},async close(){await runtime.close();if(!sharedDb)db.close();},async call(path,method='GET',body){const response=await api.fetch(new Request(origin+path,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'owner');return {status:response.status,body:await response.json()};},async create(){const response=await this.call('/api/businesses','POST',{record:record()});assert.equal(response.status,201);return response.body.business;},async start(){return this.call('/api/businesses/gemini-business/stages/1/start','POST',{});},async project(){return (await this.call('/api/workspace')).body.businesses[0];}};
 }
@@ -53,13 +53,15 @@ test('changing configured providers never relabels completed historical results'
 
 test('provider changes fence paused runs even when all configured model strings are identical',async t=>{
   const db=openSqliteDatabase(':memory:');t.after(()=>db.close());const original=fixture({db,pmf:async(_,ctx)=>{await settled(ctx);await ctx.save('concepts',{version:1,provider:'gemini',data:{saved:true}});throw new Error('Interrupted');}});await original.create();await original.start();await original.api.processDue();await original.runtime.close();
-  const changed=fixture({db,env:{...openaiEnv,OPENAI_PMF_MODEL:'gemini-3.5-flash-lite'}});t.after(()=>changed.runtime.close());assert.equal((await changed.start()).status,200);await changed.api.processDue();const project=await changed.project();assert.equal(project.phases[0].status,'paused');assert.equal(project.phases[0].provider,'gemini');assert.match(project.phases[0].error,/provider or model settings changed/);assert.equal(changed.calls,0);assert.equal((await db.prepare('SELECT requests FROM pmf_runs').first()).requests,1);
+  const changed=fixture({db,env:{...openaiEnv,OPENAI_PMF_MODEL:'gemini-3.5-flash-lite'}});t.after(()=>changed.runtime.close());assert.equal((await changed.start()).status,200);await changed.api.processDue();const project=await changed.project();assert.equal(project.phases[0].status,'paused');assert.equal(project.phases[0].provider,'gemini');assert.match(project.phases[0].error,/provider, model or agent team changed/);assert.equal(changed.calls,0);assert.equal((await db.prepare('SELECT requests FROM pmf_runs').first()).requests,1);
 });
 
-test('legacy OpenAI snapshots without a provider field resume their completed checkpoints',async t=>{
+test('legacy OpenAI snapshots lacking an agent roster require explicit restart before using the current team',async t=>{
   const db=openSqliteDatabase(':memory:');t.after(()=>db.close());const original=fixture({db,env:openaiEnv,pmf:async(_,ctx)=>{await settled(ctx);await ctx.save('concepts',{version:1,data:{saved:true}});throw new Error('Interrupted');}});await original.create();await original.start();await original.api.processDue();await original.runtime.close();
   await db.prepare('UPDATE pmf_runs SET config_json=?').bind(JSON.stringify({research:'gpt-6.1-terra',planning:'gpt-6.1-terra',evaluation:'gpt-6.1-terra'})).run();
-  const resumed=fixture({db,env:openaiEnv,pmf:async(_,ctx)=>{assert.equal((await ctx.load('concepts')).data.saved,true);return output('openai');}});t.after(()=>resumed.runtime.close());await resumed.start();assert.equal((await resumed.api.processDue()).completed,1);assert.equal((await db.prepare('SELECT requests FROM pmf_runs').first()).requests,1);assert.equal((await resumed.project()).phases[0].provider,'openai');
+  const resumed=fixture({db,env:openaiEnv,pmf:async(_,ctx)=>{assert.equal(await ctx.load('concepts'),null,'An explicit restart must not reuse the old team’s work');return output('openai');}});t.after(()=>resumed.runtime.close());await resumed.start();assert.equal((await resumed.api.processDue()).completed,0);assert.equal(resumed.calls,0);assert.equal((await db.prepare('SELECT requests FROM pmf_runs').first()).requests,1);
+  const paused=await resumed.project();assert.equal(paused.phases[0].status,'paused');assert.match(paused.phases[0].error,/Restart|restart/);assert.equal((await db.prepare("SELECT count(*) AS count FROM pmf_checkpoints WHERE task_key='concepts'").first()).count,1,'A rejected resume preserves historical checkpoints');
+  assert.equal((await resumed.call('/api/businesses/gemini-business/stages/1/restart','POST',{expectedRevision:paused.revision})).status,200);assert.equal((await resumed.api.processDue()).completed,1);assert.equal(resumed.calls,1);assert.equal((await resumed.project()).phases[0].provider,'openai');
 });
 
 test('Gemini search, quota and model failures pause safely without simulation fallback',async t=>{

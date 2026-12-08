@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApi } from '../server/api.mjs';
 import { openSqliteDatabase } from '../server/sqlite.mjs';
+import { agentDefinitions } from '../server/engine.mjs';
 
 const ORIGIN = 'https://businessengine.test';
 const INITIAL_TIME = Date.UTC(2026, 10, 29, 12, 0);
@@ -29,7 +30,7 @@ function stageOutput(business, stage, generatedAt) {
   return {
     stage, provider: 'simulation', generatedAt,
     ideas: [idea], selectedIds: [1],
-    evaluations: { 1: Array.from({ length: 24 }, (_, i) => ({ id: 'agent-' + i, name: 'Agent ' + i, role: 'Independent test perspective', category: 'Product', code: 'A' + i, score: 80, reasoning: 'Review of the saved brief: ' + business.params.name, evidence: ['Stored input'], next: 'Validate with a customer.', provider: 'simulation', generatedAt })) }
+    evaluations: { 1: agentDefinitions.map(agent => ({ ...agent, score: 80, reasoning: 'Review of the saved brief: ' + business.params.name, evidence: ['Stored input'], next: 'Validate with a customer.', provider: 'simulation', generatedAt })) }
   };
 }
 
@@ -161,7 +162,7 @@ test('stage dependencies, pause and resume remain authoritative across a restart
     assert.equal(complete.results[1].ideas[0].id, 1);
     const evaluation = await f.request(`/api/businesses/${business.id}/evaluations/1/1`);
     assert.equal(evaluation.status, 200);
-    assert.equal(evaluation.body.ratings.length, 24);
+    assert.equal(evaluation.body.ratings.length, agentDefinitions.length);
     const stored = structuredClone(evaluation.body);
     f.close();
     f = await fixture({ filename });
@@ -285,7 +286,7 @@ test('browser migration imports once, preserves completed outputs and cannot ove
     const saved = (await workspace(f))[0];
     assert.equal(saved.id, sample.id);
     assert.equal(saved.phases[0].status, 'complete');
-    assert.equal((await f.request(`/api/businesses/${sample.id}/evaluations/1/1`)).body.ratings.length, 24);
+    assert.equal((await f.request(`/api/businesses/${sample.id}/evaluations/1/1`)).body.ratings.length, agentDefinitions.length);
     sample.params.name = 'Overwrite attempt';
     assert.equal((await f.request('/api/import', 'POST', { businesses: [sample] })).status, 409);
     assert.equal((await workspace(f))[0].params.name, 'Robot workshop');
@@ -305,10 +306,11 @@ test('the simulation provider preserves the four-stage funnel and individual sav
     assert.equal(output.generatedAt, INITIAL_TIME);
     for (const idea of output.ideas) {
       const ratings = output.evaluations[idea.id];
-      assert.equal(ratings.length, 24);
-      assert.equal(new Set(ratings.map(r => r.id)).size, 24);
+      assert.equal(ratings.length, agentDefinitions.length);
+      assert.equal(new Set(ratings.map(r => r.id)).size, agentDefinitions.length);
+      assert.ok(ratings.every(r => !['robotics','government'].includes(r.id)));
       assert.ok(ratings.every(r => Number.isFinite(r.score) && r.score >= 0 && r.score <= 100 && r.reasoning && r.evidence.length && r.next && r.provider === 'simulation'));
-      const mean = Math.round(ratings.reduce((sum, r) => sum + r.score, 0) / 24 * 10) / 10;
+      const mean = Math.round(ratings.reduce((sum, r) => sum + r.score, 0) / ratings.length * 10) / 10;
       assert.equal(mean, idea[['score', 'gtmScore', 'marketingAgentScore', 'salesScore'][index]]);
       if (index === 2) assert.equal(idea.marketingScore, Math.round((mean * .4 + idea.metricScore * .6) * 10) / 10);
       if (index === 3) assert.ok(idea.preorders >= 3);

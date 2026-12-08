@@ -28,7 +28,7 @@ Do not enter the API key in the website. It remains on the server and is never s
 
 Open your business on the server and save its brief: industry, available capital, target market, founder strengths and constraints. In Product Market Fit, choose **Start real research**. For an existing demo result, use **Run real PMF again**; the confirmation explains that later results are reset.
 
-The job researches eight areas, writes 100 detailed plans and evaluates every plan from 24 specialist AI roles. Each plan includes implementation, RACI, financial assumptions, risks, validation experiments and retrieved source references. Clicking an average score opens the individual assessments with model identity, evidence and concise reasoning summaries. The roles use the same configured model by default; they are not 24 separate people or model providers.
+The job researches eight areas, writes 100 detailed plans and evaluates every plan from 22 specialist AI roles. Each plan includes implementation, RACI, financial assumptions, risks, validation experiments and retrieved source references. Clicking an average score opens the individual assessments with model identity, evidence and concise reasoning summaries. The roles use the same configured model by default; they are not 22 separate people or model providers.
 
 Progress shows completed research tasks, plans and assessments. You can leave the browser while the server works. Pause/resume and server restarts reuse saved checkpoints. Editing the brief or explicitly restarting PMF discards obsolete results and starts fresh work. Completed external requests may still be billed when paused, and an interrupted request whose result was not saved may need to be repeated.
 
@@ -36,7 +36,7 @@ Stages 2–4 remain clearly labeled simulations and retain the real PMF plan con
 
 ## Usage limits and troubleshooting
 
-Defaults are `gpt-6.1-terra`, three concurrent requests, at most 300 requests and 8,000,000 accounted/reserved tokens per research run. A clean run has 269 model tasks, including eight web-research tasks and 240 review batches. Retries consume the limits. These are request/token controls, **not a guaranteed currency spending cap**; web-search charges, provider accounting and interrupted requests also affect cost. Review [current API pricing](https://developers.openai.com/api/docs/pricing) and account usage before starting. A new API account may have rate limits that prevent a full run; no completion time or cost is guaranteed.
+Defaults are `gpt-6.1-terra`, three concurrent requests, at most 300 requests and 8,000,000 accounted/reserved tokens per research run. A clean run has 249 model tasks, including eight web-research tasks and 220 review batches. Retries consume the limits. These are request/token controls, **not a guaranteed currency spending cap**; web-search charges, provider accounting and interrupted requests also affect cost. Review [current API pricing](https://developers.openai.com/api/docs/pricing) and account usage before starting. A new API account may have rate limits that prevent a full run; no completion time or cost is guaranteed.
 
 If the app pauses at its budget, inspect account usage first. To retain the key and change limits:
 

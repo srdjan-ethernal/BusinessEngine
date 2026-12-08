@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLivePmf,PMF_RESEARCH_AREAS,PMF_TOTAL_TASKS} from '../server/live-pmf.mjs';
+import {agentDefinitions} from '../server/engine.mjs';
 
-const agents=Array.from({length:24},(_,i)=>({id:'agent-'+i,name:'Specialist '+i,role:'Specialist perspective '+i,category:['Product','Capital','Growth','Operations'][Math.floor(i/6)],code:'A'+String(i+1).padStart(2,'0'),description:'Reviews the named specialty.'}));
+const agents=agentDefinitions;
+const originalOrdinal=new Map(agents.map(agent=>[agent.id,Number(agent.code.slice(1))-1]));
 const record={id:'real-project',params:{name:'Robotics venture',industry:'Robotics and automation',capital:150000,roi:18,region:'Serbia and DACH',advantages:'Three industrial engineers and manufacturing contacts',notes:'Pilot robotic cells'}};
 const narrative='This proposal addresses a specific manufacturing customer problem using a bounded pilot and measurable operational tests. The business must validate the assumptions with actual customers before investing.';
 function plan(concept,sourceIds) {
@@ -28,7 +30,7 @@ function fixture({fault,concurrency=3,provider:providerName='openai',maxRequests
       data={summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source describes a customer or sector constraint.',sourceUrls:[source.url]})),gaps:['Customer interviews and verified supplier quotations remain outstanding.'],queries:[prompt.area+' '+prompt.brief.industry+' '+prompt.brief.region]};
     }else if(options.kind==='concepts')data={concepts:Array.from({length:100},(_,i)=>({id:i+1,name:'Distinct robotics business '+(i+1),segment:'Manufacturing customer segment '+(i+1),oneLine:'A concrete pilot offer addressing a different process constraint '+(i+1)}))};
     else if(options.kind==='plans')data={plans:prompt.concepts.map(concept=>plan(concept,prompt.research.sources.slice(0,2).map(s=>s.id)))};
-    else if(options.kind==='agent_review')data={ratings:prompt.plans.map(item=>({ideaId:item.id,score:60+Number(prompt.agent.id.split('-')[1])+item.id%5,reasoning:narrative,evidence:['The saved plan proposes an initial investment of EUR 50,000 as an unverified assumption.'],sourceIds:[prompt.research.sources[0].id],next:'Validate the customer problem and obtain a written supplier quotation.'}))};
+    else if(options.kind==='agent_review')data={ratings:prompt.plans.map(item=>({ideaId:item.id,score:60+originalOrdinal.get(prompt.agent.id)+item.id%5,reasoning:narrative,evidence:['The saved plan proposes an initial investment of EUR 50,000 as an unverified assumption.'],sourceIds:[prompt.research.sources[0].id],next:'Validate the customer problem and obtain a written supplier quotation.'}))};
     const result={data,sources,usage:{inputTokens:100,outputTokens:50,totalTokens:150,webSearchCalls:options.webSearch?1:0},model:'mock-snapshot',responseId:'resp-'+calls.length};
     fault?.({options,prompt,result,calls});
     await options.onUsage?.({...result.usage,responseId:result.responseId,model:result.model});
@@ -39,13 +41,15 @@ function fixture({fault,concurrency=3,provider:providerName='openai',maxRequests
   return {provider,context,checkpoints,calls,progress,reservations,usage};
 }
 
-test('real pipeline creates 100 full plans and 2400 role-specific saved assessments from attributable sources',async()=>{
+test('real pipeline creates 100 full plans and 2200 active-role assessments in 249 tasks',async()=>{
   const f=fixture();const output=await f.provider.run(record,f.context);
-  assert.equal(f.calls.length,PMF_TOTAL_TASKS);assert.equal(f.checkpoints.size,269);
-  assert.equal(f.reservations.length,269);assert.equal(f.usage.length,269);
+  assert.equal(PMF_TOTAL_TASKS,249);assert.equal(agents.length,22);
+  assert.equal(f.calls.length,PMF_TOTAL_TASKS);assert.equal(f.checkpoints.size,249);
+  assert.equal(f.reservations.length,249);assert.equal(f.usage.length,249);
   assert.equal(f.calls.filter(c=>c.kind==='research').length,8);
-  assert.equal(f.calls.filter(c=>c.kind==='agent_review').length,240);
-  assert.equal(new Set(f.calls.filter(c=>c.kind==='agent_review').map(c=>c.prompt.agent.id)).size,24);
+  assert.equal(f.calls.filter(c=>c.kind==='agent_review').length,220);
+  assert.equal(new Set(f.calls.filter(c=>c.kind==='agent_review').map(c=>c.prompt.agent.id)).size,agents.length);
+  assert.ok(f.calls.filter(c=>c.kind==='agent_review').every(c=>!['robotics','government'].includes(c.prompt.agent.id)));
   assert.ok(f.calls.filter(c=>c.kind==='agent_review').every(c=>c.prompt.plans.length===10&&!JSON.stringify(c.prompt).includes('gtmScore')));
   assert.ok(f.calls.every(c=>c.model==='gpt-6.1-terra'));
   assert.equal(output.provider,'openai');assert.equal(output.ideas.length,100);assert.equal(output.selectedIds.length,50);
@@ -53,13 +57,15 @@ test('real pipeline creates 100 full plans and 2400 role-specific saved assessme
   assert.ok(output.research.sources.every(s=>s.url.startsWith('https://')&&s.id&&s.retrievedAt));
   assert.match(output.research.coverageLimit,/does not include every/);
   const idea=output.ideas[0],ratings=output.evaluations[idea.id];
-  assert.equal(ratings.length,24);assert.equal(new Set(ratings.map(r=>r.id)).size,24);
-  assert.equal(idea.score,Math.round(ratings.reduce((sum,r)=>sum+r.score,0)/24*10)/10);
+  assert.equal(ratings.length,agents.length);assert.equal(new Set(ratings.map(r=>r.id)).size,agents.length);
+  assert.equal(Object.values(output.evaluations).flat().length,2200);
+  assert.ok(Object.values(output.evaluations).flat().every(r=>!['robotics','government'].includes(r.id)));
+  assert.equal(idea.score,Math.round(ratings.reduce((sum,r)=>sum+r.score,0)/ratings.length*10)/10);
   assert.equal(idea.plan.financials.monthlyRevenueEstimate,20000);assert.equal(idea.monthlyCash,14000);
   assert.equal(idea.plan.financials.isForecast,true);assert.equal(idea.model,'mock-snapshot');
   assert.ok(!Object.hasOwn(idea,'gtmScore')&&!Object.hasOwn(idea,'visits')&&!Object.hasOwn(idea,'preorders'));
   assert.ok(ratings.every(r=>r.model==='mock-snapshot'&&r.provider==='openai'&&r.reasoning&&r.evidence.length&&r.responseId));
-  assert.equal(f.progress.at(-1).evaluationsCompleted,2400);assert.equal(f.progress.at(-1).completed,269);
+  assert.equal(f.progress.at(-1).evaluationsCompleted,2200);assert.equal(f.progress.at(-1).completed,249);
   assert.ok(Buffer.byteLength(JSON.stringify(output.ideas))<1800000);
 });
 
@@ -69,7 +75,7 @@ test('pause/resume reuses completed checkpoints instead of repeating successful 
   await assert.rejects(f.provider.run(record,context),e=>e.name==='AbortError');
   assert.equal(f.checkpoints.size,11);
   const output=await f.provider.run(record,f.context);
-  assert.equal(output.ideas.length,100);assert.equal(f.calls.length,269);
+  assert.equal(output.ideas.length,100);assert.equal(f.calls.length,249);
   const count=f.calls.length;await f.provider.run(record,f.context);assert.equal(f.calls.length,count,'fully cached run does not contact the model');
 });
 
@@ -83,7 +89,7 @@ test('fabricated research citations, duplicate concepts, unsupported plan refere
   for(const fault of faults){const f=fixture({fault,concurrency:1});await assert.rejects(f.provider.run(record,f.context),e=>e.code==='validation');assert.notEqual(f.progress.at(-1)?.phase,'complete');}
 });
 
-test('a plan exceeding capital or compact storage limits is rejected before the 240 agent review calls',async()=>{
+test('a plan exceeding capital or compact storage limits is rejected before the 220 agent review calls',async()=>{
   const f=fixture({concurrency:1,fault:({options,result})=>{if(options.kind==='plans')result.data.plans[0].financials.initialInvestment=150001;}});
   await assert.rejects(f.provider.run(record,f.context),/capital/);assert.equal(f.calls.filter(c=>c.kind==='agent_review').length,0);
 });
@@ -96,7 +102,7 @@ test('missing source diversity and budget exhaustion cannot produce synthetic su
   assert.equal(b.calls.length,5);assert.equal(b.checkpoints.size,5);assert.notEqual(b.progress.at(-1)?.phase,'complete');
 });
 
-test('Gemini and Tavily provenance survives all 100 plans and 2400 assessments',async()=>{
+test('Gemini and Tavily provenance survives all 100 plans and 2200 assessments',async()=>{
   const f=fixture({provider:'gemini',fault:({options,result})=>{
     if(options.kind==='research'){
       assert.equal(typeof options.searchCheckpoint.load,'function');assert.equal(typeof options.searchCheckpoint.save,'function');
@@ -128,5 +134,5 @@ test('Tavily search has a separate durable checkpoint that survives Gemini extra
 });
 
 test('configured Gemini request limits above 300 allow accounted search and retry attempts',async()=>{
-  const f=fixture({provider:'gemini',concurrency:1,maxRequests:320,extraAttempts:40});const output=await f.provider.run(record,f.context);assert.equal(output.ideas.length,100);assert.equal(f.reservations.length,309);
+  const f=fixture({provider:'gemini',concurrency:1,maxRequests:320,extraAttempts:60});const output=await f.provider.run(record,f.context);assert.equal(output.ideas.length,100);assert.equal(f.reservations.length,309);
 });

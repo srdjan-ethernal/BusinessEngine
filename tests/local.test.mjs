@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {startServer} from '../server/local.mjs';
 import {get as httpGet} from 'node:http';
+import {agentDefinitions} from '../server/engine.mjs';
 
 test('local HTTP host serves the app, isolates files, and runs jobs without a browser', async t => {
   const running = await startServer({port:0,database:':memory:',backgroundInterval:10,durations:[20,20,20,20]});
@@ -24,6 +25,7 @@ test('local HTTP host serves the app, isolates files, and runs jobs without a br
   const job=await running.db.prepare('SELECT status FROM jobs WHERE owner_id=? AND business_id=? AND stage=1').bind('local-owner','http-business').first();
   assert.equal(job.status,'complete','server timer, without a subsequent API poll, must finish the stage');
   const ratings=await (await call('/api/businesses/http-business/evaluations/1/1')).json();
-  assert.equal(ratings.ratings.length,24);
+  assert.equal(ratings.ratings.length,agentDefinitions.length);
+  assert.ok(ratings.ratings.every(r => !['robotics','government'].includes(r.id)));
   assert.ok(ratings.ratings.every(r => r.reasoning && r.evidence.length && r.next));
 });

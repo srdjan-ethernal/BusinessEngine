@@ -33,6 +33,7 @@ export function createGeminiHttpMock({apiKey,searchApiKey,industry,region,year,p
       }else if(properties.plans){
         kind='plans_json';data={plans:prompt.concepts.map(concept=>makePlan(concept,prompt.research.sources.slice(0,2).map(source=>source.id)))};
       }else if(properties.ratings){
+        assert.ok(!['robotics','government'].includes(prompt.agent.id),'Retired roles must never receive a new model request');
         kind='ratings_json';data={ratings:prompt.plans.map(plan=>({ideaId:plan.id,score:80+plan.id%4,reasoning:narrative+' Specialist perspective: '+prompt.agent.id,evidence:['The proposal sets a EUR 50,000 initial investment as an assumption requiring supplier quotations.'],sourceIds:[prompt.research.sources[0].id],next:'Interview qualified buyers and obtain a written implementation quotation.'}))};
       }else assert.fail('Unexpected Gemini output schema');
     const candidate={content:{role:'model',parts:[{text:JSON.stringify(data)}]},finishReason:'STOP'};

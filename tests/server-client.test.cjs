@@ -167,7 +167,8 @@ test('the real SQLite API supports frontend create, all four stages, stored eval
     const idea = app.run('rankedIdeas(4)[0].id');
     await app.run(`window.BusinessServer.loadEvaluation(state,4,${idea})`);
     const saved = app.json(`evaluationPayload(4,${idea}).ratings`);
-    assert.equal(saved.length, 24);
+    assert.equal(saved.length, app.run('window.AGENTS.length'));
+    assert.ok(saved.every(rating => !['robotics','government'].includes(rating.id)));
     assert.ok(saved.every(rating => rating.reasoning && rating.evidence.length && rating.next));
     assert.ok(saved.every(rating => rating.provider === 'simulation'));
     await app.run('launchBusiness()');

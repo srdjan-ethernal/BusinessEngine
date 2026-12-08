@@ -74,7 +74,7 @@ test('Gemini evaluations display saved model responses, reasoning and validated 
   const app=fixture({provider:'openai'}),{idea}=complete(app,'gemini');
   const ratings=app.json('window.AGENTS').map(agent=>({...agent,score:78.5,reasoning:'Saved Gemini reasoning <script>',evidence:['Saved evidence'],next:'Test customer demand',provider:'gemini',model:'gemini-saved-model',generatedAt:'2026-12-08',sourceIds:['S001','S002']}));
   const html=app.run(`window.AgentEvaluations.render(${JSON.stringify({business:app.business,idea,stage:1,persisted:true,provider:'gemini',ratings,research})})`);
-  assert.match(html,/saved Gemini responses/);assert.match(html,/Gemini · gemini-saved-model/);assert.match(html,/not reviews by 24 people/);
+  assert.match(html,/saved Gemini responses/);assert.match(html,/Gemini · gemini-saved-model/);assert.match(html,new RegExp('not reviews by '+ratings.length+' people'));
   assert.match(html,/Saved Gemini reasoning &lt;script&gt;/);assert.match(html,/href="https:\/\/example.org\/robots"/);
   assert.doesNotMatch(html,/OpenAI|provider is simulated|href="javascript:|<script>/);
 });
@@ -83,7 +83,7 @@ test('Tavily quota pauses preserve Gemini progress and offer resume or explicit 
   const app=fixture(),record=clone(app.business);
   record.phases[0]={status:'paused',live:true,provider:'gemini',progress:28,elapsed:999999999,stats:{researchCompleted:8,plansCompleted:55,evaluationsCompleted:300},error:'Tavily quota limit reached. Resume later.'};app.set(record);
   const html=app.run('phaseView()');
-  assert.equal(app.run('progress(0)'),28);assert.match(html,/55 \/ 100/);assert.match(html,/300 \/ 2400/);
+  assert.equal(app.run('progress(0)'),28);assert.match(html,/55 \/ 100/);assert.match(html,/300 \/ 2200/);
   assert.match(html,/Tavily quota limit reached/);assert.match(html,/Gemini API execution/);assert.match(html,/Resume real research/);assert.match(html,/id="restart-pmf"/);
   assert.doesNotMatch(html,/id="resume-phase" disabled|This demo completes|Start demo stage/);
   app.run('window.actualRender()');assert.equal(typeof app.node('#restart-pmf').onclick,'function');

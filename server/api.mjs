@@ -35,7 +35,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
     if(error?.provider==='tavily')return error.code==='rate_limit'?'Tavily search quota or rate limit was reached. Resume later.':error.code==='search_configuration'?'Configure a valid TAVILY_API_KEY on the server before resuming source research.':'Tavily source search could not finish. Resume later to retry.';
     if(error?.code==='configuration')return configurationMessage();
-    if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider or model settings changed or the model is unavailable. Update the server settings and restart Product Market Fit.';
+    if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider, model or agent team changed, or the model is unavailable. Update the server settings and restart Product Market Fit.';
     if(['search_configuration','search_unavailable'].includes(error?.code))return `${providerName()} source search is unavailable. Check the search provider and API key on the server before resuming.`;
     if(['rate_limit','quota'].includes(error?.code))return `${providerName()} account quota or rate limit was reached. Resume later.`;
     if(error?.code==='http'&&[401,403].includes(error?.status))return `${providerName()} API key was rejected. Update it on the server.`;
@@ -229,7 +229,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     return row;
   }
 
-  function hydrate(row, jobRows, outputRows,metadataRows=[]) {
+  function hydrate(row, jobRows, outputRows,metadataRows=[],evaluationRows=[]) {
     const record = JSON.parse(row.record_json);
     record.revision = row.revision;
     record.savedAt = row.updated_at;
@@ -238,7 +238,10 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, ...(job.last_error ? { error: job.last_error } : {}) }
         : { status: 'idle', started: 0, elapsed: 0, duration };
     });
-    record.results = Object.fromEntries(outputRows.map(output => [output.stage, { stage: output.stage, ideas: JSON.parse(output.ideas_json), selectedIds: JSON.parse(output.selected_ids_json), provider: output.provider, generatedAt: output.generated_at,...JSON.parse(metadataRows.find(meta=>meta.stage===output.stage)?.metadata_json||'{}') }]));
+    record.results = Object.fromEntries(outputRows.map(output => {
+      const count=evaluationRows.find(item=>item.stage===output.stage)?.agent_count;
+      return [output.stage, {stage:output.stage,ideas:JSON.parse(output.ideas_json),selectedIds:JSON.parse(output.selected_ids_json),provider:output.provider,generatedAt:output.generated_at,...JSON.parse(metadataRows.find(meta=>meta.stage===output.stage)?.metadata_json||'{}'),...(Number.isInteger(count)&&count>=0?{agentCount:count}:{})}];
+    }));
     if (!record.meta.startedOn && record.phases.every(phase => phase.status === 'complete')) {
       record.meta.status = 'validation';
       record.meta.nextAction = 'Validation complete. Ready to launch the demo business.';
@@ -251,7 +254,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     const jobRows = await rows('SELECT * FROM jobs WHERE owner_id=? AND business_id=? ORDER BY stage', ownerId, id);
     const outputRows = await rows('SELECT * FROM stage_outputs WHERE owner_id=? AND business_id=? ORDER BY stage', ownerId, id);
     const metadataRows=await rows('SELECT * FROM stage_metadata WHERE owner_id=? AND business_id=?',ownerId,id);
-    return enrich(hydrate(row, jobRows, outputRows,metadataRows),ownerId);
+    const evaluationRows=await rows('SELECT stage,MIN(json_array_length(ratings_json)) AS agent_count FROM idea_evaluations WHERE owner_id=? AND business_id=? GROUP BY stage',ownerId,id);
+    return enrich(hydrate(row, jobRows, outputRows,metadataRows,evaluationRows),ownerId);
   }
 
   async function workspace(ownerId) {
@@ -259,7 +263,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     const jobRows = await rows('SELECT * FROM jobs WHERE owner_id=? ORDER BY stage', ownerId);
     const outputRows = await rows('SELECT * FROM stage_outputs WHERE owner_id=? ORDER BY stage', ownerId);
     const metadataRows=await rows('SELECT * FROM stage_metadata WHERE owner_id=?',ownerId);
-    return { businesses: await Promise.all(records.map(row => enrich(hydrate(row, jobRows.filter(job => job.business_id === row.id), outputRows.filter(output => output.business_id === row.id),metadataRows.filter(meta=>meta.business_id===row.id)),ownerId))), provider: capabilities().pmf.provider,capabilities:capabilities() };
+    const evaluationRows=await rows('SELECT business_id,stage,MIN(json_array_length(ratings_json)) AS agent_count FROM idea_evaluations WHERE owner_id=? GROUP BY business_id,stage',ownerId);
+    return { businesses: await Promise.all(records.map(row => enrich(hydrate(row, jobRows.filter(job => job.business_id === row.id), outputRows.filter(output => output.business_id === row.id),metadataRows.filter(meta=>meta.business_id===row.id),evaluationRows.filter(item=>item.business_id===row.id)),ownerId))), provider: capabilities().pmf.provider,capabilities:capabilities() };
   }
 
   async function complete(job) {

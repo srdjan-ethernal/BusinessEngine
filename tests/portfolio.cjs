@@ -64,8 +64,9 @@ assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.s
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.startedOn'), null);
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.earned'), 0);
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").phases.every(p=>p.status==="idle")'), true);
-assert.equal(run('window.AGENTS.length'), 24);
-assert.equal(run('new Set(window.AGENTS.map(a=>a.id)).size'), 24);
+assert.equal(run('window.AGENTS.length'), 22);
+assert.equal(run('new Set(window.AGENTS.map(a=>a.id)).size'), 22);
+assert.equal(run('window.AGENTS.some(agent=>["robotics","government"].includes(agent.id))'),false);
 
 // Starting a new business must keep every existing record and its money untouched.
 run('selectBusiness("robot-factory")');
@@ -379,10 +380,10 @@ function legacyHash(value) {
   for (const char of value) result = (result * 31 + char.charCodeAt(0)) >>> 0;
   return result;
 }
-function legacyScores(params, ideaId, stage) {
+function legacyScores(params, ideaId, stage, roster) {
   const seed = legacyHash(JSON.stringify(params));
-  return Array.from({ length: 24 }, (_, index) =>
-    62 + (legacyHash(seed + '|' + (ideaId - 1) + '|' + stage + '|' + index) % 370) / 10);
+  return roster.map(agent =>
+    62 + (legacyHash(seed + '|' + (ideaId - 1) + '|' + stage + '|' + (Number(agent.code.slice(1))-1)) % 370) / 10);
 }
 function roundedAverage(scores) {
   return Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length * 10) / 10;
@@ -395,9 +396,9 @@ const scoredIdeas = evaluations.json('allIdeas()');
 for (const idea of scoredIdeas) {
   for (const stage of [1, 2, 3, 4]) {
     const ratings = evaluations.json(`window.AgentEvaluations.scores(state.params,${idea.id},${stage},window.AGENTS)`);
-    assert.equal(ratings.length, 24);
-    assert.equal(new Set(ratings.map(rating => rating.id)).size, 24);
-    assert.deepEqual(ratings.map(rating => rating.score), legacyScores(scoredParams, idea.id, stage));
+    assert.equal(ratings.length, agentMetadata.length);
+    assert.equal(new Set(ratings.map(rating => rating.id)).size, agentMetadata.length);
+    assert.deepEqual(ratings.map(rating => rating.score), legacyScores(scoredParams, idea.id, stage,agentMetadata));
     for (let index = 0; index < ratings.length; index++) {
       const rating = ratings[index];
       assert.ok(Number.isFinite(rating.score) && rating.score >= 62 && rating.score < 99);
@@ -407,8 +408,8 @@ for (const idea of scoredIdeas) {
     }
     const average = evaluations.run(`window.AgentEvaluations.average(window.AgentEvaluations.scores(state.params,${idea.id},${stage},window.AGENTS))`);
     assert.equal(average, roundedAverage(ratings.map(rating => rating.score)));
-    if (stage === 1) assert.equal(average, idea.score, 'PMF displayed average agrees with all 24 score details');
-    if (stage === 2) assert.equal(average, idea.gtmScore, 'GTM displayed average agrees with all 24 score details');
+    if (stage === 1) assert.equal(average, idea.score, 'PMF displayed average agrees with all active score details');
+    if (stage === 2) assert.equal(average, idea.gtmScore, 'GTM displayed average agrees with all active score details');
     if (stage === 3) {
       const seed = legacyHash(JSON.stringify(scoredParams));
       const metricScore = 65 + (legacyHash('m' + seed + (idea.id - 1)) % 300) / 10;
@@ -497,15 +498,15 @@ for (const stage of [1, 2, 3, 4]) {
   const ideaId = evaluations.run(`rankedIdeas(${stage})[0].id`);
   const payload = evaluations.json(`evaluationPayload(${stage},${ideaId},"project")`);
   const html = evaluations.run(`window.AgentEvaluations.render(evaluationPayload(${stage},${ideaId},"project"))`);
-  assert.equal((html.match(/class="evaluation-card[" ]/g) || []).length, 24);
+  assert.equal((html.match(/class="evaluation-card[" ]/g) || []).length, agentMetadata.length);
   for (const agent of agentMetadata) {
     assert.ok(html.includes(`data-agent-id="${agent.id}"`));
     assert.ok(html.includes(agent.name));
     assert.ok(html.includes(agent.role));
   }
-  assert.equal((html.match(/>Reasoning</g) || []).length, 24);
-  assert.equal((html.match(/>Evidence</g) || []).length, 24);
-  assert.equal((html.match(/>Next step</g) || []).length, 24);
+  assert.equal((html.match(/>Reasoning</g) || []).length, agentMetadata.length);
+  assert.equal((html.match(/>Evidence</g) || []).length, agentMetadata.length);
+  assert.equal((html.match(/>Next step</g) || []).length, agentMetadata.length);
   assert.match(html, /simulat/i, 'The page identifies the demo nature of scores and assessments');
   assert.ok(html.includes(payload.returnUrl), 'Back navigation returns to the chosen project context');
   if (stage === 3) {
@@ -524,4 +525,4 @@ for (const raw of ['<img src=x', '<script>alert(2)', '<svg onload=', '<iframe sr
 }
 assert.ok(unsafeHTML.includes('&lt;img src=x') && unsafeHTML.includes('&lt;iframe src=javascript:'));
 
-console.log('PASS: portfolio and migration regression suite; unchanged ranking scores; 24 independent agent assessments; linked stage and plan averages; context-aware valid deep links; unavailable and malformed routes; score explanations and escaped custom content');
+console.log('PASS: portfolio and migration regression suite; stable individual scores for 22 active agents; linked stage and plan averages; context-aware valid deep links; unavailable and malformed routes; score explanations and escaped custom content');

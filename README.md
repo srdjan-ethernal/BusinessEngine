@@ -2,7 +2,7 @@
 
 BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.
 
-The Node/Hetzner edition supports real Product Market Fit research through OpenAI or Gemini: public web research, 100 detailed business plans, and 24 role-specific AI assessments per plan (2,400 saved assessments). Configure a server API key and the provider's required search access. See [OpenAI setup](deploy/AI.md) or [Gemini setup and free-tier limits](deploy/GEMINI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
+The Node/Hetzner edition supports real Product Market Fit research through OpenAI or Gemini: public web research, 100 detailed business plans, and 22 role-specific AI assessments per plan (2,200 saved assessments). Configure a server API key and the provider's required search access. See [OpenAI setup](deploy/AI.md) or [Gemini setup and free-tier limits](deploy/GEMINI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
 
 ## Editions
 
@@ -73,5 +73,7 @@ node scripts/build.mjs
 ```
 
 The build embeds the static assets and portable simulation API/engine into `dist/server/index.js`, then includes the hosting manifest and schema migrations from `drizzle/`. Sites provisions D1 and applies the committed migrations through its publishing workflow. The Worker does not include the Node-only OpenAI runtime. Keep runtime secrets out of source and browser assets.
+
+The active team has 22 roles. Robotics expert and Public funding expert are no longer used for new evaluations. Completed server results retain their original stored assessments and counts; partially completed runs from the previous roster require an explicit PMF restart.
 
 AI scores represent different specialist perspectives from the configured model, not independent human reviewers or proof of demand. Research covers discoverable public sources, not every available source. Each plan records citations, gaps and financial assumptions; customer validation and actual execution remain separate work.

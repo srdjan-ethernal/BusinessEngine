@@ -1,12 +1,12 @@
 # Gemini with Tavily research
 
-Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes 100 full business plans and requests 24 role-specific AI assessments per plan. GitHub Pages and the managed Worker remain simulations.
+Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes 100 full business plans and requests 22 role-specific AI assessments per plan. GitHub Pages and the managed Worker remain simulations.
 
 ## Free quotas and account billing
 
 The default generation model is `gemini-3.5-flash-lite`, which has limited free API quotas. Tavily's free plan currently includes 1,000 credits per month without a credit card; the app uses basic search, at one credit per successful search request. See [Google pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite), [Google quotas](https://ai.google.dev/gemini-api/docs/rate-limits) and [Tavily credits](https://docs.tavily.com/documentation/api-credits).
 
-A clean run uses eight Tavily basic searches and 269 Gemini generation requests. Your account may have tighter daily token or request limits, so a complete run may require quota resets. Completed work is checkpointed and can be resumed. Quota errors pause the job; the app never upgrades billing or substitutes another model, provider or simulated research.
+A clean run uses eight Tavily basic searches and 249 Gemini generation requests. Your account may have tighter daily token or request limits, so a complete run may require quota resets. Completed work is checkpointed and can be resumed. Quota errors pause the job; the app never upgrades billing or substitutes another model, provider or simulated research.
 
 Keep both accounts on their free plans to work within free quotas. The app cannot infer billing status from a key: paid accounts can charge according to their own settings. Local token/request limits are per run, not monthly dollar caps. Google's free-tier data handling differs from paid access; review its terms for your project and region before submitting private information.
 
@@ -30,7 +30,7 @@ Open a business and choose **Start real research**, or confirm a new run with **
 
 ## Limits and recovery
 
-Defaults are 320 external requests, 8,000,000 accounted/reserved model tokens per PMF run, and one concurrent task. Each research task uses Tavily search followed by Gemini structured extraction. The complete workflow has 269 logical tasks and 277 external requests before retries. Each successful search has a durable checkpoint, so extraction failures do not repeat it.
+Defaults are 320 external requests, 8,000,000 accounted/reserved model tokens per PMF run, and one concurrent task. Each research task uses Tavily search followed by Gemini structured extraction. The complete workflow has 249 logical tasks and 257 external requests before retries. Each successful search has a durable checkpoint, so extraction failures do not repeat it.
 
 To raise a limit while retaining both keys and other settings:
 
