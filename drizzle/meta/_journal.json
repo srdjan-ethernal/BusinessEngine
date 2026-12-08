@@ -13,6 +13,13 @@
       "breakpoints": true,
       "tag": "0001_live_pmf",
       "idx": 1
+    },
+    {
+      "when": 1796764800000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0002_plan_dossiers",
+      "idx": 2
     }
   ],
   "dialect": "sqlite",

@@ -33,6 +33,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   const providerName = () => capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
     if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
+    if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';
     if(error?.provider==='tavily')return error.code==='rate_limit'?'Tavily search quota or rate limit was reached. Resume later.':error.code==='search_configuration'?'Configure a valid TAVILY_API_KEY on the server before resuming source research.':'Tavily source search could not finish. Resume later to retry.';
     if(error?.code==='configuration')return configurationMessage();
     if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider, model or agent team changed, or the model is unavailable. Update the server settings and restart Product Market Fit.';
@@ -46,6 +47,11 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     return liveStage(1)?[statement(`UPDATE pmf_runs SET status='superseded',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND status!='superseded' AND ${businessGuard}`,timestamp,ownerId,id,...guardValues)]:[];
   }
   const enrich = (record,ownerId) => typeof engine?.enrichBusiness === 'function' ? engine.enrichBusiness(record,ownerId) : record;
+  // A persisted artifact is private draft work until its exact run is
+  // published by the completed first stage. Reset/restart removes that marker.
+  const visibleDossiers=`FROM plan_dossiers d JOIN pmf_runs r ON r.id=d.run_id AND r.owner_id=d.owner_id AND r.business_id=d.business_id AND r.status='complete' JOIN stage_metadata m ON m.owner_id=d.owner_id AND m.business_id=d.business_id AND m.stage=1 AND json_extract(m.metadata_json,'$.dossierRunId')=d.run_id JOIN jobs j ON j.owner_id=d.owner_id AND j.business_id=d.business_id AND j.stage=1 AND j.status='complete' JOIN stage_outputs o ON o.owner_id=d.owner_id AND o.business_id=d.business_id AND o.stage=1 AND o.provider=d.provider WHERE d.owner_id=? AND EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=d.idea_id)`;
+  const dossierMetadata=row=>({pageCount:row.page_count,generatedAt:row.generated_at,provider:row.provider,model:row.model});
+  const dossierDescriptor=(row,id)=>({status:'ready',...dossierMetadata(row),reportUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/report`,pdfUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/pdf`});
   async function validateStart(stage) {
     if(typeof engine?.validateStart !== 'function')return;
     try {await engine.validateStart(stage);} catch(error) {fail(error?.status===422?422:409, error?.code==='configuration'?configurationMessage():'This stage is not available.');}
@@ -227,7 +233,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       return [ownerId, businessId, stage, id, encoded(ratings), provider, generatedAt];
     });
     queries.push(...inserts('idea_evaluations', ['owner_id', 'business_id', 'stage', 'idea_id', 'ratings_json', 'provider', 'generated_at'], evaluations, guard, guardValues));
-    if(output.research||output.usage)queries.push(...inserts('stage_metadata',['owner_id','business_id','stage','metadata_json'],[[ownerId,businessId,stage,encoded({research:output.research||null,usage:output.usage||null})]],guard,guardValues));
+    if(output.research||output.usage||output.dossierRunId)queries.push(...inserts('stage_metadata',['owner_id','business_id','stage','metadata_json'],[[ownerId,businessId,stage,encoded({research:output.research||null,usage:output.usage||null,...(output.dossierRunId?{dossierRunId:output.dossierRunId}:{})})]],guard,guardValues));
     return queries;
   }
 
@@ -237,7 +243,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     return row;
   }
 
-  function hydrate(row, jobRows, outputRows,metadataRows=[],evaluationRows=[]) {
+  function hydrate(row, jobRows, outputRows,metadataRows=[],evaluationRows=[],dossierRows=[]) {
     const record = JSON.parse(row.record_json);
     record.params.innovationLevel??='standard';record.params.ideaDiversity??='balanced';
     record.revision = row.revision;
@@ -249,7 +255,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     });
     record.results = Object.fromEntries(outputRows.map(output => {
       const count=evaluationRows.find(item=>item.stage===output.stage)?.agent_count;
-      return [output.stage, {stage:output.stage,ideas:JSON.parse(output.ideas_json),selectedIds:JSON.parse(output.selected_ids_json),provider:output.provider,generatedAt:output.generated_at,...JSON.parse(metadataRows.find(meta=>meta.stage===output.stage)?.metadata_json||'{}'),...(Number.isInteger(count)&&count>=0?{agentCount:count}:{})}];
+      const ideas=JSON.parse(output.ideas_json).map(idea=>{const clean={...idea};delete clean.report;const dossier=output.stage===1?dossierRows.find(item=>item.idea_id===idea.id):null;if(dossier)clean.report=dossierDescriptor(dossier,row.id);return clean;});
+      return [output.stage, {stage:output.stage,ideas,selectedIds:JSON.parse(output.selected_ids_json),provider:output.provider,generatedAt:output.generated_at,...JSON.parse(metadataRows.find(meta=>meta.stage===output.stage)?.metadata_json||'{}'),...(Number.isInteger(count)&&count>=0?{agentCount:count}:{})}];
     }));
     if (!record.meta.startedOn && record.phases.every(phase => phase.status === 'complete')) {
       record.meta.status = 'validation';
@@ -264,7 +271,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     const outputRows = await rows('SELECT * FROM stage_outputs WHERE owner_id=? AND business_id=? ORDER BY stage', ownerId, id);
     const metadataRows=await rows('SELECT * FROM stage_metadata WHERE owner_id=? AND business_id=?',ownerId,id);
     const evaluationRows=await rows('SELECT stage,MIN(json_array_length(ratings_json)) AS agent_count FROM idea_evaluations WHERE owner_id=? AND business_id=? GROUP BY stage',ownerId,id);
-    return enrich(hydrate(row, jobRows, outputRows,metadataRows,evaluationRows),ownerId);
+    const dossierRows=await rows('SELECT d.idea_id,d.page_count,d.generated_at,d.provider,d.model '+visibleDossiers+' AND d.business_id=?',ownerId,id);
+    return enrich(hydrate(row, jobRows, outputRows,metadataRows,evaluationRows,dossierRows),ownerId);
   }
 
   async function workspace(ownerId) {
@@ -273,7 +281,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     const outputRows = await rows('SELECT * FROM stage_outputs WHERE owner_id=? ORDER BY stage', ownerId);
     const metadataRows=await rows('SELECT * FROM stage_metadata WHERE owner_id=?',ownerId);
     const evaluationRows=await rows('SELECT business_id,stage,MIN(json_array_length(ratings_json)) AS agent_count FROM idea_evaluations WHERE owner_id=? GROUP BY business_id,stage',ownerId);
-    return { businesses: await Promise.all(records.map(row => enrich(hydrate(row, jobRows.filter(job => job.business_id === row.id), outputRows.filter(output => output.business_id === row.id),metadataRows.filter(meta=>meta.business_id===row.id),evaluationRows.filter(item=>item.business_id===row.id)),ownerId))), provider: capabilities().pmf.provider,capabilities:capabilities() };
+    const dossierRows=await rows('SELECT d.business_id,d.idea_id,d.page_count,d.generated_at,d.provider,d.model '+visibleDossiers,ownerId);
+    return { businesses: await Promise.all(records.map(row => enrich(hydrate(row, jobRows.filter(job => job.business_id === row.id), outputRows.filter(output => output.business_id === row.id),metadataRows.filter(meta=>meta.business_id===row.id),evaluationRows.filter(item=>item.business_id===row.id),dossierRows.filter(item=>item.business_id===row.id)),ownerId))), provider: capabilities().pmf.provider,capabilities:capabilities() };
   }
 
   async function complete(job) {
@@ -497,15 +506,37 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       const action = suffix.match(/^stages\/([1-4])\/(start|pause|restart)$/);
       if(method==='POST'&&action&&action[2]==='restart')return await restart(ownerId,id,Number(action[1]),await body(request));
       if (method === 'POST' && action) return await stageAction(ownerId, id, Number(action[1]), action[2], await body(request, true));
+      const report=suffix.match(/^plans\/(\d{1,3})\/(report|pdf)$/);
+      if(method==='GET'&&report){
+        await findBusiness(ownerId,id);
+        const ideaId=Number(report[1]);if(ideaId<1||ideaId>100)fail(400,'Invalid idea ID.');
+        const columns=report[2]==='pdf'?'d.pdf_bytes':'d.document_json';
+        const saved=await first('SELECT '+columns+',d.page_count,d.generated_at,d.provider,d.model '+visibleDossiers+' AND d.business_id=? AND d.idea_id=?',ownerId,id,ideaId);
+        if(!saved)fail(404,'This detailed report is not available. Complete a detailed Product Market Fit run first.');
+        if(report[2]==='report')return json({report:JSON.parse(saved.document_json),metadata:dossierMetadata(saved)});
+        const bytes=saved.pdf_bytes instanceof ArrayBuffer?new Uint8Array(saved.pdf_bytes):saved.pdf_bytes;
+        return new Response(bytes,{headers:{'Content-Type':'application/pdf','Content-Disposition':`attachment; filename="BusinessEngine-${id}-plan-${String(ideaId).padStart(3,'0')}.pdf"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Length':String(bytes.byteLength)}});
+      }
       const evaluation = suffix.match(/^evaluations\/([1-4])\/(\d{1,3})$/);
       if (method === 'GET' && evaluation) {
         await findBusiness(ownerId, id);
         await processDue(ownerId,{allowLive:false});
         const ideaId = Number(evaluation[2]);
         if (ideaId < 1 || ideaId > 100) fail(400, 'Invalid idea ID.');
-        const result = await first('SELECT ratings_json,provider,generated_at FROM idea_evaluations WHERE owner_id=? AND business_id=? AND stage=? AND idea_id=?', ownerId, id, Number(evaluation[1]), ideaId);
+        const stage=Number(evaluation[1]);
+        const result = await first('SELECT ratings_json,provider,generated_at FROM idea_evaluations WHERE owner_id=? AND business_id=? AND stage=? AND idea_id=?', ownerId, id, stage, ideaId);
         if (!result) fail(404, 'This evaluation is not available. Complete the stage first.');
-        return json({ ratings: JSON.parse(result.ratings_json), provider: result.provider, generatedAt: result.generated_at });
+        let research;
+        if(stage===1){
+          const document=await first('SELECT d.document_json '+visibleDossiers+' AND d.business_id=? AND d.idea_id=?',ownerId,id,ideaId);
+          if(document){
+            const metadata=await first('SELECT metadata_json FROM stage_metadata WHERE owner_id=? AND business_id=? AND stage=1',ownerId,id);
+            const shared=JSON.parse(metadata?.metadata_json||'{}').research||{},dossier=JSON.parse(document.document_json);
+            const sources=new Map([...(Array.isArray(shared.sources)?shared.sources:[]),...(Array.isArray(dossier.sources)?dossier.sources:[])].map(source=>[source.id,source]));
+            research={...shared,sources:[...sources.values()]};
+          }
+        }
+        return json({ ratings: JSON.parse(result.ratings_json), provider: result.provider, generatedAt: result.generated_at,...(research?{research}:{}) });
       }
       fail(404, 'API endpoint not found.');
     } catch (error) {

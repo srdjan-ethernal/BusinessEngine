@@ -36,15 +36,15 @@ function fixture({fault,concurrency=3,provider:providerName='openai',maxRequests
     await options.onUsage?.({...result.usage,responseId:result.responseId,model:result.model});
     return result;
   }};
-  const provider=createLivePmf({client,agents,config:{concurrency,provider:providerName,maxRequests}});
+  const provider=createLivePmf({client,agents,config:{concurrency,provider:providerName,maxRequests,documentVersion:0}});
   const context={load:async key=>checkpoints.has(key)?structuredClone(checkpoints.get(key)):null,save:async(key,value)=>checkpoints.set(key,structuredClone(value)),report:async value=>progress.push(value),reserveRequest:async value=>reservations.push(value),recordUsage:async value=>usage.push(value)};
   return {provider,context,checkpoints,calls,progress,reservations,usage};
 }
 
-test('real pipeline creates 100 full plans and 2200 active-role assessments in 249 tasks',async()=>{
+test('legacy compact pipeline retains100 plans and2200 assessments in249tasks while new detailed work totals749',async()=>{
   const f=fixture();const output=await f.provider.run(record,f.context);
-  assert.equal(PMF_TOTAL_TASKS,249);assert.equal(agents.length,22);
-  assert.equal(f.calls.length,PMF_TOTAL_TASKS);assert.equal(f.checkpoints.size,249);
+  assert.equal(PMF_TOTAL_TASKS,749);assert.equal(agents.length,22);
+  assert.equal(f.provider.totalTasks,249);assert.equal(f.calls.length,249);assert.equal(f.checkpoints.size,249);
   assert.equal(f.reservations.length,249);assert.equal(f.usage.length,249);
   assert.equal(f.calls.filter(c=>c.kind==='research').length,8);
   assert.equal(f.calls.filter(c=>c.kind==='agent_review').length,220);
@@ -128,7 +128,7 @@ test('Tavily search has a separate durable checkpoint that survives Gemini extra
     const prompt=JSON.parse(options.input[1].content);const i=PMF_RESEARCH_AREAS.indexOf(prompt.area);const sources=[0,1].map(j=>({url:`https://source${i%3}.example/${i}/${j}`,title:'Public source'}));
     return {data:{summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source describes a customer or sector constraint.',sourceUrls:[source.url]})),gaps:['Customer interviews remain necessary.'],queries:['Actual query']},sources,usage:{totalTokens:100},model:'gemini-3.5-flash-lite',responseId:'search-extraction'};
   }};
-  const provider=createLivePmf({client,agents,config:{provider:'gemini',concurrency:1}});
+  const provider=createLivePmf({client,agents,config:{provider:'gemini',concurrency:1,documentVersion:0}});
   await assert.rejects(provider.run(record,context),/Process stopped/);assert.equal(searches,1);assert.ok(f.checkpoints.has('research:0:search'));
   const abort=new AbortController();await assert.rejects(provider.run(record,{...context,signal:abort.signal,report:async()=>abort.abort()}),error=>error.name==='AbortError');assert.equal(searches,1);assert.ok(f.checkpoints.has('research:0'));
 });

@@ -73,8 +73,21 @@
     return promise;
   }
 
+  function reportUrl(id, ideaId, format = 'report') {
+    if (!configured || !base.startsWith('/') || base.startsWith('//')) throw new Error('The API must use this website’s own origin.');
+    if (typeof id !== 'string' || !id || !Number.isInteger(ideaId) || ideaId < 1 || ideaId > 100 || !['report','pdf'].includes(format)) throw new Error('Choose a saved business plan.');
+    return base + `/businesses/${encodeURIComponent(id)}/plans/${ideaId}/${format}`;
+  }
+
+  async function loadReport(business, ideaId) {
+    const path = reportUrl(business.id, ideaId).slice(base.length);
+    const result = await request(path);
+    if (!result?.report || result.report.ideaId !== ideaId || !Array.isArray(result.report.sections) || !result.report.sections.length) throw new Error('The saved detailed analysis could not be read.');
+    return result;
+  }
+
   window.BusinessServer = {
-    configured, bootstrap, workspace, savedEvaluation, loadEvaluation,
+    configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport,
     save(record) {
       return record.revision === undefined
         ? request('/businesses', {method: 'POST', body: {record}})

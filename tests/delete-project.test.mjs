@@ -13,7 +13,7 @@ const requestMeta={estimatedInputTokens:100,maxOutputTokens:100};
 
 function fixture(pmf){
   const db=openSqliteDatabase(':memory:');let calls=0;
-  const runtime=createRuntimeEngine({db,env,simulation:{generateStage:()=>({...output(),provider:'simulation'})},client:{ready:true},heartbeatMs:100000,livePmf:{async run(...args){calls++;return pmf?pmf(...args):output();}}});
+  const runtime=createRuntimeEngine({db,documentVersion:0,env,simulation:{generateStage:()=>({...output(),provider:'simulation'})},client:{ready:true},heartbeatMs:100000,livePmf:{async run(...args){calls++;return pmf?pmf(...args):output();}}});
   const api=createApi({db,engine:runtime,durations:[10,10,10,10]});
   return {db,runtime,api,get calls(){return calls;},async close(){await runtime.close();db.close();},
     async call(path,method='GET',body,owner='owner',headers={}){

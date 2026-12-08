@@ -1,0 +1,285 @@
+// Server-side, dependency-free A4 report renderer. Fonts are redistributed under
+// the bundled Bitstream Vera license. Reports contain no scripts or remote assets.
+import {readFileSync} from 'node:fs';
+import {deflateSync} from 'node:zlib';
+import {safeSourceUrl} from './openai-client.mjs';
+
+const WIDTH=595.276,HEIGHT=841.89,MARGIN=50,CONTENT=WIDTH-MARGIN*2;
+const INK=[.13,.16,.23],MUTED=[.40,.44,.51],ACCENT=[.34,.29,.69],LINE=[.85,.87,.91];
+const words=value=>String(value).trim().split(/\s+/u).filter(Boolean).length;
+const clean=value=>String(value??'').normalize('NFC').replace(/\r\n?/g,'\n').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/\t/g,' ').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'');
+const fmt=value=>Number(value.toFixed(3)).toString();
+const hex16=value=>value.toString(16).padStart(4,'0').toUpperCase();
+const utf16=value=>'FEFF'+Array.from(clean(value)).map(char=>{const point=char.codePointAt(0);return point<=0xffff?hex16(point):hex16(0xd800+((point-0x10000)>>10))+hex16(0xdc00+((point-0x10000)&1023));}).join('');
+const pdfString=value=>'('+String(value).replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)').replace(/[\r\n]/g,' ')+')';
+export class DossierPdfError extends Error {constructor(message){super(message);this.name='DossierPdfError';this.code='dossier_pdf';}}
+const fail=message=>{throw new DossierPdfError(message);};
+
+function font(filename,name){
+  const bytes=readFileSync(new URL('./fonts/'+filename,import.meta.url)),tables={};
+  for(let index=0;index<bytes.readUInt16BE(4);index++){
+    const position=12+index*16;
+    tables[bytes.toString('ascii',position,position+4)]=bytes.readUInt32BE(position+8);
+  }
+  const units=bytes.readUInt16BE(tables.head+18),metrics=bytes.readUInt16BE(tables.hhea+34);
+  const cmap=tables.cmap;let mapping;
+  for(let index=0;index<bytes.readUInt16BE(cmap+2);index++){
+    const position=cmap+4+index*8,offset=cmap+bytes.readUInt32BE(position+4);
+    if(bytes.readUInt16BE(offset)===4){mapping=offset;if(bytes.readUInt16BE(position)===3&&bytes.readUInt16BE(position+2)===1)break;}
+  }
+  if(!mapping)fail('The embedded report font has no supported Unicode mapping.');
+  const count=bytes.readUInt16BE(mapping+6)/2,end=mapping+14,start=end+count*2+2,delta=start+count*2,ranges=delta+count*2;
+  // Font tables never change. Share metric caches across documents while every
+  // rendered PDF still owns its separate used-character set for embedding.
+  const glyphCache=new Map(),widthCache=new Map();
+  const lookupGlyph=point=>{
+    for(let index=0;index<count;index++){
+      if(point>bytes.readUInt16BE(end+index*2))continue;
+      if(point<bytes.readUInt16BE(start+index*2))return 0;
+      const shift=bytes.readInt16BE(delta+index*2),range=bytes.readUInt16BE(ranges+index*2);
+      if(!range)return (point+shift)&0xffff;
+      const address=ranges+index*2+range+2*(point-bytes.readUInt16BE(start+index*2));
+      if(address+2>bytes.length)return 0;
+      const id=bytes.readUInt16BE(address);return id?(id+shift)&0xffff:0;
+    }
+    return 0;
+  };
+  const glyph=point=>{if(!glyphCache.has(point))glyphCache.set(point,lookupGlyph(point));return glyphCache.get(point);};
+  const width=point=>{if(!widthCache.has(point))widthCache.set(point,bytes.readUInt16BE(tables.hmtx+Math.min(glyph(point),metrics-1)*4)*1000/units);return widthCache.get(point);};
+  const bbox=[0,2,4,6].map(offset=>Math.round(bytes.readInt16BE(tables.head+36+offset)*1000/units));
+  return {bytes,name,glyph,width,bbox,ascent:Math.round(bytes.readInt16BE(tables.hhea+4)*1000/units),descent:Math.round(bytes.readInt16BE(tables.hhea+6)*1000/units),used:new Set([32])};
+}
+
+const cachedFonts={regular:font('Vera.ttf','BitstreamVeraSans'),bold:font('VeraBd.ttf','BitstreamVeraSansBold')};
+function freshFonts(){return Object.fromEntries(Object.entries(cachedFonts).map(([key,value])=>[key,{...value,used:new Set([32])}]));}
+function textWidth(text,size,face){let total=0;for(const char of text)total+=face.width(char.codePointAt(0))*size/1000;return total;}
+function assertGlyphs(text,face){for(const char of text){const point=char.codePointAt(0);if(char==='\n')continue;if(point>0xffff||!face.glyph(point))fail('The report contains an unsupported font character U+'+point.toString(16).toUpperCase()+'. Use supported Latin text for this PDF.');}}
+
+function lines(text,width,size,face){
+  const output=[];
+  for(const paragraph of clean(text).split(/\n\s*\n/)){
+    if(!paragraph.trim())continue;
+    const pieces=paragraph.replace(/\n/g,' ').trim().split(/\s+/);let line='';
+    for(const word of pieces){
+      if(textWidth(word,size,face)>width){
+        if(line){output.push(line);line='';}
+        let part='';
+        for(const char of word){if(part&&textWidth(part+char,size,face)>width){output.push(part);part='';}part+=char;}
+        line=part;continue;
+      }
+      const next=line?line+' '+word:word;
+      if(line&&textWidth(next,size,face)>width){output.push(line);line=word;}else line=next;
+    }
+    if(line)output.push(line);
+    output.push(null);
+  }
+  if(output.at(-1)===null)output.pop();return output;
+}
+
+function check(dossier){
+  if(!dossier||dossier.version!==1||!Number.isInteger(dossier.ideaId)||dossier.ideaId<1||dossier.ideaId>100)fail('A versioned business dossier with a valid idea ID is required.');
+  if(typeof dossier.title!=='string'||!dossier.title.trim()||dossier.title.length>300)fail('A concise report title is required.');
+  if(!Number.isFinite(Date.parse(dossier.generatedAt)))fail('A valid report generation date is required.');
+  if(!Array.isArray(dossier.sections)||dossier.sections.length!==22)fail('A detailed report requires exactly 22 substantive sections (24 pages including cover and contents).');
+  const ids=new Set(),bodies=new Set();
+  if(!Array.isArray(dossier.sources)||dossier.sources.length>160)fail('A bounded public source registry is required.');
+  const sources=new Map(dossier.sources.map(source=>{
+    const url=safeSourceUrl(source?.url);
+    if(!url||new URL(url).hostname.startsWith('[')||typeof source.id!=='string'||!/^(?:S\d{3}|P\d{3}S\d{2})$/.test(source.id))fail('The report contains an invalid public source.');
+    return [source.id,{...source,url}];
+  }));
+  if(sources.size!==(dossier.sources||[]).length)fail('Report sources must have unique IDs.');
+  for(const section of dossier.sections){
+    if(!section||typeof section.id!=='string'||ids.has(section.id)||!section.id||typeof section.title!=='string'||!section.title.trim()||section.title.length>120)fail('Each report section requires a unique ID and concise title.');
+    ids.add(section.id);
+    if(typeof section.body!=='string'||words(section.body)<300||words(section.body)>430||section.body.length>7000)fail('Section '+section.id+' needs 300-430 substantive words.');
+    const body=clean(section.body).toLowerCase().replace(/\s+/g,' ').trim();
+    if(bodies.has(body))fail('Repeated section bodies cannot be used to pad a detailed report.');bodies.add(body);
+    if(!Array.isArray(section.sourceIds)||section.sourceIds.length>12||new Set(section.sourceIds).size!==section.sourceIds.length||section.sourceIds.some(id=>!sources.has(id)))fail('Section '+section.id+' references unavailable sources.');
+    const table=section.table||{columns:[],rows:[]};
+    if(!Array.isArray(table.columns)||!Array.isArray(table.rows)||table.columns.length>3||table.rows.length>4||(!table.columns.length&&table.rows.length)||table.columns.some(cell=>typeof cell!=='string'||cell.length>80)||table.rows.some(row=>!Array.isArray(row)||row.length!==table.columns.length||row.some(cell=>typeof cell!=='string'||cell.length>80)))fail('Section '+section.id+' has an invalid compact table.');
+  }
+  return sources;
+}
+
+class Pdf {
+  constructor(){this.objects=[null];}
+  reserve(){this.objects.push(null);return this.objects.length-1;}
+  set(id,value){this.objects[id]=Buffer.isBuffer(value)?value:Buffer.from(value,'ascii');return id;}
+  add(value){return this.set(this.reserve(),value);}
+  stream(bytes,extra=''){const compressed=deflateSync(bytes);return this.add(Buffer.concat([Buffer.from('<< /Length '+compressed.length+' /Filter /FlateDecode '+extra+' >>\nstream\n'),compressed,Buffer.from('\nendstream')]));}
+  bytes(root,info){
+    const parts=[Buffer.from('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n','latin1')],offsets=[0];let offset=parts[0].length;
+    for(let id=1;id<this.objects.length;id++){
+      if(!this.objects[id])fail('The report PDF contains an unresolved object.');
+      offsets.push(offset);const object=Buffer.concat([Buffer.from(id+' 0 obj\n'),this.objects[id],Buffer.from('\nendobj\n')]);parts.push(object);offset+=object.length;
+    }
+    const xref=offset;parts.push(Buffer.from('xref\n0 '+this.objects.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(value=>String(value).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+this.objects.length+' /Root '+root+' 0 R /Info '+info+' 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'));
+    return Buffer.concat(parts);
+  }
+}
+
+function embed(pdf,face){
+  const characters=[...face.used].sort((a,b)=>a-b),highest=characters.at(-1),map=Buffer.alloc((highest+1)*2);
+  for(const point of characters)map.writeUInt16BE(face.glyph(point),point*2);
+  const file=pdf.stream(face.bytes,'/Length1 '+face.bytes.length),cidmap=pdf.stream(map);
+  const descriptor=pdf.add('<< /Type /FontDescriptor /FontName /'+face.name+' /Flags 32 /FontBBox ['+face.bbox.join(' ')+'] /ItalicAngle 0 /Ascent '+face.ascent+' /Descent '+face.descent+' /CapHeight '+face.ascent+' /StemV 80 /FontFile2 '+file+' 0 R >>');
+  const widths=characters.map(point=>point+' ['+Math.round(face.width(point))+']').join(' ');
+  const cid=pdf.add('<< /Type /Font /Subtype /CIDFontType2 /BaseFont /'+face.name+' /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor '+descriptor+' 0 R /CIDToGIDMap '+cidmap+' 0 R /DW 600 /W ['+widths+'] >>');
+  let unicode='/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n';
+  for(let start=0;start<characters.length;start+=100){const batch=characters.slice(start,start+100);unicode+=batch.length+' beginbfchar\n'+batch.map(point=>'<'+hex16(point)+'> <'+hex16(point)+'>').join('\n')+'\nendbfchar\n';}
+  unicode+='endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
+  const toUnicode=pdf.stream(Buffer.from(unicode));
+  return pdf.add('<< /Type /Font /Subtype /Type0 /BaseFont /'+face.name+' /Encoding /Identity-H /DescendantFonts ['+cid+' 0 R] /ToUnicode '+toUnicode+' 0 R >>');
+}
+
+function page(fonts){
+  const commands=[],annotations=[];
+  const color=(values,stroke=false)=>commands.push(values.map(fmt).join(' ')+(stroke?' RG':' rg'));
+  const text=(value,x,y,size=11,{bold=false,tint=INK}={})=>{
+    const content=clean(value),face=bold?fonts.bold:fonts.regular;assertGlyphs(content,face);
+    for(const char of content)face.used.add(char.codePointAt(0));
+    color(tint);commands.push('BT /'+(bold?'F2':'F1')+' '+fmt(size)+' Tf 1 0 0 1 '+fmt(x)+' '+fmt(HEIGHT-y)+' Tm <'+Array.from(content).map(char=>hex16(char.codePointAt(0))).join('')+'> Tj ET');
+  };
+  const rule=(y,start=MARGIN,end=WIDTH-MARGIN,tint=LINE)=>{color(tint,true);commands.push('.6 w '+fmt(start)+' '+fmt(HEIGHT-y)+' m '+fmt(end)+' '+fmt(HEIGHT-y)+' l S');};
+  const rect=(x,y,width,height,tint)=>{color(tint);commands.push([x,HEIGHT-y-height,width,height].map(fmt).join(' ')+' re f');};
+  const paragraph=(value,x,y,width,size=11,{bold=false,tint=INK,leading=size*1.42,gap=size*.6}={})=>{
+    for(const line of lines(value,width,size,bold?fonts.bold:fonts.regular)){if(line===null)y+=gap;else{text(line,x,y,size,{bold,tint});y+=leading;}}return y;
+  };
+  return {commands,annotations,text,rule,rect,paragraph};
+}
+
+function base(target,number,title){
+  target.text('BUSINESSENGINE',MARGIN,37,8.5,{bold:true,tint:ACCENT});
+  const short=clean(title).length>68?clean(title).slice(0,65)+'...':clean(title);
+  target.text(short,MARGIN,HEIGHT-27,7.5,{tint:MUTED});
+  target.text(String(number).padStart(2,'0')+' / 24',WIDTH-MARGIN-43,HEIGHT-27,8,{tint:MUTED});target.rule(HEIGHT-43);
+}
+
+function sectionTable(table,fonts,width,size){
+  if(!table?.columns?.length)return {height:0,rows:[]};
+  const cellWidth=width/table.columns.length;
+  const rows=[table.columns,...table.rows].map((row,index)=>{
+    const face=index===0?fonts.bold:fonts.regular;
+    const cells=row.map(cell=>lines(cell,cellWidth-14,size,face));
+    return {cells,height:Math.max(...cells.map(cell=>cell.length))*size*1.3+14};
+  });
+  return {height:rows.reduce((sum,row)=>sum+row.height,0)+18,rows,cellWidth};
+}
+
+function sectionLayout(section,fonts){
+  if(!section||typeof section.id!=='string'||typeof section.title!=='string'||!section.title.trim()||section.title.length>120||typeof section.body!=='string'||words(section.body)<300||words(section.body)>430||section.body.length>7000)fail('A report section needs a concise title and 300-430 substantive words.');
+  if(!Array.isArray(section.sourceIds)||section.sourceIds.length>12||new Set(section.sourceIds).size!==section.sourceIds.length)fail('A report section needs a bounded list of distinct source IDs.');
+  const table=section.table||{columns:[],rows:[]};
+  if(!Array.isArray(table.columns)||!Array.isArray(table.rows)||table.columns.length>3||table.rows.length>4||(!table.columns.length&&table.rows.length)||table.columns.some(cell=>typeof cell!=='string'||cell.length>80)||table.rows.some(row=>!Array.isArray(row)||row.length!==table.columns.length||row.some(cell=>typeof cell!=='string'||cell.length>80)))fail('Section '+section.id+' has an invalid compact table.');
+  assertGlyphs(clean(section.title),fonts.bold);assertGlyphs(clean(section.title),fonts.regular);assertGlyphs(clean(section.body),fonts.regular);
+  table.columns.forEach(cell=>assertGlyphs(clean(cell),fonts.bold));table.rows.forEach(row=>row.forEach(cell=>assertGlyphs(clean(cell),fonts.regular)));
+  if(lines(section.title,CONTENT-82,10.2,fonts.regular).length>2)fail('Section title '+section.id+' is too long for the contents page.');
+  const bodyStart=112+lines(section.title,CONTENT,20,fonts.bold).reduce((sum,line)=>sum+(line===null?12:25),0)+15;
+  const referenceRows=Math.ceil(section.sourceIds.length/3),referenceHeight=section.sourceIds.length?27+referenceRows*13:27;
+  const end=HEIGHT-61-referenceHeight;
+  for(const size of [11,10.75,10.5]){
+    const bodyLines=lines(section.body,CONTENT,size,fonts.regular),leading=size*1.39,gap=size*.52;
+    const bodyHeight=bodyLines.reduce((sum,line)=>sum+(line===null?gap:leading),0),fittedTable=sectionTable(table,fonts,CONTENT,8.4);
+    if(bodyStart+bodyHeight+fittedTable.height<=end)return {size,bodyLines,leading,gap,table:fittedTable,bodyStart,bodyEnd:bodyStart+bodyHeight+fittedTable.height,referenceHeight,contentEnd:end};
+  }
+  fail('Section '+section.id+' exceeds one report page. Shorten its prose or table; content is never cropped.');
+}
+
+/** Validate before saving a paid chapter checkpoint, so failed layout can retry. */
+export function validateDossierSectionLayout(section,{sources=[]}={}){
+  const layout=sectionLayout(section,freshFonts());
+  if(!(sources instanceof Map)&&!Array.isArray(sources))fail('A public source registry is required for section validation.');
+  const registry=sources instanceof Map?sources:new Map(sources.map(source=>[source.id,source]));
+  for(const id of section.sourceIds){const source=registry.get(id);if(!source||!safeSourceUrl(source.url)||new URL(source.url).hostname.startsWith('['))fail('Section '+section.id+' references unavailable public sources.');}
+  return {fontSize:layout.size,bodyStart:layout.bodyStart,bodyEnd:layout.bodyEnd,contentEnd:layout.contentEnd,pageCount:1};
+}
+
+function coverPage(dossier,options,fonts){
+  const title=clean(dossier.title),brief={...dossier.brief,...options};
+  const cover=page(fonts);base(cover,1,title);
+  cover.rect(MARGIN,83,42,5,ACCENT);cover.text('DETAILED BUSINESS ANALYSIS',MARGIN,122,10,{bold:true,tint:ACCENT});
+  const titleBottom=cover.paragraph(title,MARGIN,183,CONTENT,30,{bold:true,leading:38});
+  if(titleBottom>440)fail('The report title is too long to fit the cover.');
+  cover.text('IDEA '+String(dossier.ideaId).padStart(3,'0')+'  /  PRODUCT MARKET FIT',MARGIN,475,10,{bold:true,tint:ACCENT});
+  let coverY=cover.paragraph(clean(brief.name||options.projectName||'Business proposal'),MARGIN,509,CONTENT,14,{bold:true,leading:19});
+  coverY=cover.paragraph([brief.industry,brief.region].filter(Boolean).join('  /  '),MARGIN,coverY+12,CONTENT,11,{tint:MUTED,leading:16});
+  if(coverY>616)fail('The project metadata is too long to fit the report cover.');
+  cover.rule(646);cover.text('RESEARCH SNAPSHOT',MARGIN,675,8,{bold:true,tint:ACCENT});
+  const metadataEnd=cover.paragraph(clean(dossier.generatedAt).slice(0,10)+'  |  '+clean(dossier.provider||'AI')+'  |  '+clean(dossier.model||'Saved analysis'),MARGIN,697,CONTENT,9,{tint:MUTED,leading:12});
+  if(metadataEnd>727)fail('The saved model metadata is too long for the report cover.');
+  cover.paragraph('Evidence, estimates and open questions are separated throughout this report. Financial forecasts and market sizing remain hypotheses until validated with customers and attributable data.',MARGIN,732,CONTENT,9,{tint:MUTED,leading:13});
+  return {cover,titleBottom,metadataEnd,projectMetadataEnd:coverY};
+}
+
+/** Validate entered cover metadata before starting any paid work. */
+export function validateDossierCoverLayout(dossier,options={}){
+  if(!dossier||typeof dossier.title!=='string'||!dossier.title.trim()||dossier.title.length>300||!Number.isFinite(Date.parse(dossier.generatedAt)))fail('A report title and valid generation date are required for the cover.');
+  const {titleBottom,metadataEnd,projectMetadataEnd}=coverPage(dossier,options,freshFonts());
+  return {titleBottom,metadataEnd,projectMetadataEnd,pageCount:1};
+}
+
+/** Render a validated detailed dossier as a real, self-contained, 24-page PDF. */
+export function renderDossierPdf(dossier,options={}){
+  const sources=check(dossier),fonts=freshFonts(),pages=[];
+  const title=clean(dossier.title);
+  pages.push(coverPage(dossier,options,fonts).cover);
+
+  const contents=page(fonts);base(contents,2,title);contents.text('REPORT NAVIGATION',MARGIN,84,9,{bold:true,tint:ACCENT});contents.text('Contents',MARGIN,119,25,{bold:true});
+  dossier.sections.forEach((section,index)=>{
+    const y=158+index*26.5,label=String(index+1).padStart(2,'0');
+    contents.text(label,MARGIN,y,9,{bold:true,tint:ACCENT});
+    const titleLines=lines(section.title,CONTENT-82,10.2,fonts.regular);
+    if(titleLines.length>2)fail('Section title '+section.id+' is too long for the contents page.');
+    titleLines.forEach((line,offset)=>contents.text(line||'',MARGIN+32,y+offset*11,10.2));
+    contents.text(String(index+3).padStart(2,'0'),WIDTH-MARGIN-17,y,9,{bold:true,tint:MUTED});
+    contents.annotations.push({rect:[MARGIN,y-12,WIDTH-MARGIN,y+12],page:index+2});
+  });pages.push(contents);
+
+  for(let index=0;index<dossier.sections.length;index++){
+    const section=dossier.sections[index],target=page(fonts);base(target,index+3,title);
+    target.text('ANALYSIS  /  '+String(index+1).padStart(2,'0'),MARGIN,79,8.5,{bold:true,tint:ACCENT});
+    const layout=sectionLayout(section,fonts);
+    target.paragraph(section.title,MARGIN,112,CONTENT,20,{bold:true,leading:25});
+    const {bodyStart,referenceHeight}=layout;
+    const references=section.sourceIds.map(id=>({id,...sources.get(id)}));
+    let y=bodyStart;
+    for(const line of layout.bodyLines){if(line===null)y+=layout.gap;else{target.text(line,MARGIN,y,layout.size);y+=layout.leading;}}
+    if(layout.table.rows.length){
+      y+=8;
+      layout.table.rows.forEach((row,rowIndex)=>{
+        if(rowIndex===0)target.rect(MARGIN,y-8,CONTENT,row.height,[.94,.94,.98]);
+        row.cells.forEach((cell,column)=>cell.forEach((line,offset)=>target.text(line||'',MARGIN+column*layout.table.cellWidth+7,y+offset*8.4*1.3+4,8.4,{bold:rowIndex===0,tint:rowIndex===0?ACCENT:INK})));
+        y+=row.height;target.rule(y-8);
+      });
+    }
+    const citationTop=HEIGHT-61-referenceHeight+15;
+    target.rule(citationTop-12);target.text(references.length?'EVIDENCE LINKS  /  source IDs used in this section':'EVIDENCE STATUS  /  assumptions and open questions require validation',MARGIN,citationTop,7.7,{bold:true,tint:MUTED});
+    references.forEach((source,refIndex)=>{
+      const column=refIndex%3,row=Math.floor(refIndex/3),x=MARGIN+column*(CONTENT/3),y=citationTop+17+row*13;
+      let host=new URL(source.url).hostname.replace(/^www\./,'');if(host.length>23)host=host.slice(0,20)+'...';
+      const label=source.id+'  '+host;
+      target.text(label,x,y,7.5,{tint:ACCENT});
+      target.annotations.push({rect:[x,y-9,x+Math.min(CONTENT/3-6,textWidth(label,7.5,fonts.regular)+3),y+3],url:source.url});
+    });
+    pages.push(target);
+  }
+
+  const pdf=new Pdf(),catalog=pdf.reserve(),pageTree=pdf.reserve(),pageIds=pages.map(()=>pdf.reserve());
+  const regular=embed(pdf,fonts.regular),bold=embed(pdf,fonts.bold);
+  pages.forEach((item,index)=>{
+    const stream=pdf.stream(Buffer.from(item.commands.join('\n'),'ascii'));
+    const annotations=item.annotations.map(annotation=>{
+      const [left,top,right,bottom]=annotation.rect,rect=[left,HEIGHT-bottom,right,HEIGHT-top].map(fmt).join(' ');
+      const action=annotation.url?'/A << /S /URI /URI '+pdfString(annotation.url)+' >>':'/Dest ['+pageIds[annotation.page]+' 0 R /Fit]';
+      return pdf.add('<< /Type /Annot /Subtype /Link /Rect ['+rect+'] /Border [0 0 0] '+action+' >>');
+    });
+    pdf.set(pageIds[index],'<< /Type /Page /Parent '+pageTree+' 0 R /MediaBox [0 0 '+fmt(WIDTH)+' '+fmt(HEIGHT)+'] /Resources << /Font << /F1 '+regular+' 0 R /F2 '+bold+' 0 R >> >> /Contents '+stream+' 0 R'+(annotations.length?' /Annots ['+annotations.map(id=>id+' 0 R').join(' ')+']':'')+' >>');
+  });
+  pdf.set(pageTree,'<< /Type /Pages /Count 24 /Kids ['+pageIds.map(id=>id+' 0 R').join(' ')+'] >>');
+  pdf.set(catalog,'<< /Type /Catalog /Pages '+pageTree+' 0 R /PageLayout /OneColumn /Lang (en) >>');
+  const info=pdf.add('<< /Title <'+utf16(title)+'> /Author (BusinessEngine) /Subject (Detailed business analysis and validation plan) /Creator (BusinessEngine dossier renderer v1) >>');
+  const bytes=pdf.bytes(catalog,info);
+  const fileName='business-plan-'+String(dossier.ideaId).padStart(3,'0')+'-'+title.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70).toLowerCase()+'.pdf';
+  return {bytes,pageCount:pages.length,fileName};
+}

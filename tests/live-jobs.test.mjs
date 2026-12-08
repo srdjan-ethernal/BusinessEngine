@@ -18,7 +18,7 @@ const stats=completed=>({completed,total:249,phase:'planning',researchCompleted:
 
 function fixture(options={}){
   const db=options.db||openSqliteDatabase(':memory:');let timestamp=Date.UTC(2026,11,8,12,0);
-  const runtime=createRuntimeEngine({db,env:options.env||env,simulation,client:options.client||{ready:true},livePmf:options.pmf||{run:async()=>output()},now:()=>timestamp,leaseMs:60000,heartbeatMs:100000});
+  const runtime=createRuntimeEngine({db,documentVersion:0,env:options.env||env,simulation,client:options.client||{ready:true},livePmf:options.pmf||{run:async()=>output()},now:()=>timestamp,leaseMs:60000,heartbeatMs:100000});
   const api=createApi({db,engine:runtime,now:()=>timestamp,durations:[10,10,10,10]});
   return {db,runtime,api,advance:value=>timestamp+=value,
     async call(path,method='GET',body,owner='owner'){

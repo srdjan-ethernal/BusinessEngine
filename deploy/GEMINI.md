@@ -1,12 +1,12 @@
 # Gemini with Tavily research
 
-Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes 100 full business plans and requests 22 role-specific AI assessments per plan. GitHub Pages and the managed Worker remain simulations.
+Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes 100 full business analyses with a saved 24-page PDF per proposal and requests 22 role-specific AI assessments per plan. GitHub Pages and the managed Worker remain simulations.
 
 ## Free quotas and account billing
 
 The default generation model is `gemini-3.5-flash-lite`, which has limited free API quotas. Tavily's free plan currently includes 1,000 credits per month without a credit card; the app uses basic search, at one credit per successful search request. See [Google pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite), [Google quotas](https://ai.google.dev/gemini-api/docs/rate-limits) and [Tavily credits](https://docs.tavily.com/documentation/api-credits).
 
-A clean run uses eight Tavily basic searches and 249 Gemini generation requests. Your account may have tighter daily token or request limits, so a complete run may require quota resets. Completed work is checkpointed and can be resumed. Quota errors pause the job; the app never upgrades billing or substitutes another model, provider or simulated research.
+A clean run uses 108 Tavily basic searches and 749 Gemini generation requests. Your account may have tighter daily token or request limits, so a complete run may require quota resets. Completed work is checkpointed and can be resumed. Quota errors pause the job; the app never upgrades billing or substitutes another model, provider or simulated research.
 
 Keep both accounts on their free plans to work within free quotas. The app cannot infer billing status from a key: paid accounts can charge according to their own settings. Local token/request limits are per run, not monthly dollar caps. Google's free-tier data handling differs from paid access; review its terms for your project and region before submitting private information.
 
@@ -28,14 +28,18 @@ Enter both keys at the hidden prompts. The helper checks Gemini model metadata a
 
 Open a business and choose **Start real research**, or confirm a new run with **Run real PMF again**. Completed outputs keep their original OpenAI/Gemini/simulation labels. Paused work from a different provider or model must be explicitly restarted to prevent mixing results.
 
+Each new real PMF run automatically prepares a detailed analysis for every one of the 100 proposals: TAM/SAM/SOM, customers, competition, risks and mitigations, budget and scenarios, operations and a work plan. The current document format is 24 pages. **Open plan → View detailed analysis** reads the saved sections; **Download PDF** downloads the stored PDF without another AI request. Older completed plans are kept as originally generated and need a new explicit real PMF run to gain detailed PDFs. Static and simulated editions do not claim to contain researched PDFs.
+
+Writing 100 separate documents can take hours or longer. Document chapters and completed PDF artifacts are durable checkpoints. Opening the browser again, pausing or restarting the server does not repeat successfully saved work. Existing explicit request/token limits are preserved on update and may need to be raised for the larger workflow; hitting a limit pauses rather than discards work.
+
 ## Limits and recovery
 
-Defaults are 320 external requests, 8,000,000 accounted/reserved model tokens per PMF run, and one concurrent task. Each research task uses Tavily search followed by Gemini structured extraction. The complete workflow has 249 logical tasks and 257 external requests before retries. Each successful search has a durable checkpoint, so extraction failures do not repeat it.
+Defaults are 1,000 external requests, 12,000,000 accounted/reserved model tokens per PMF run, and one concurrent task. Eight global research tasks and 100 proposal-specific research tasks each use Tavily search followed by Gemini structured extraction. The complete workflow has 749 logical tasks and 857 external requests before retries. Each successful search has a durable checkpoint, so extraction failures do not repeat it.
 
 To raise a limit while retaining both keys and other settings:
 
 ```sh
-sudo bash /opt/businessengine/deploy/configure-ai.sh --keep-key --max-tokens 10000000
+sudo bash /opt/businessengine/deploy/configure-ai.sh --keep-key --max-tokens 16000000 --max-requests 1200
 ```
 
 `--keep-key` recognizes the provider and preserves unspecified model, request, token, concurrency and role-model settings. Switching providers requires the other provider's credentials; changing models requires a PMF restart. The prior configuration remains in `/etc/businessengine/ai.env.previous`; treat both files as sensitive.
@@ -48,11 +52,11 @@ GEMINI_API_KEY=YOUR_PRIVATE_GEMINI_KEY
 TAVILY_API_KEY=YOUR_PRIVATE_TAVILY_KEY
 GEMINI_SEARCH_PROVIDER=tavily
 GEMINI_PMF_MODEL=gemini-3.5-flash-lite
-GEMINI_PMF_MAX_REQUESTS=320
-GEMINI_PMF_MAX_TOKENS=8000000
+GEMINI_PMF_MAX_REQUESTS=1000
+GEMINI_PMF_MAX_TOKENS=12000000
 GEMINI_PMF_CONCURRENCY=1
 ```
 
-Optional `GEMINI_RESEARCH_MODEL`, `GEMINI_PLANNING_MODEL` and `GEMINI_EVALUATION_MODEL` select models for each task type. Tavily receives the industry, target region, research area and public keywords for non-default innovation/diversity preferences; the full founder brief goes to Gemini. The selected innovation level and idea diversity explicitly guide research, concepts, plan writing and specialist reviews. Source snippets are treated as untrusted evidence. Citations must use actual returned public URLs; invented references fail validation.
+Optional `GEMINI_RESEARCH_MODEL`, `GEMINI_PLANNING_MODEL` and `GEMINI_EVALUATION_MODEL` select models for each task type. Tavily receives the industry, target region, research area and public keywords for non-default innovation/diversity preferences. Proposal-specific searches also add a filtered offer label: tokens copied from the project name, founder strengths, notes, URLs and capital amount are excluded. The full founder brief still goes to Gemini for analysis and writing. The selected innovation level and idea diversity explicitly guide research, concepts, plan writing and specialist reviews. Source snippets are treated as untrusted evidence. Citations must use actual returned public URLs; invented references fail validation.
 
 Tests mock both services and consume no real search credits or model tokens. A live run still needs validation with your own accounts after setup.

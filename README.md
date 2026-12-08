@@ -11,7 +11,11 @@ Industry accepts free text. New projects start with **Europe** as the target mar
 
 Innovation controls the intended novelty of the business approach. Diversity controls whether the 100 ideas explore related variations or a wider range of customers, problems and business models within the chosen industry and market. Both settings are saved with the brief and explicitly guide research, concept generation, detailed plans and agent reviews for OpenAI and Gemini. Higher novelty does not automatically mean a higher score: feasibility, evidence and capital constraints still apply. Meaningful changes to either setting reset obsolete analysis after confirmation; simply reopening an older project does not rewrite its results.
 
-The Node/Hetzner edition supports real Product Market Fit research through OpenAI or Gemini: public web research, 100 detailed business plans, and 22 role-specific AI assessments per plan (2,200 saved assessments). Configure a server API key and the provider's required search access. See [OpenAI setup](deploy/AI.md) or [Gemini setup and free-tier limits](deploy/GEMINI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
+The Node/Hetzner edition supports real Product Market Fit research through OpenAI or Gemini: public web research, 100 detailed business analyses with a saved 24-page PDF for each proposal, and 22 role-specific AI assessments per plan (2,200 saved assessments). Configure a server API key and the provider's required search access. See [OpenAI setup](deploy/AI.md) or [Gemini setup and free-tier limits](deploy/GEMINI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
+
+Each new real PMF plan has a 20–30-page analysis (currently 24 pages) covering TAM/SAM/SOM with definitions, calculation assumptions and evidence gaps; customers and competitors; positioning and go-to-market; technology and operations; budget, cash flow and scenarios; work packages, milestones and RACI; and risks with mitigations and validation tests. The PDF and its structured source document are stored separately from the compact ranking summary. **Open plan** offers **View detailed analysis** and **Download PDF**. These actions read saved artifacts and do not start another AI request.
+
+Existing completed plans keep their original content. They do not gain a detailed PDF just by reopening the project: explicitly start a new real PMF run to generate the larger documents. Static and simulated editions retain illustrative plans without a researched PDF. A full run prepares 100 separate documents, so generation can take hours or longer; saved chapter checkpoints support pause and resume.
 
 ## Editions
 
@@ -43,15 +47,15 @@ Set environment variables in your shell before starting when needed:
 
 The server binds only to loopback and uses one local development identity. It is not a public multi-user authentication service. The `data/` directory and SQLite files are ignored by Git. Keep the database file to preserve the workspace between restarts.
 
-The local process checks due jobs once per second, so stages continue while the browser is closed **as long as the server is running**. Simulation jobs recover from elapsed time; real PMF jobs recover from saved research, plan and assessment checkpoints. Pausing aborts pending requests where possible. A request already accepted by the provider can still be billed; uncertain interrupted requests may need to be repeated.
+The local process checks due jobs once per second, so stages continue while the browser is closed **as long as the server is running**. Simulation jobs recover from elapsed time; real PMF jobs recover from saved research, plan summaries, detailed-document chapters, PDFs and assessment checkpoints. Pausing aborts pending requests where possible. A request already accepted by the provider can still be billed; uncertain interrupted requests may need to be repeated.
 
 ## Persistence and stage behavior
 
-Server mode stores business briefs, stage jobs, ranked ideas and each agent's score, reasoning, evidence and suggested next step. Selecting an average score opens those saved evaluations. Marketing retains its separate combined ranking: 40% agent average and 60% simulated market metrics.
+Server mode stores business briefs, stage jobs, ranked ideas, detailed analysis JSON/PDF artifacts and each agent's score, reasoning, evidence and suggested next step. Selecting an average score opens those saved evaluations. Marketing retains its separate combined ranking: 40% agent average and 60% simulated market metrics.
 
 The API owns stage transitions, validates stage dependencies and supports pause/resume. Parameter changes reset obsolete jobs and results. Optimistic revisions reject stale edits; job and operation tokens fence completions from an older brief. Records and queries are scoped to the signed-in user's identity.
 
-**Delete project** is available on portfolio cards and project details. Confirming removes the project and its saved plans, evaluations and stage history, and cancels active research. Server deletion checks the displayed revision and removes dependent records atomically; browser demo deletion stays local. Deleting every project leaves an empty workspace instead of restoring the sample portfolio.
+**Delete project** is available on portfolio cards and project details. Confirming removes the project and its saved plans, detailed PDF analyses, evaluations and stage history, and cancels active research. Server deletion checks the displayed revision and removes dependent records atomically; browser demo deletion stays local. Deleting every project leaves an empty workspace instead of restoring the sample portfolio.
 
 An empty server workspace can import the browser portfolio available on that origin, or its sample businesses. This bootstrap does not overwrite an existing server workspace. Browser storage is separate for the GitHub demo, the private Site and localhost. Unsaved drafts and view preferences remain local.
 

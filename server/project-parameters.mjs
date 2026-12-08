@@ -31,3 +31,11 @@ export function publicIdeationKeywords(params){
   const diversity={concentrated:'one customer problem variants',focused:'related customer niches',broad:'multiple customer segments',wide:'industry value chain opportunities'};
   return [innovation[params.innovationLevel],diversity[params.ideaDiversity]].filter(Boolean).join(' ');
 }
+// Proposal labels are model-generated from the full brief. Exclude tokens from
+// private founder fields before using a label in an external search query.
+export function publicPlanSearchTerms(params,plan){
+  const tokens=value=>String(value||'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu)||[];
+  const publicTokens=new Set(tokens(params.industry+' '+params.region));
+  const privateTokens=new Set(tokens([params.name,params.advantages,params.notes,params.linkedin,params.website,params.capital].join(' ')).filter(token=>!publicTokens.has(token)));
+  return [...new Set(tokens(plan.name).filter(token=>token.length>=3&&!/^\d+$/.test(token)&&!privateTokens.has(token)))].join(' ').slice(0,80);
+}

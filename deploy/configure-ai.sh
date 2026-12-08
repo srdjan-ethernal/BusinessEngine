@@ -7,14 +7,14 @@ usage() {
 Configure real Product Market Fit research on the Hetzner server.
   sudo bash /opt/businessengine/deploy/configure-ai.sh
   sudo bash /opt/businessengine/deploy/configure-ai.sh --provider gemini
-  sudo bash /opt/businessengine/deploy/configure-ai.sh --provider gemini --keep-key --max-tokens 10000000
-  sudo bash /opt/businessengine/deploy/configure-ai.sh --keep-key --max-tokens 10000000
+  sudo bash /opt/businessengine/deploy/configure-ai.sh --provider gemini --keep-key --max-tokens 16000000
+  sudo bash /opt/businessengine/deploy/configure-ai.sh --keep-key --max-tokens 16000000
 
 The API key is entered privately at a prompt, never as a command argument.
 Options: --provider openai|gemini, --model ID, --max-requests N, --max-tokens N,
          --concurrency 1..4, --keep-key.
-OpenAI defaults: gpt-6.1-terra, 300 requests, 8000000 tokens, concurrency 3.
-Gemini defaults: gemini-3.5-flash-lite, 320 requests, 8000000 tokens, concurrency 1.
+OpenAI defaults: gpt-6.1-terra, 900 requests, 12000000 tokens, concurrency 3.
+Gemini defaults: gemini-3.5-flash-lite, 1000 requests, 12000000 tokens, concurrency 1.
 Gemini uses Tavily for public-source research. Both keys are entered privately.
 Both providers have limited free quotas; account settings determine any charges.
 This helper never upgrades account billing. --keep-key preserves unspecified settings.
@@ -63,11 +63,11 @@ main() {
     concurrency=${concurrency:-$(read_saved "${prefix}_PMF_CONCURRENCY")}
   fi
   if [[ "$provider" == gemini ]];then
-    model=${model:-gemini-3.5-flash-lite};requests=${requests:-320};concurrency=${concurrency:-1}
+    model=${model:-gemini-3.5-flash-lite};requests=${requests:-1000};concurrency=${concurrency:-1}
   else
-    model=${model:-gpt-6.1-terra};requests=${requests:-300};concurrency=${concurrency:-3}
+    model=${model:-gpt-6.1-terra};requests=${requests:-900};concurrency=${concurrency:-3}
   fi
-  tokens=${tokens:-8000000}
+  tokens=${tokens:-12000000}
   [[ "$model" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$ && "$model" != sk-* && "$model" != AIza* && "$model" != tvly-* ]]||{ printf 'Invalid model ID.\n' >&2;return 1; }
   [[ "$requests" =~ ^[1-9][0-9]{0,4}$ && "$requests" -le 10000 ]]||{ printf 'Request limit must be 1..10000.\n' >&2;return 1; }
   [[ "$tokens" =~ ^[1-9][0-9]{3,8}$ && "$tokens" -le 100000000 ]]||{ printf 'Token limit must be 1000..100000000.\n' >&2;return 1; }

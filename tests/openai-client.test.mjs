@@ -72,3 +72,8 @@ test('budget callbacks cannot be swallowed or cause an extra request; abort and 
   const timeout=createOpenAIClient({apiKey:'not-live',timeoutMs:5,fetchImpl:async(_url,{signal})=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))});
   await assert.rejects(timeout.request(args),e=>e instanceof OpenAIRequestError&&e.code==='timeout');
 });
+test('canonical public source URLs retain their storage bound after Unicode encoding',()=>{
+  assert.equal(safeSourceUrl('https://example.com/'+encodeURIComponent('č'.repeat(700))),null);
+  assert.equal(safeSourceUrl('https://example.com/'+'č'.repeat(700)),null);
+  assert.ok(safeSourceUrl('https://example.com/'+'č'.repeat(600)).length<=4000);
+});

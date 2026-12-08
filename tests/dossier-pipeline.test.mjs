@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createLivePmf,PMF_RESEARCH_AREAS,PMF_TOTAL_TASKS} from '../server/live-pmf.mjs';
+import {agentDefinitions} from '../server/engine.mjs';
+import {DOSSIER_SECTIONS,DOSSIER_PAGE_COUNT,wordCount} from '../server/dossier-spec.mjs';
+import {makeDossierPart} from './fixtures/dossier-content.mjs';
+import {publicPlanSearchTerms} from '../server/project-parameters.mjs';
+
+const record={id:'detailed-project',params:{name:'Circular services',industry:'Textile repair services',capital:150000,roi:18,region:'Europe',advantages:'Experienced local operators PRIVATE_ADVANTAGE',notes:'PRIVATE_NOTE: founder contacts',linkedin:'https://private.example/profile',website:'https://private.example',innovationLevel:'innovative',ideaDiversity:'broad'}};
+const narrative='This proposal addresses a defined customer repair problem through a bounded regional pilot, with clear operating responsibilities and explicit assumptions that need to be tested before committing investment.';
+function compactPlan(concept,sourceIds){
+  return {id:concept.id,name:concept.name,executiveSummary:narrative,problem:narrative,solution:narrative,targetCustomer:'Regional business buyers with repairable textile inventory',marketOpportunity:narrative,businessModel:'Contract repair services with inspection and maintenance revenue',competition:narrative,technology:'A repair workflow supported by inventory tracking and quality checks',goToMarket:narrative,
+    implementation:Array.from({length:3},(_,i)=>({milestone:'Complete and measure pilot work package '+i,weeks:i+1,owner:'Founder and operations lead'})),
+    raci:Array.from({length:3},(_,i)=>({activity:'Coordinate bounded delivery activity '+i,responsible:'Operations lead',accountable:'Founder',consulted:'Customer purchasing manager',informed:'Delivery team'})),
+    financials:{initialInvestment:50000,price:2000,variableCostPerUnit:500,monthlyFixedCosts:1000,expectedMonthlyUnits:10,assumptions:['Ten monthly orders are a forecast requiring customer validation.','The proposed price must be tested through qualified offers.','Repair capacity and supplier costs need written quotations.']},
+    risks:Array.from({length:3},(_,i)=>({risk:'Unverified customer or operating constraint '+i,mitigation:'Run a bounded pilot and record the measured customer outcome.'})),
+    validationExperiments:Array.from({length:2},(_,i)=>({hypothesis:'Buyers have recurring repairable inventory '+i,test:'Observe five customer workflows and compare a measured repair pilot.',successCriterion:'At least three buyers agree to a qualified pilot discussion.'})),sourceIds,dataGaps:['Actual customer willingness to pay remains unverified.']};
+}
+
+function fixture({provider='openai',concurrency=1,fault,renderPageCount=DOSSIER_PAGE_COUNT}={}){
+  const checkpoints=new Map(),reports=new Map(),calls=[],progress=[],reservations=[],usage=[],renders=[],saved=[];
+  const client={ready:true,async request(options){
+    const prompt=JSON.parse(options.input[1].content);
+    if(provider==='gemini'&&options.webSearch)await options.beforeRequest({kind:'web_search',estimatedInputTokens:0,maxOutputTokens:0,model:'tavily-basic'});
+    await options.beforeRequest({kind:options.kind,estimatedInputTokens:100,maxOutputTokens:options.maxOutputTokens,model:options.model});
+    calls.push({kind:options.kind,prompt,searchQuery:options.searchQuery});
+    let data,sources=[];
+    if(['research','plan_research'].includes(options.kind)){
+      const index=options.kind==='research'?PMF_RESEARCH_AREAS.indexOf(prompt.area):prompt.plan.id+100;
+      sources=[0,1].map(j=>({url:`https://evidence${index%3}.example/research/${index}/${j}`,title:'Retrieved public evidence '+index+'/'+j,retrievedAt:'2026-12-08T10:00:00Z'}));
+      data={summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source describes a customer need or operating constraint.',sourceUrls:[source.url]})),gaps:['Customer willingness to pay and supplier quotations require direct validation.'],queries:[options.searchQuery||prompt.area]};
+    }else if(options.kind==='concepts')data={concepts:Array.from({length:100},(_,i)=>({id:i+1,name:'Regional repair opportunity '+(i+1),segment:'Business customer segment '+(i+1),oneLine:'A specific repair offer for a distinct inventory problem and customer process '+(i+1)}))};
+    else if(options.kind==='plans')data={plans:prompt.concepts.map(concept=>compactPlan(concept,prompt.research.sources.slice(0,2).map(source=>source.id)))};
+    else if(options.kind==='dossier_chapters')data=makeDossierPart(prompt);
+    else if(options.kind==='agent_review'){
+      assert.equal(reports.size,100,'All detailed PDFs must be persisted before specialist assessments start');
+      data={ratings:prompt.plans.map(plan=>({ideaId:plan.id,score:70+plan.id%10,reasoning:narrative,evidence:['The supplied detailed analysis identifies customer tests and forecast assumptions.'],sourceIds:[prompt.research.sources[0].id],next:'Validate buyer demand through qualified interviews and obtain written supplier quotations.'}))};
+    }else throw new Error('Unexpected task '+options.kind);
+    const result={data,sources,model:'saved-test-model',responseId:'response-'+calls.length,usage:{inputTokens:100,outputTokens:50,totalTokens:150,webSearchCalls:options.webSearch?1:0}};
+    fault?.({options,prompt,result,calls});
+    await options.onUsage(result.usage);
+    return result;
+  }};
+  const engine=createLivePmf({client,agents:agentDefinitions,config:{provider,concurrency},renderPdf:async dossier=>{
+    renders.push(dossier.ideaId);
+    return {pageCount:renderPageCount,bytes:new TextEncoder().encode('%PDF-1.7\nUnit-test PDF placeholder; renderer is tested separately.\n%%EOF')};
+  }});
+  const context={
+    generatedAt:'2026-12-08T10:00:00Z',
+    load:async key=>checkpoints.has(key)?structuredClone(checkpoints.get(key)):null,
+    save:async(key,value)=>checkpoints.set(key,structuredClone(value)),
+    loadDossier:async id=>reports.has(id)?structuredClone(reports.get(id).report):null,
+    saveDossier:async(dossier,bytes)=>{assert.ok(bytes instanceof Uint8Array);reports.set(dossier.ideaId,{report:structuredClone(dossier),bytes});saved.push(dossier.ideaId);},
+    report:async value=>progress.push(value),
+    reserveRequest:async value=>{reservations.push(value);return 'reservation-'+reservations.length;},
+    recordUsage:async value=>usage.push(value)
+  };
+  return {engine,context,checkpoints,reports,calls,progress,reservations,usage,renders,saved};
+}
+
+for(const provider of ['openai','gemini'])test(provider+' generates and saves100 detailed analyses before22-role reviews',async()=>{
+  const f=fixture({provider,concurrency:3}),output=await f.engine.run(record,f.context);
+  assert.equal(PMF_TOTAL_TASKS,749);assert.equal(f.engine.totalTasks,749);assert.equal(f.calls.length,749);
+  assert.equal(f.calls.filter(call=>call.kind==='research').length,8);
+  assert.equal(f.calls.filter(call=>call.kind==='plan_research').length,100);
+  assert.equal(f.calls.filter(call=>call.kind==='dossier_chapters').length,400);
+  assert.equal(f.calls.filter(call=>call.kind==='agent_review').length,220);
+  assert.equal(f.reservations.length,provider==='gemini'?857:749);
+  assert.equal(f.renders.length,100);assert.equal(f.saved.length,100);assert.equal(f.reports.size,100);
+  assert.equal(output.documentVersion,1);assert.equal(output.ideas.length,100);assert.equal(output.selectedIds.length,50);
+  assert.equal(output.research.sources.length,16,'Only bounded shared sources belong in the workspace metadata');
+  assert.ok(output.research.sources.every(source=>source.id.startsWith('S')));
+  assert.ok(output.research.findings.every(finding=>finding.sourceIds.every(id=>id.startsWith('S'))));
+  assert.equal(output.research.queries.length,8,'Proposal-specific queries stay with their dossiers, not the shared metadata row');
+  assert.ok(output.ideas.every(idea=>idea.report.status==='ready'&&idea.report.pageCount===24&&!idea.plan.sections),'Workspace rows must remain compact while PDF content is stored separately');
+  assert.equal(Object.values(output.evaluations).flat().length,2200);
+  for(const [id,{report}] of f.reports){
+    assert.equal(report.ideaId,id);assert.equal(report.pageCount,24);assert.equal(report.sections.length,22);assert.equal(report.brief.industry,record.params.industry);
+    assert.deepEqual(report.sections.map(section=>section.id),DOSSIER_SECTIONS.map(section=>section.id));
+    assert.equal(new Set(report.sections.map(section=>section.body)).size,22);
+    assert.ok(report.sections.every(section=>wordCount(section.body)>=300&&wordCount(section.body)<=430));
+    assert.ok(report.sources.some(source=>source.id.startsWith('P'+String(id).padStart(3,'0')+'S')));
+    assert.ok(report.research.queries.length>0&&report.research.findings.length>0);
+    assert.equal(report.financialModel.initialInvestment,50000);assert.equal(report.financialModel.monthlyRevenueEstimate,20000);
+    assert.ok(report.sections.filter(section=>['budget','forecast','risks','scenarios'].includes(section.id)).every(section=>section.table.rows.length));
+  }
+  const reviews=f.calls.filter(call=>call.kind==='agent_review');
+  assert.equal(new Set(reviews.map(call=>call.prompt.agent.id)).size,22);
+  assert.ok(reviews.every(call=>call.prompt.detailedAnalyses.length===10));
+  for(const call of reviews)for(const extract of call.prompt.detailedAnalyses){
+    const full=f.reports.get(extract.ideaId).report;
+    assert.ok(extract.sections.some(section=>section.id==='risks'));
+    for(const section of extract.sections)assert.deepEqual(section,full.sections.find(item=>item.id===section.id),'Review must receive full selected chapters and tables, not a short extract');
+    assert.match(extract.coverage,/Other chapters are not included/);
+  }
+  const finance=reviews.find(call=>call.prompt.agent.id==='finance').prompt.detailedAnalyses[0];
+  assert.deepEqual(new Set(finance.sections.map(section=>section.id)),new Set(['budget','forecast','risks']));
+  assert.ok(f.calls.every(call=>call.prompt.brief.innovationLevel==='innovative'&&call.prompt.brief.ideaDiversity==='broad'));
+  assert.ok(f.calls.filter(call=>call.searchQuery).every(call=>!call.searchQuery.includes('PRIVATE_')&&!call.searchQuery.includes('private.example')));
+  assert.equal(f.progress.at(-1).phase,'complete');assert.equal(f.progress.at(-1).completed,749);
+  assert.equal(f.progress.at(-1).reportsCompleted,100);assert.equal(f.progress.at(-1).planResearchCompleted,100);
+});
+
+test('pause and resume reuse saved detailed chapters, proposal research and PDFs without paid repetition',async()=>{
+  const f=fixture(),controller=new AbortController();
+  await assert.rejects(f.engine.run(record,{...f.context,signal:controller.signal,report:async value=>{f.progress.push(value);if(value.reportsCompleted===1)controller.abort();}}),error=>error.name==='AbortError');
+  assert.equal(f.saved.length,1);assert.equal(f.renders.length,1);
+  for(let part=0;part<4;part++)assert.ok(f.checkpoints.has('dossier:1:'+part));
+  assert.ok(f.checkpoints.has('plan-research:1'));
+  const output=await f.engine.run(record,f.context);assert.equal(output.ideas.length,100);assert.equal(f.calls.length,749);assert.equal(f.renders.length,100);
+  assert.equal(new Set(f.saved).size,100);assert.equal(new Set(f.renders).size,100);
+  const paidCount=f.calls.length;await f.engine.run(record,f.context);
+  assert.equal(f.calls.length,paidCount);assert.equal(f.renders.length,100,'Saved PDFs must not be rerendered on a fully cached run');
+});
+
+test('short chapters, missing sections and fabricated citations cannot produce a PDF or assessments',async()=>{
+  const mutations=[
+    result=>{result.data.sections[0].body='A short unsupported paragraph.';},
+    result=>{result.data.sections.pop();},
+    result=>{result.data.sections[0].sourceIds=['S999'];}
+  ];
+  for(const mutate of mutations){
+    const f=fixture({fault:({options,result})=>{if(options.kind==='dossier_chapters')mutate(result);}});
+    await assert.rejects(f.engine.run(record,f.context),error=>error.code==='validation');
+    assert.equal(f.reports.size,0);assert.equal(f.calls.filter(call=>call.kind==='agent_review').length,0);assert.notEqual(f.progress.at(-1)?.phase,'complete');
+  }
+});
+
+test('a missing plan-specific evidence source or an invalid PDF page count fails before publication',async()=>{
+  const evidence=fixture({fault:({options,result})=>{if(options.kind==='plan_research'){result.sources=result.sources.slice(0,1);result.data.findings.forEach(finding=>finding.sourceUrls=[result.sources[0].url]);}}});
+  await assert.rejects(evidence.engine.run(record,evidence.context),/two retrieved plan-specific sources/);assert.equal(evidence.reports.size,0);assert.equal(evidence.calls.filter(call=>call.kind==='dossier_chapters').length,0);
+  const pdf=fixture({renderPageCount:19});await assert.rejects(pdf.engine.run(record,pdf.context),/20–30 pages/);assert.equal(pdf.reports.size,0);assert.equal(pdf.calls.filter(call=>call.kind==='agent_review').length,0);
+});
+
+test('public proposal search terms exclude copied founder names, notes, URLs and amounts',()=>{
+  const brief={name:'Secret Forge Alpha',industry:'Robot automation',region:'Europe',capital:150000,advantages:'ACME_PARTNER qualified operators',notes:'secret_note internalpilot',linkedin:'https://private.example/founder',website:'https://confidential.example'};
+  const query=publicPlanSearchTerms(brief,{name:'Secret Forge Alpha ACME_PARTNER secret_note internalpilot private example founder confidential robot automation repair 150000'});
+  assert.equal(query,'robot automation repair');
+  assert.equal(publicPlanSearchTerms(brief,{name:'secret_note ACME_PARTNER 150000'}),'');
+  assert.ok(publicPlanSearchTerms(brief,{name:'repair '.repeat(40)+'service '.repeat(40)}).length<=80);
+});
+
+test('an assessment cannot borrow a plan-specific citation from another proposal',async()=>{
+  const f=fixture({fault:({options,result})=>{
+    if(options.kind==='agent_review')result.data.ratings[0].sourceIds=['P002S01'];
+  }});
+  await assert.rejects(f.engine.run(record,f.context),/different proposal/);
+  assert.equal(f.reports.size,100,'Completed documents remain saved when a review needs correction');
+  assert.equal(f.checkpoints.has('evaluation:technical:0'),false,'The invalid review can be rewritten on resume');
+});

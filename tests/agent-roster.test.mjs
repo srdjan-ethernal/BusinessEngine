@@ -20,14 +20,14 @@ const generatedOutput=()=>({stage:1,provider:'openai',ideas:Array.from({length:1
 
 function fixture(run){
   const db=openSqliteDatabase(':memory:');let calls=0;
-  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:{ready:true},heartbeatMs:100000,livePmf:{async run(...args){calls++;return run?run(...args):generatedOutput();}}});
+  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},documentVersion:0,simulation,client:{ready:true},heartbeatMs:100000,livePmf:{async run(...args){calls++;return run?run(...args):generatedOutput();}}});
   const api=createApi({db,engine:runtime,durations:[10,10,10,10]});
   return {db,runtime,api,get calls(){return calls;},async close(){await runtime.close();db.close();},async call(path,method='GET',body){const response=await api.fetch(new Request('https://businessengine.test'+path,{method,headers:{Origin:'https://businessengine.test','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'owner');return {status:response.status,body:await response.json()};},async create(id='roster-project'){const response=await this.call('/api/businesses','POST',{record:record(id)});assert.equal(response.status,201);return response.body.business;},async start(id='roster-project'){const response=await this.call(`/api/businesses/${id}/stages/1/start`,'POST',{});assert.equal(response.status,200);return response.body.business;},async project(id='roster-project'){return (await this.call('/api/workspace')).body.businesses.find(project=>project.id===id);}};
 }
 async function paidCheckpoint(ctx){const reservationId=await ctx.reserveRequest({estimatedInputTokens:100,maxOutputTokens:100});await ctx.recordUsage({reservationId,inputTokens:30,outputTokens:50,totalTokens:80});await ctx.save('concepts',{version:1,data:{saved:true}});}
 
 test('active roster removes only two roles and retains every remaining deterministic score and code',()=>{
-  assert.deepEqual(simulation.agentDefinitions.map(agent=>agent.id),activeIds);assert.equal(PMF_AGENT_COUNT,22);assert.equal(PMF_TOTAL_TASKS,249);assert.equal(pmfWorkTotal(24),269);
+  assert.deepEqual(simulation.agentDefinitions.map(agent=>agent.id),activeIds);assert.equal(PMF_AGENT_COUNT,22);assert.equal(PMF_TOTAL_TASKS,749);assert.equal(pmfWorkTotal(24),269);assert.equal(pmfWorkTotal(22,1),749);
   const project=record(),first=simulation.generateStage(project,1);assert.equal(Object.values(first.evaluations).flat().length,2200);
   for(const idea of first.ideas){const ratings=first.evaluations[idea.id];assert.equal(ratings.length,22);for(const rating of ratings){assert.equal(rating.code,'A'+String(originalIds.indexOf(rating.id)+1).padStart(2,'0'));assert.equal(rating.score,originalScore(project.params,idea.id,1,rating.code));}assert.equal(idea.score,Math.round(ratings.reduce((sum,rating)=>sum+rating.score,0)/22*10)/10);}
   const chosen=first.ideas[0];project.results={1:{provider:'openai',ideas:[chosen],selectedIds:[chosen.id]}};

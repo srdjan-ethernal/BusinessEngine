@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {PMF_RESEARCH_AREAS} from '../../server/live-pmf.mjs';
+import {makeDossierPart} from './dossier-content.mjs';
 
 const narrative='The proposed robotic pilot addresses a specific manufacturing workflow with a bounded implementation and measurable acceptance criteria. Financial outcomes remain forecasts until customer interviews and supplier quotations verify the assumptions.';
 const innovationKeywords={incremental:'incremental improvement',innovative:'differentiated innovation',disruptive:'disruptive business models',breakthrough:'breakthrough technology',new_category:'new market category'};
@@ -25,7 +26,9 @@ export function createGeminiHttpMock({apiKey,searchApiKey,industry,region,year,p
     const body=JSON.parse(options.body);assert.equal(options.redirect,'error');assert.equal(options.signal.aborted,false);
     if(new URL(url).origin==='https://api.tavily.com'){
       assert.equal(new URL(url).pathname,'/search');assert.equal(options.headers.Authorization,'Bearer '+searchApiKey);assert.equal(Object.hasOwn(options.headers,'x-goog-api-key'),false);assert.equal(body.search_depth,'basic');assert.equal(body.auto_parameters,false);
-      const area=PMF_RESEARCH_AREAS.findIndex(area=>body.query===publicQuery(industry,region,area,year,innovationLevel,ideaDiversity));assert.ok(area>=0);assert.ok(privateValues.every(value=>!options.body.includes(value)));
+      let area=PMF_RESEARCH_AREAS.findIndex(area=>body.query===publicQuery(industry,region,area,year,innovationLevel,ideaDiversity));
+      if(area<0){assert.ok(body.query.startsWith(industry.slice(0,100)+' '+region.slice(0,120)+' '));assert.ok(body.query.includes('market size customers competitors pricing risks'));assert.ok(body.query.endsWith(String(year)));area=requests.filter(item=>item.kind==='search').length;}
+      assert.ok(privateValues.every(value=>!options.body.includes(value)));
       const results=[0,1].map(index=>({url:`https://publisher${area%3}.example/research/${area}/${index}`,title:`Public industry source ${area}/${index}`,content:`Source ${area}/${index} describes a manufacturing customer constraint requiring a measured robotic pilot.`,score:0.8}));results.forEach(source=>sourceUrls.add(source.url));requests.push({kind:'search',url,body});
       return new Response(JSON.stringify({query:body.query,results,usage:{credits:1},request_id:'tavily-search-'+requests.length}),{status:200,headers:{'Content-Type':'application/json'}});
     }
@@ -42,6 +45,8 @@ export function createGeminiHttpMock({apiKey,searchApiKey,industry,region,year,p
         kind='concepts_json';data={concepts:Array.from({length:100},(_,index)=>({id:index+1,name:'Integrated robot application '+(index+1),segment:'Manufacturing customer segment '+(index+1),oneLine:'A specific robotic pilot addressing production workflow constraint '+(index+1)}))};
       }else if(properties.plans){
         kind='plans_json';data={plans:prompt.concepts.map(concept=>makePlan(concept,prompt.research.sources.slice(0,2).map(source=>source.id)))};
+      }else if(properties.sections){
+        kind='dossier_json';data=makeDossierPart(prompt);
       }else if(properties.ratings){
         assert.ok(!['robotics','government'].includes(prompt.agent.id),'Retired roles must never receive a new model request');
         kind='ratings_json';data={ratings:prompt.plans.map(plan=>({ideaId:plan.id,score:80+plan.id%4,reasoning:narrative+' Specialist perspective: '+prompt.agent.id,evidence:['The proposal sets a EUR 50,000 initial investment as an assumption requiring supplier quotations.'],sourceIds:[prompt.research.sources[0].id],next:'Interview qualified buyers and obtain a written implementation quotation.'}))};
@@ -63,7 +68,7 @@ export function createOpenAIHttpMock({apiKey,industry,region,year,innovationLeve
     let data,kind,searchOutput=[];
     if(properties.findings){
       kind='research_json';assert.ok(body.tools.some(tool=>tool.type==='web_search'));
-      const area=PMF_RESEARCH_AREAS.indexOf(prompt.area);assert.ok(area>=0);
+      let area=PMF_RESEARCH_AREAS.indexOf(prompt.area);if(area<0){assert.ok(prompt.plan?.id>=1&&prompt.plan.id<=100);area=8+prompt.plan.id;}
       const sources=[0,1].map(index=>({url:`https://publisher${area%3}.example/research/${area}/${index}`,title:`Public source ${area}/${index}`}));sources.forEach(source=>sourceUrls.add(source.url));
       const query=publicQuery(industry,region,prompt.area,year,innovationLevel,ideaDiversity);
       data={summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source identifies a customer problem requiring further validation.',sourceUrls:[source.url]})),gaps:['Customer interviews and supplier quotations remain unverified.'],queries:[query]};
@@ -72,6 +77,8 @@ export function createOpenAIHttpMock({apiKey,industry,region,year,innovationLeve
       kind='concepts_json';data={concepts:Array.from({length:100},(_,index)=>({id:index+1,name:'Custom industry opportunity '+(index+1),segment:'Customer segment '+(index+1),oneLine:'A concrete offer for a distinct customer problem in the selected industry '+(index+1)}))};
     }else if(properties.plans){
       kind='plans_json';data={plans:prompt.concepts.map(concept=>makePlan(concept,prompt.research.sources.slice(0,2).map(source=>source.id)))};
+    }else if(properties.sections){
+      kind='dossier_json';data=makeDossierPart(prompt);
     }else if(properties.ratings){
       kind='ratings_json';assert.ok(!['robotics','government'].includes(prompt.agent.id));data={ratings:prompt.plans.map(plan=>({ideaId:plan.id,score:80+plan.id%4,reasoning:narrative+' Perspective: '+prompt.agent.id,evidence:['The supplied proposal contains financial forecasts that need customer validation.'],sourceIds:[prompt.research.sources[0].id],next:'Interview qualified customers before funding a bounded pilot.'}))};
     }else assert.fail('Unexpected OpenAI output schema');
