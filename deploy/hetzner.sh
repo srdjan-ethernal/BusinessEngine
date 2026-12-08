@@ -8,22 +8,68 @@ BusinessEngine deployment / update (Ubuntu or Debian, run as root)
 
   sudo bash deploy/hetzner.sh --install-docker
   sudo bash deploy/hetzner.sh --install-docker --domain business.example.com
+  sudo bash deploy/hetzner.sh --install-docker --ip 5.222.85.53
   sudo bash /opt/businessengine/deploy/hetzner.sh
 
 Options:
   --install-docker   Install Docker from its official signed apt repository if absent.
   --domain NAME      Enable HTTPS with Caddy; DNS must already point to this server.
+  --ip ADDRESS       Enable trusted HTTPS on a public IPv4 address (Caddy 2.10.1+).
   --private          Use localhost:4173 with an SSH tunnel instead of a public domain.
   --help            Show this help.
 
 Repository: https://github.com/srdjan-ethernal/BusinessEngine.git (main)
 Code: /opt/businessengine       Config: /etc/businessengine
 Data/backups: /var/lib/businessengine
-Without a domain the first install is private. Updates retain the current mode.
+Without --domain or --ip the first install is private. Updates retain the current mode.
 USAGE
 }
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+valid_ipv4() {
+  local address=$1 octet
+  local -a octets=()
+  [[ "$address" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+  IFS=. read -r -a octets <<< "$address"
+  ((${#octets[@]} == 4)) || return 1
+  for octet in "${octets[@]}"; do
+    [[ "$octet" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+    ((10#$octet <= 255)) || return 1
+  done
+}
+
+require_ip_caddy_version() {
+  local version=$1 minimum
+  version=${version%% *}; version=${version#v}
+  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    printf 'Cannot verify the Caddy version required for trusted IP certificates.\n' >&2
+    return 1
+  fi
+  minimum=$(printf '%s\n' 2.10.1 "$version" | sort -V | head -n 1)
+  if [[ "$minimum" != 2.10.1 ]]; then
+    printf 'Trusted IP HTTPS requires Caddy 2.10.1 or newer; image reports %s.\n' "$version" >&2
+    return 1
+  fi
+}
+
+verify_ip_https() {
+  local address=$1 attempt code
+  for ((attempt=1; attempt<=12; attempt++)); do
+    # Verify the public-IP certificate through this host's TLS listener. Do not
+    # bypass certificate validation, and do not send the owner's credentials.
+    if code=$(curl --noproxy '*' --silent --show-error --connect-timeout 3 --max-time 5 \
+      --resolve "$address:443:127.0.0.1" --output /dev/null --write-out '%{http_code}' "https://$address/"); then
+      if [[ "$code" == 401 ]]; then return 0; fi
+      printf 'Waiting for protected IP HTTPS (%s/12; HTTP %s).\n' "$attempt" "$code" >&2
+    else
+      printf 'Waiting for a trusted IP certificate (%s/12).\n' "$attempt" >&2
+    fi
+    if ((attempt<12)); then sleep 5; fi
+  done
+  printf 'Trusted IP HTTPS did not become ready. Check public TCP 80/443 and Caddy logs; recovering the previous deployment.\n' >&2
+  return 1
+}
 
 install_docker() {
   [[ -r /etc/os-release ]] || die 'This installer supports Ubuntu and Debian.'
@@ -51,13 +97,14 @@ install_docker() {
 
 # The whole deployment is parsed before git updates this script on disk.
 main() {
-  local install_requested=0 mode_set=0 domain='' arg
+  local install_requested=0 mode_set=0 mode=private domain='' ip='' arg
   while (($#)); do
     arg=$1; shift
     case "$arg" in
       --install-docker) install_requested=1 ;;
-      --domain) (($#)) || die '--domain requires a hostname.'; domain=$1; shift; mode_set=1 ;;
-      --private) domain=''; mode_set=1 ;;
+      --domain) (($#)) || die '--domain requires a hostname.'; domain=$1; ip=''; mode=https; shift; mode_set=1 ;;
+      --ip) (($#)) || die '--ip requires an IPv4 address.'; ip=$1; domain=''; mode=ip; shift; mode_set=1 ;;
+      --private) domain=''; ip=''; mode=private; mode_set=1 ;;
       --help|-h) usage; return ;;
       *) die "Unknown option: $arg" ;;
     esac
@@ -71,13 +118,11 @@ main() {
   local app_dir=/opt/businessengine config_dir=/etc/businessengine state_dir=/var/lib/businessengine
   local env_file="$config_dir/.env" data_dir="$state_dir/data" backup_dir=''
   local repository=https://github.com/srdjan-ethernal/BusinessEngine.git
-  local old_image='' old_env=0 stopped=0 old_domain='' username='' password_hash='' env_rewritten=0 rollback_compose=0
+  local old_image='' old_env=0 stopped=0 old_domain='' old_ip='' old_mode=private username='' password_hash='' env_rewritten=0 rollback_compose=0
   local -a compose=()
 
   setup_compose() {
-    local selected_mode=private
-    [[ -z "$domain" ]] || selected_mode=https
-    compose=(docker compose --project-name businessengine --project-directory "$app_dir" --env-file "$env_file" -f "$app_dir/compose.yaml" -f "$app_dir/deploy/compose.$selected_mode.yaml")
+    compose=(docker compose --project-name businessengine --project-directory "$app_dir" --env-file "$env_file" -f "$app_dir/compose.yaml" -f "$app_dir/deploy/compose.$mode.yaml")
   }
 
   on_error() {
@@ -110,12 +155,10 @@ main() {
           exit "$status"
         fi
       fi
-      domain=$old_domain
+      mode=$old_mode; domain=$old_domain; ip=$old_ip
       setup_compose
       if [[ -n "$old_image" ]]; then
         if ((rollback_compose)); then
-          local old_mode=private
-          [[ -z "$domain" ]] || old_mode=https
           compose=(docker compose --project-name businessengine --project-directory "$backup_dir" --env-file "$env_file" -f "$backup_dir/compose.yaml" -f "$backup_dir/deploy/compose.$old_mode.yaml")
         fi
         docker tag "$old_image" businessengine-app:current
@@ -152,14 +195,32 @@ main() {
     [[ -f "$env_file" && ! -L "$env_file" ]] || die 'Configuration must be a regular file.'
     old_env=1
     old_domain=$(sed -n "s/^BUSINESS_ENGINE_DOMAIN='\([^']*\)'$/\1/p" "$env_file")
+    old_ip=$(sed -n "s/^BUSINESS_ENGINE_IP='\([^']*\)'$/\1/p" "$env_file")
+    old_mode=$(sed -n "s/^BUSINESS_ENGINE_MODE='\([^']*\)'$/\1/p" "$env_file")
+    if [[ -z "$old_mode" ]]; then
+      old_mode=private
+      if [[ -n "$old_domain" ]]; then old_mode=https; elif [[ -n "$old_ip" ]]; then old_mode=ip; fi
+    fi
+    [[ "$old_mode" == private || "$old_mode" == https || "$old_mode" == ip ]] || die 'Existing deployment mode is invalid; left unchanged.'
+    if [[ "$old_mode" == ip ]]; then valid_ipv4 "$old_ip" || die 'Existing IPv4 configuration is invalid; left unchanged.'; fi
     username=$(sed -n "s/^BUSINESS_ENGINE_USERNAME='\([^']*\)'$/\1/p" "$env_file")
     password_hash=$(sed -n "s/^BUSINESS_ENGINE_PASSWORD_HASH='\([^']*\)'$/\1/p" "$env_file")
-    ((mode_set)) || domain=$old_domain
+    if ((!mode_set)); then mode=$old_mode; domain=$old_domain; ip=$old_ip; fi
     [[ "$username" =~ ^[A-Za-z0-9_.-]{1,64}$ ]] || die 'Existing username configuration is invalid; left unchanged.'
     [[ "$password_hash" =~ ^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$ ]] || die 'Existing password hash is invalid; left unchanged.'
   fi
   domain=${domain,,}
   [[ -z "$domain" || ( "$domain" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$ && ${#domain} -le 253 ) ]] || die 'Use a plain DNS hostname, without https://, port, or path.'
+  if [[ "$mode" == ip ]]; then
+    valid_ipv4 "$ip" || die 'Use a canonical IPv4 address, such as 5.222.85.53, without leading zeros, port or path.'
+    command -v curl >/dev/null || die 'Install curl first (apt-get install curl).'
+    domain=''
+  elif [[ "$mode" == https ]]; then
+    [[ -n "$domain" ]] || die 'HTTPS domain mode needs a hostname.'
+    ip=''
+  else
+    domain=''; ip=''
+  fi
 
   backup_dir="$state_dir/backups/$(date -u +%Y%m%dT%H%M%S%N)"
   install -d -m 0700 "$backup_dir"
@@ -168,7 +229,12 @@ main() {
     install -d -m 0700 "$backup_dir/deploy"
     cp "$app_dir/compose.yaml" "$backup_dir/compose.yaml"
     cp "$app_dir/deploy/compose.private.yaml" "$app_dir/deploy/compose.https.yaml" "$app_dir/deploy/Caddyfile" "$backup_dir/deploy/"
+    if [[ -f "$app_dir/deploy/compose.ip.yaml" ]]; then cp "$app_dir/deploy/compose.ip.yaml" "$backup_dir/deploy/"; fi
+    if [[ -f "$app_dir/deploy/Caddyfile.ip" ]]; then cp "$app_dir/deploy/Caddyfile.ip" "$backup_dir/deploy/"; fi
     rollback_compose=1
+  fi
+  if [[ "$old_mode" == ip && ( ! -f "$backup_dir/deploy/compose.ip.yaml" || ! -f "$backup_dir/deploy/Caddyfile.ip" || "$rollback_compose" != 1 ) ]]; then
+    die 'The current IP deployment files are missing; repair them before updating so rollback remains available.'
   fi
 
   if [[ -d "$app_dir/.git" ]]; then
@@ -202,13 +268,21 @@ main() {
     unset password
   fi
   local origin=''
-  [[ -z "$domain" ]] || origin="https://$domain"
+  if [[ "$mode" == https ]]; then origin="https://$domain"; elif [[ "$mode" == ip ]]; then origin="https://$ip"; fi
   # Single quotes preserve literal dollar signs in the scrypt hash. Never source this file.
   env_rewritten=1
-  printf "BUSINESS_ENGINE_USERNAME='%s'\nBUSINESS_ENGINE_PASSWORD_HASH='%s'\nPUBLIC_ORIGIN='%s'\nBUSINESS_ENGINE_DOMAIN='%s'\n" "$username" "$password_hash" "$origin" "$domain" > "$env_file"
+  printf "BUSINESS_ENGINE_USERNAME='%s'\nBUSINESS_ENGINE_PASSWORD_HASH='%s'\nPUBLIC_ORIGIN='%s'\nBUSINESS_ENGINE_DOMAIN='%s'\nBUSINESS_ENGINE_IP='%s'\nBUSINESS_ENGINE_MODE='%s'\n" "$username" "$password_hash" "$origin" "$domain" "$ip" "$mode" > "$env_file"
   chmod 0600 "$env_file"
   "${compose[@]}" config --quiet
-  if [[ -n "$domain" ]]; then "${compose[@]}" pull caddy; fi
+  if [[ "$mode" != private ]]; then
+    "${compose[@]}" pull caddy
+    if [[ "$mode" == ip ]]; then
+      local caddy_version
+      caddy_version=$("${compose[@]}" run --rm --no-deps --entrypoint caddy caddy version)
+      require_ip_caddy_version "$caddy_version"
+    fi
+    "${compose[@]}" run --rm --no-deps --entrypoint caddy caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+  fi
   # Build and download first; the existing app stops only for a consistent backup.
   stopped=1
   "${compose[@]}" stop app
@@ -216,11 +290,14 @@ main() {
   mv "$backup_dir/data.tar.gz.partial" "$backup_dir/data.tar.gz"
   docker tag businessengine-app:candidate businessengine-app:current
   "${compose[@]}" up -d --remove-orphans --wait --wait-timeout 120
+  if [[ "$mode" == ip ]]; then verify_ip_https "$ip"; fi
   stopped=0
   trap - ERR
   printf '\nBusinessEngine updated to %s\n' "$(git -C "$app_dir" rev-parse --short HEAD)"
   printf 'Credentials: sudo cat %s/credentials.txt\nBackup: %s\n' "$config_dir" "$backup_dir"
-  if [[ -n "$domain" ]]; then
+  if [[ "$mode" == ip ]]; then
+    printf 'Open https://%s (trusted IP certificate verified; Caddy 2.10.1+; public TCP 80/443 required).\n' "$ip"
+  elif [[ "$mode" == https ]]; then
     printf 'Open https://%s (DNS and inbound ports 80/443 must reach this server).\n' "$domain"
   else
     printf 'Private mode. On your computer: ssh -L 4173:127.0.0.1:4173 YOUR_USER@YOUR_SERVER_IP\nThen open http://localhost:4173 and use the generated credentials.\n'

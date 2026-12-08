@@ -2,3 +2,4 @@
 Dockerfile text eol=lf
 *.yaml text eol=lf
 Caddyfile text eol=lf
+Caddyfile.ip text eol=lf

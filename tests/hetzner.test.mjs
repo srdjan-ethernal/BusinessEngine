@@ -51,3 +51,22 @@ test('public TLS origin behind Caddy is canonical for host checks and CSRF', asy
   assert.equal((await rawCall(running,'/healthz')).status,200);
   assert.equal((await rawCall(running,'/api/workspace',{headers})).status,200);
 });
+
+test('HTTPS on a public IP preserves authentication, canonical host and write origin', async t => {
+  const origin='https://5.222.85.53';
+  const running=await startHetznerServer({env:{...env,PUBLIC_ORIGIN:origin},port:0,database:':memory:'});t.after(()=>running.close());
+  const host={Host:'5.222.85.53'};
+  assert.equal((await rawCall(running,'/',{headers:host})).status,401);
+  assert.equal((await rawCall(running,'/api/config',{headers:host})).status,401);
+  const headers={...host,Authorization:authorization,Origin:origin,'Content-Type':'application/json'};
+  assert.equal((await rawCall(running,'/',{headers})).status,200);
+  assert.equal((await rawCall(running,'/api/businesses',{method:'POST',headers,body:{record:record('public-ip-business')}})).status,201);
+  for(const wrongOrigin of ['http://5.222.85.53','https://5.222.85.54','https://malicious.example']) {
+    assert.equal((await rawCall(running,'/api/businesses',{method:'POST',headers:{...headers,Origin:wrongOrigin},body:{record:record('forged-ip-business')}})).status,403);
+  }
+  assert.equal((await rawCall(running,'/api/workspace',{headers:{...headers,Host:'5.222.85.54','X-Forwarded-Host':'5.222.85.53'}})).status,403);
+  assert.equal((await rawCall(running,'/api/workspace',{headers})).status,200);
+  assert.equal((await rawCall(running,'/healthz')).status,200);
+  assert.equal((await rawCall(running,'/healthz',{headers:host})).status,200);
+  assert.equal((await rawCall(running,'/healthz',{headers:{Host:'5.222.85.54'}})).status,403);
+});

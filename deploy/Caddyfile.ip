@@ -1,0 +1,15 @@
+{
+	default_sni {$BUSINESS_ENGINE_IP}
+}
+
+{$BUSINESS_ENGINE_IP} {
+	encode zstd gzip
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+	reverse_proxy app:4173
+}

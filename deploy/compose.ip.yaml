@@ -1,0 +1,16 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app: {condition: service_healthy}
+    environment:
+      BUSINESS_ENGINE_IP: "${BUSINESS_ENGINE_IP:?Run deploy/hetzner.sh --ip YOUR_PUBLIC_IPV4}"
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./deploy/Caddyfile.ip:/etc/caddy/Caddyfile:ro
+      - /var/lib/businessengine/caddy-data:/data
+      - /var/lib/businessengine/caddy-config:/config
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
