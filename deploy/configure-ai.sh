@@ -2,6 +2,26 @@
 set -Eeuo pipefail
 umask 077
 
+# Remove clipboard whitespace and one matching quote pair without changing any
+# character inside the credential. Namerefs keep keys out of command arguments.
+normalize_api_key() {
+  local -n credential=$1
+  credential="${credential#"${credential%%[!$' \t\r\n\v\f']*}"}"
+  credential="${credential%"${credential##*[!$' \t\r\n\v\f']}"}"
+  if [[ ${#credential} -ge 2 && ( "$credential" == \"*\" || "$credential" == \'*\' ) ]];then
+    credential=${credential:1:${#credential}-2}
+    credential="${credential#"${credential%%[!$' \t\r\n\v\f']*}"}"
+    credential="${credential%"${credential##*[!$' \t\r\n\v\f']}"}"
+  fi
+}
+valid_gemini_key() {
+  case "${1^^}" in GEMINI_API_KEY=*|GOOGLE_API_KEY=*|OPENAI_API_KEY=*|TAVILY_API_KEY=*|APIKEY=*) return 1;;esac
+  [[ "$1" =~ ^[A-Za-z0-9._~+/=-]+$ && ${#1} -ge 20 && ${#1} -le 4096 ]]
+}
+valid_model_id() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$ && ! "$1" =~ ^([Ss][Kk]-|[Aa][Ii][Zz][Aa]|[Aa][Qq][._-]|[Tt][Vv][Ll][Yy]-) ]]
+}
+
 usage() {
   cat <<'USAGE'
 Configure real Product Market Fit research on the Hetzner server.
@@ -43,7 +63,7 @@ main() {
   exec 9>/run/lock/businessengine-deploy.lock
   flock -n 9||{ printf 'Another deployment/configuration is running.\n' >&2;return 1; }
   read_saved() {
-    sed -n "s/^${1}='\([^']*\)'$/\1/p; s/^${1}=\([A-Za-z0-9_.:-]*\)$/\1/p" "$ai_file"
+    sed -n "s/^${1}='\([^']*\)'$/\1/p; s/^${1}=\([A-Za-z0-9_.~+/=:-]*\)$/\1/p" "$ai_file"
   }
   if [[ -z "$provider" && "$keep" == 1 ]];then
     provider=$(read_saved BUSINESS_ENGINE_PMF_PROVIDER)
@@ -68,7 +88,7 @@ main() {
     model=${model:-gpt-6.1-terra};requests=${requests:-900};concurrency=${concurrency:-3}
   fi
   tokens=${tokens:-12000000}
-  [[ "$model" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$ && "$model" != sk-* && "$model" != AIza* && "$model" != tvly-* ]]||{ printf 'Invalid model ID.\n' >&2;return 1; }
+  valid_model_id "$model"||{ printf 'Invalid model ID.\n' >&2;return 1; }
   [[ "$requests" =~ ^[1-9][0-9]{0,4}$ && "$requests" -le 10000 ]]||{ printf 'Request limit must be 1..10000.\n' >&2;return 1; }
   [[ "$tokens" =~ ^[1-9][0-9]{3,8}$ && "$tokens" -le 100000000 ]]||{ printf 'Token limit must be 1000..100000000.\n' >&2;return 1; }
   [[ "$concurrency" =~ ^[1-4]$ ]]||{ printf 'Concurrency must be 1..4.\n' >&2;return 1; }
@@ -78,7 +98,7 @@ main() {
     for role in RESEARCH PLANNING EVALUATION;do
       model_override=$(read_saved "${prefix}_${role}_MODEL")
       if [[ -n "$model_override" ]];then
-        [[ "$model_override" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$ && "$model_override" != sk-* && "$model_override" != AIza* && "$model_override" != tvly-* ]]||{ printf 'Invalid saved role model ID.\n' >&2;return 1; }
+        valid_model_id "$model_override"||{ printf 'Invalid saved role model ID.\n' >&2;return 1; }
         retained_settings+=("${prefix}_${role}_MODEL='$model_override'")
       fi
     done
@@ -95,14 +115,16 @@ main() {
     if [[ "$provider" == gemini ]];then search_key=$(read_saved TAVILY_API_KEY);fi
   else
     [[ -t 0 ]]||{ printf 'Run in an interactive SSH terminal to enter the key privately.\n' >&2;return 1; }
-    read -r -s -p "$label API key (hidden): " key
+    IFS= read -r -s -p "$label API key (hidden): " key
     printf '\n'
-    if [[ "$provider" == gemini ]];then read -r -s -p 'Tavily API key (hidden): ' search_key;printf '\n';fi
+    if [[ "$provider" == gemini ]];then IFS= read -r -s -p 'Tavily API key (hidden): ' search_key;printf '\n';fi
   fi
+  normalize_api_key key
+  normalize_api_key search_key
   if [[ "$provider" == openai ]];then
     [[ "$key" =~ ^sk-[A-Za-z0-9_-]+$ && ${#key} -ge 19 && ${#key} -le 1003 ]]||{ printf 'A valid OpenAI key is required; configuration was not changed.\n' >&2;return 1; }
   else
-    [[ "$key" =~ ^AIza[A-Za-z0-9_-]+$ && ${#key} -ge 24 && ${#key} -le 255 ]]||{ printf 'A valid Gemini key is required; configuration was not changed.\n' >&2;return 1; }
+    valid_gemini_key "$key"||{ printf 'Gemini key format could not be read. Paste only the complete key from AI Studio, without an assignment or embedded spaces. Legacy and authorization keys are supported; configuration was not changed.\n' >&2;return 1; }
     [[ "$search_key" =~ ^tvly-[A-Za-z0-9_-]+$ && ${#search_key} -ge 21 && ${#search_key} -le 255 ]]||{ printf 'A valid Tavily key is required; configuration was not changed.\n' >&2;return 1; }
   fi
   # Both values are restricted above. The key travels only through stdin and memory.
@@ -134,4 +156,4 @@ main() {
   printf 'Run limits: %s requests, %s tokens; model %s. Research may pause at the limit.\n' "$requests" "$tokens" "$model"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]];then main "$@";fi

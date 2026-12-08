@@ -3,7 +3,7 @@ import {resolve} from 'node:path';
 
 export async function checkOpenAIKey({apiKey,model='gpt-6.1-terra',fetchImpl=globalThis.fetch}={}) {
   if(typeof apiKey!=='string'||!/^sk-[A-Za-z0-9_-]{16,1000}$/.test(apiKey))throw new Error('Enter a valid OpenAI API key.');
-  if(typeof model!=='string'||/^(?:sk-|AIza|tvly-)/i.test(model)||!/^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$/.test(model))throw new Error('Enter a model ID, not a credential.');
+  if(typeof model!=='string'||/^(?:sk-|AIza|AQ[._-]|tvly-)/i.test(model)||!/^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$/.test(model))throw new Error('Enter a model ID, not a credential.');
   let response;
   try {
     // Read-only model access check. It does not start generation or verify billing credit.

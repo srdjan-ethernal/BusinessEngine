@@ -1,8 +1,10 @@
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
+import {normalizeGeminiKey} from './gemini-key.mjs';
 
 export async function checkGeminiKey({apiKey,model='gemini-3.5-flash-lite',fetchImpl=globalThis.fetch}={}){
-  if(typeof apiKey!=='string'||!/^AIza[A-Za-z0-9_-]{20,251}$/.test(apiKey))throw new Error('Enter a valid Gemini API key.');
+  apiKey=normalizeGeminiKey(apiKey);
+  if(!apiKey)throw new Error('Enter a valid Gemini API key copied from AI Studio. Paste only the key, without an assignment or embedded whitespace.');
   if(typeof model!=='string'||!/^gemini-[A-Za-z0-9][A-Za-z0-9._-]{1,119}$/.test(model))throw new Error('Enter a Gemini model ID, not a credential.');
   let response;
   try{
@@ -30,7 +32,7 @@ export async function checkGeminiKey({apiKey,model='gemini-3.5-flash-lite',fetch
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
     const chunks=[];let size=0;
-    for await(const chunk of process.stdin){size+=chunk.length;if(size>4096)throw new Error('Configuration input is too large.');chunks.push(chunk);}
+    for await(const chunk of process.stdin){size+=chunk.length;if(size>8192)throw new Error('Configuration input is too large.');chunks.push(chunk);}
     let input;try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new Error('Configuration input is invalid.');}
     await checkGeminiKey(input);
     console.log('Gemini key and model access verified. This read-only check does not verify generation quota, billing or Tavily search access.');

@@ -2,6 +2,7 @@
 // client; generation never enables built-in search or follows source URLs.
 import {createHash} from 'node:crypto';
 import {validateSchema,safeSourceUrl,throwIfAborted,OpenAIRequestError} from './openai-client.mjs';
+import {normalizeGeminiKey} from './gemini-key.mjs';
 
 export const DEFAULT_GEMINI_MODEL='gemini-3.5-flash-lite';
 const API='https://generativelanguage.googleapis.com/v1beta/models/';
@@ -96,7 +97,8 @@ function structuredData(response,schema,search){
 
 export function createGeminiClient({apiKey,model=DEFAULT_GEMINI_MODEL,fetchImpl=globalThis.fetch,timeoutMs=180000,searchClient}={}){
   if(typeof fetchImpl!=='function')throw new Error('A fetch implementation is required');
-  const ready=typeof apiKey==='string'&&apiKey.trim().length>0;
+  apiKey=normalizeGeminiKey(apiKey);
+  const ready=Boolean(apiKey);
   async function generate({chosenModel,body,signal,beforeRequest,onUsage,kind,maxOutputTokens}){
     throwIfAborted(signal);const encoded=JSON.stringify(body);
     const reservationId=await beforeRequest?.({model:chosenModel,kind,maxOutputTokens,estimatedInputTokens:Math.ceil(new TextEncoder().encode(encoded).byteLength/3),attempt:1,webSearch:false});

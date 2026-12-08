@@ -42,7 +42,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   config.documentVersion=documentVersion;
   config.maxRequests=requestLimit;
   const models={research:config.researchModel,planning:config.planningModel,evaluation:config.evaluationModel};
-  const validModel=value=>typeof value==='string'&&!/^(?:sk-|AIza|tvly-)/i.test(value)&&(provider==='gemini'?/^gemini-[A-Za-z0-9][A-Za-z0-9._-]{1,119}$/:/^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$/).test(value);
+  const validModel=value=>typeof value==='string'&&!/^(?:sk-|AIza|AQ[._-]|tvly-)/i.test(value)&&(provider==='gemini'?/^gemini-[A-Za-z0-9][A-Za-z0-9._-]{1,119}$/:/^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$/).test(value);
   const modelsValid=[config.model,...Object.values(models)].every(validModel);
   const searchClient=searchProvider==='tavily'?createTavilyClient({apiKey:env.TAVILY_API_KEY}):null;
   const client=supported?(injectedClient||(provider==='gemini'?createGeminiClient:createOpenAIClient)({apiKey:env[keyEnv],model:config.model,...(provider==='gemini'?{searchClient}:{})})):null;
