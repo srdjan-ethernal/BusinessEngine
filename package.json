@@ -7,6 +7,6 @@
   "scripts": {
     "start": "node server/local.mjs",
     "build": "node scripts/build.mjs",
-    "test": "node tests/portfolio.cjs && node --test tests/server.test.mjs tests/local.test.mjs tests/server-client.test.cjs"
+    "test": "node tests/portfolio.cjs && node --test tests/server.test.mjs tests/local.test.mjs tests/server-client.test.cjs tests/hetzner.test.mjs"
   }
 }

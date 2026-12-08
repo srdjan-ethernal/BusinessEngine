@@ -59,6 +59,8 @@ This runs the portfolio regression suite, API/SQLite integration tests, local HT
 
 ## Hosted build
 
+For a self-hosted Ubuntu/Debian server, see [Hetzner installation and update instructions](deploy/README.md). The script pulls this repository, runs the authenticated Docker edition, and preserves its SQLite database between deployments.
+
 In the managed Sites checkout, preserve the existing `.openai/hosting.json` `project_id`, declare `"d1": "DB"`, and omit `static` for the Worker deployment.
 
 ```sh

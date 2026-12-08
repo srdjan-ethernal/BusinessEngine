@@ -1,0 +1,29 @@
+services:
+  app:
+    image: businessengine-app:current
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    environment:
+      NODE_ENV: production
+      PORT: "4173"
+      BUSINESS_ENGINE_DB: /data/business-engine.sqlite
+      BUSINESS_ENGINE_USERNAME: "${BUSINESS_ENGINE_USERNAME:?Run deploy/hetzner.sh first}"
+      BUSINESS_ENGINE_PASSWORD_HASH: "${BUSINESS_ENGINE_PASSWORD_HASH:?Run deploy/hetzner.sh first}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+    volumes:
+      - /var/lib/businessengine/data:/data
+    expose: ["4173"]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

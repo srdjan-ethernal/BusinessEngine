@@ -11,8 +11,14 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
 const securityHeaders = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'same-origin', 'Cache-Control':'no-store'};
 
-export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = engine.phaseDurations} = {}) {
+export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = engine.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
+  let canonical = null;
+  if (publicOrigin) {
+    canonical = new URL(publicOrigin);
+    if (!['http:', 'https:'].includes(canonical.protocol) || canonical.username || canonical.password || canonical.pathname !== '/' || canonical.search || canonical.hash) throw new Error('PUBLIC_ORIGIN must be an HTTP or HTTPS origin without a path');
+  }
+  if (authorize !== null && typeof authorize !== 'function') throw new Error('Invalid request authorizer');
   if (database !== ':memory:') await mkdir(dirname(resolve(database)), {recursive:true});
   const db = openSqliteDatabase(database);
   const api = createApi({db, engine, durations});
@@ -28,11 +34,32 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const server = createServer(async (incoming, outgoing) => {
     try {
       const actualPort = server.address().port;
-      const acceptedHosts = [`127.0.0.1:${actualPort}`, `localhost:${actualPort}`];
-      if (!acceptedHosts.includes(incoming.headers.host)) {
+      const loopbackHosts = [`127.0.0.1:${actualPort}`, `localhost:${actualPort}`];
+      const acceptedHosts = canonical ? [canonical.host] : loopbackHosts;
+      const healthRequest = healthcheck && incoming.url === '/healthz' && ['GET','HEAD'].includes(incoming.method);
+      if (!(healthRequest ? [...acceptedHosts, ...loopbackHosts] : acceptedHosts).includes(incoming.headers.host)) {
         outgoing.writeHead(403, securityHeaders); outgoing.end('Unrecognized local host'); return;
       }
-      const url = new URL(incoming.url, `http://${incoming.headers.host}`);
+      if (!incoming.url.startsWith('/') || incoming.url.startsWith('//')) {
+        outgoing.writeHead(400, securityHeaders); outgoing.end('Invalid request target'); return;
+      }
+      // Use the configured public origin, never untrusted forwarded headers, when
+      // constructing API URLs. This keeps same-origin writes valid behind TLS.
+      const url = new URL(incoming.url, canonical?.origin || `http://${incoming.headers.host}`);
+      if (healthRequest) {
+        outgoing.writeHead(200, {...securityHeaders, 'Content-Type':'text/plain; charset=utf-8'});
+        outgoing.end(incoming.method === 'HEAD' ? undefined : 'ok\n'); return;
+      }
+      let ownerId = 'local-owner';
+      if (authorize) {
+        const authorization = await authorize(new Request(url, {method:incoming.method, headers:incoming.headers}));
+        if (authorization instanceof Response) {
+          outgoing.writeHead(authorization.status, {...Object.fromEntries(authorization.headers), ...securityHeaders});
+          outgoing.end(incoming.method === 'HEAD' ? undefined : Buffer.from(await authorization.arrayBuffer())); return;
+        }
+        if (typeof authorization !== 'string' || !authorization) throw new Error('The request authorizer did not return an identity');
+        ownerId = authorization;
+      }
       let response;
       if (url.pathname === '/runtime-config.js') {
         response = new Response(runtime, {headers:{'Content-Type':'text/javascript; charset=utf-8'}});
@@ -48,9 +75,9 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         }
         const request = new Request(url, {method:incoming.method, headers:incoming.headers,
           ...(!['GET','HEAD'].includes(incoming.method) ? {body:Buffer.concat(chunks)} : {})});
-        // Local development is a single-user workspace, available only on loopback.
-        // Caller-supplied identity headers are deliberately ignored.
-        response = await api.fetch(request, 'local-owner');
+        // Identity comes from the host's authorizer, never from client JSON or
+        // caller-supplied platform/forwarded identity headers.
+        response = await api.fetch(request, ownerId);
       } else {
         const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
         if (!['GET','HEAD'].includes(incoming.method)) response = new Response('Method not allowed', {status:405});
@@ -65,7 +92,9 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
       outgoing.end(JSON.stringify({error:'The server could not complete this request'}));
     }
   });
-  await new Promise((resolveReady, reject) => {server.once('error', reject); server.listen(port, '127.0.0.1', resolveReady);});
+  try {
+    await new Promise((resolveReady, reject) => {server.once('error', reject); server.listen(port, host, resolveReady);});
+  } catch (error) {clearInterval(ticker);db.close();throw error;}
   return {
     server, db, api, url:`http://127.0.0.1:${server.address().port}`,
     async close() {
