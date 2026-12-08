@@ -83,6 +83,10 @@ window.BusinessViews = (() => {
   const phaseStatus = value => ({ complete: 'Complete', running: 'In progress', paused: 'Paused', idle: 'Not started' })[value] || 'Not started';
   const safeMoney = value => money(Number(value) || 0);
 
+  function deleteAction(record) {
+    return `<button type="button" class="button ghost business-delete-action" data-delete-business="${esc(record.id)}" aria-label="Delete project ${esc(record.params.name)}">Delete project</button>`;
+  }
+
   function mark(record) {
     const p = profile(record);
     const drawing = p.icon === 'robot' ? '<rect x="6" y="7" width="12" height="11" rx="3"/><path d="M12 3v4M3 11v4M21 11v4M9 21v-3M15 21v-3M9 14h6"/><circle cx="9" cy="11" r=".8"/><circle cx="15" cy="11" r=".8"/>' : p.icon === 'cart' ? '<path d="M3 4h2l2.5 12h11l2-8H6M8 20h.01M18 20h.01"/><path d="M11 8V5h5v3"/>' : p.icon === 'link' ? '<path d="m10 13 4-4m-7 3-2 2a4 4 0 0 0 6 6l3-3m-4-10 3-3a4 4 0 0 1 6 6l-2 2"/>' : '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/>';
@@ -107,7 +111,7 @@ window.BusinessViews = (() => {
       <p class="business-description">${esc(m.description || p.summary)}</p>
       <dl class="business-card-metrics"><div><dt>Started operating</dt><dd class="business-date ${isOperating(record) ? '' : 'business-not-started'}">${dateLabel(m.startedOn)}</dd></div><div><dt>Revenue to date</dt><dd>${safeMoney(m.earned)}</dd></div><div><dt>Profit to date</dt><dd>${safeMoney(m.profit)}</dd></div></dl>
       <div class="business-trend"><div class="business-trend-label"><small>${isOperating(record) ? 'LATEST MONTH' : 'NEXT STEP'}</small><strong>${isOperating(record) ? safeMoney(lastMonth?.value) : !record.created ? 'Input parameters' : phaseCount(record) === 4 ? 'Start operating' : phaseLabels[Math.min(3, phaseCount(record))]}</strong></div>${sparkline(record)}</div>
-      <div class="business-card-foot"><span class="business-stage-mini">${ico(phaseCount(record) === 4 ? 'check' : 'clock')} ${phaseCount(record)} / 4 preparation phases</span><button class="button ghost business-card-action" data-open-business="${esc(record.id)}">View details ${ico('arrow')}</button></div>
+      <div class="business-card-foot"><span class="business-stage-mini">${ico(phaseCount(record) === 4 ? 'check' : 'clock')} ${phaseCount(record)} / 4 preparation phases</span><div class="business-card-actions"><button class="button ghost business-card-action" data-open-business="${esc(record.id)}">View details ${ico('arrow')}</button>${deleteAction(record)}</div></div>
     </article>`;
   }
 
@@ -188,7 +192,7 @@ window.BusinessViews = (() => {
   function detail(record) {
     const m = values(record), p = profile(record), [label, kind] = status(record);
     return `<div class="business-detail"><button class="button ghost business-back" id="back-businesses">← My business</button>
-      ${heading(p.label, esc(record.params.name), esc(m.description || p.summary), `<div class="business-title-actions">${statusPill(label, kind)}<button class="button secondary" data-business-step="0">${ico('edit')}Project parameters</button></div>`)}
+      ${heading(p.label, esc(record.params.name), esc(m.description || p.summary), `<div class="business-title-actions">${statusPill(label, kind)}<button class="button secondary" data-business-step="0">${ico('edit')}Project parameters</button>${deleteAction(record)}</div>`)}
       <div class="result-stats business-detail-stats">${stat('Revenue to date', safeMoney(m.earned), isOperating(record) ? `Operating since ${dateLabel(m.startedOn)}` : 'The business has not launched yet', true)}${stat('Profit to date', safeMoney(m.profit), 'Revenue after costs')}${stat(p.unit, number(m.orders), isOperating(record) ? 'Recorded since launch' : 'Awaiting business launch')}${stat('Business preparation', `${phaseCount(record)} <span class="business-stat-suffix">/ 4</span>`, 'Completed wizard phases')}</div>
       ${lifecycle(record)}
       <div class="business-tabs filter-tabs" role="tablist" aria-label="Business details"><button class="filter-tab active" role="tab" id="business-tab-overview" data-business-tab="overview" aria-selected="true" aria-pressed="true" aria-controls="business-pane-overview">Overview</button><button class="filter-tab" role="tab" id="business-tab-preparation" data-business-tab="preparation" aria-selected="false" aria-pressed="false" aria-controls="business-pane-preparation" tabindex="-1">Preparation</button><button class="filter-tab" role="tab" id="business-tab-operations" data-business-tab="operations" aria-selected="false" aria-pressed="false" aria-controls="business-pane-operations" tabindex="-1">Operations</button></div>
@@ -203,6 +207,7 @@ window.BusinessViews = (() => {
     const root = document.querySelector('.portfolio-home');
     if (!root) return;
     root.querySelectorAll('[data-open-business]').forEach(button => button.onclick = () => handlers.openBusiness(button.dataset.openBusiness));
+    root.querySelectorAll('[data-delete-business]').forEach(button => button.onclick = () => handlers.deleteBusiness(button.dataset.deleteBusiness));
     root.querySelector('#new-business').onclick = handlers.newBusiness;
     root.querySelector('#empty-new-business').onclick = handlers.newBusiness;
     let filter = 'all';
@@ -229,6 +234,7 @@ window.BusinessViews = (() => {
     const root = document.querySelector('.business-detail');
     if (!root) return;
     root.querySelector('#back-businesses').onclick = handlers.back;
+    root.querySelectorAll('[data-delete-business]').forEach(button => button.onclick = () => handlers.deleteBusiness(button.dataset.deleteBusiness));
     root.querySelectorAll('[data-business-step]').forEach(button => button.onclick = () => handlers.openStep(Number(button.dataset.businessStep)));
     root.querySelectorAll('[data-business-results]').forEach(button => button.onclick = handlers.results);
     root.querySelectorAll('[data-business-launch]').forEach(button => button.onclick = handlers.launch);

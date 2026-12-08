@@ -327,6 +327,24 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     return json({ business: await business(ownerId, id) });
   }
 
+  async function remove(ownerId,id,input) {
+    const row=await findBusiness(ownerId,id);
+    if(!Number.isInteger(input.expectedRevision)||input.expectedRevision<1)fail(400,'Provide the current project revision before deleting it.');
+    if(input.expectedRevision!==row.revision)fail(409,'This business changed. Refresh it before deleting it.');
+    // Foreign-key cascades remove all jobs, saved results and research data in
+    // the same atomic write. The mutation token also fences a deleted/recreated ID.
+    const results=await db.batch([
+      statement('INSERT INTO workspace_imports(owner_id,token,created_at) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND revision=? AND mutation_token=?) ON CONFLICT(owner_id) DO NOTHING',ownerId,token(),now(),ownerId,id,input.expectedRevision,row.mutation_token),
+      statement('DELETE FROM businesses WHERE owner_id=? AND id=? AND revision=? AND mutation_token=?',ownerId,id,input.expectedRevision,row.mutation_token)
+    ]);
+    if(!results[1]?.meta?.changes){
+      if(!await first('SELECT id FROM businesses WHERE owner_id=? AND id=?',ownerId,id))fail(404,'Business not found.');
+      fail(409,'This business changed. Refresh it before deleting it.');
+    }
+    if(typeof engine?.cancelDeleted==='function')await engine.cancelDeleted(ownerId,id);
+    return json({deletedId:id});
+  }
+
   async function stageAction(ownerId, id, stage, action, input) {
     const row = await findBusiness(ownerId, id);
     const record = JSON.parse(row.record_json);
@@ -431,7 +449,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       if (typeof ownerId !== 'string' || !ownerId || ownerId.length > 256) fail(401, 'Sign in to open your workspace.');
       const url = new URL(request.url);
       const method = request.method.toUpperCase();
-      if (!['GET', 'POST', 'PUT'].includes(method)) fail(405, 'Method not allowed.');
+      if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) fail(405, 'Method not allowed.');
       if (method !== 'GET') {
         const origin = request.headers.get('origin');
         if ((origin && origin !== url.origin) || request.headers.get('sec-fetch-site') === 'cross-site') fail(403, 'Requests must come from this application.');
@@ -447,6 +465,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
       if (!validId(id)) fail(400, 'Invalid business ID.');
       const suffix = match[2] || '';
+      if (method === 'DELETE' && !suffix) return await remove(ownerId,id,await body(request));
       if (method === 'PUT' && !suffix) return await update(ownerId, id, await body(request));
       if (method === 'POST' && suffix === 'launch') return await launch(ownerId, id, await body(request, true));
       const action = suffix.match(/^stages\/([1-4])\/(start|pause|restart)$/);

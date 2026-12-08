@@ -40,6 +40,8 @@ Server mode stores business briefs, stage jobs, ranked ideas and each agent's sc
 
 The API owns stage transitions, validates stage dependencies and supports pause/resume. Parameter changes reset obsolete jobs and results. Optimistic revisions reject stale edits; job and operation tokens fence completions from an older brief. Records and queries are scoped to the signed-in user's identity.
 
+**Delete project** is available on portfolio cards and project details. Confirming removes the project and its saved plans, evaluations and stage history, and cancels active research. Server deletion checks the displayed revision and removes dependent records atomically; browser demo deletion stays local. Deleting every project leaves an empty workspace instead of restoring the sample portfolio.
+
 An empty server workspace can import the browser portfolio available on that origin, or its sample businesses. This bootstrap does not overwrite an existing server workspace. Browser storage is separate for the GitHub demo, the private Site and localhost. Unsaved drafts and view preferences remain local.
 
 The hosted Worker remains a simulation: it persists elapsed time and finalizes due work on the next authenticated API request. Real PMF runs require the always-running Node/Hetzner edition. Reading the API or importing sample businesses never starts paid research.

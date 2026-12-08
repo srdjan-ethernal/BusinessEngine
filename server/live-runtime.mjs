@@ -44,6 +44,14 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     for(const run of cancelled){const entry=active.get(run.id);if(entry?.jobToken===run.job_token)entry.controller.abort(abort());}
   }
 
+  async function cancelDeleted(ownerId,businessId) {
+    // Run IDs are unique across project incarnations. Only abort controllers
+    // whose own durable run disappeared, even if this project ID was recreated.
+    for(const [runId,entry] of [...active])if(entry.ownerId===ownerId&&entry.businessId===businessId){
+      if(!await one('SELECT id FROM pmf_runs WHERE id=? AND owner_id=? AND business_id=?',runId,ownerId,businessId))entry.controller.abort(abort());
+    }
+  }
+
   async function enrichBusiness(record,ownerId){
     if(record.phases[0].status==='complete'&&record.results?.[1]?.provider!=='openai'){
       record.phases[0].live=false;record.phases[0].provider=record.results?.[1]?.provider||'simulation';return record;
@@ -134,7 +142,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     }
   }
 
-  return {generateStage,capabilities,enrichBusiness,validateStart,cancel,isBackgroundStage:stage=>live&&stage===1,
+  return {generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,isBackgroundStage:stage=>live&&stage===1,
     async close(){for(const entry of active.values())entry.controller.abort(abort());}
   };
 }

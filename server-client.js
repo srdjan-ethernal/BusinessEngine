@@ -5,6 +5,7 @@
   const base = configured ? window.BUSINESS_ENGINE_API.replace(/\/$/, '') : '';
   const evaluations = new Map();
   const pendingEvaluations = new Map();
+  const evaluationVersions = new Map();
 
   async function request(path, options = {}) {
     if (!configured) throw new Error('The server workspace is not configured.');
@@ -60,13 +61,14 @@
     const key = evaluationKey(business, stage, ideaId);
     if (evaluations.has(key)) return evaluations.get(key);
     if (pendingEvaluations.has(key)) return pendingEvaluations.get(key);
+    const version = evaluationVersions.get(business.id) || 0;
     const promise = request(`/businesses/${encodeURIComponent(business.id)}/evaluations/${stage}/${ideaId}`).then(result => {
       if (!Array.isArray(result.ratings) || !result.ratings.length) throw new Error('No saved agent evaluations are available for this idea.');
       const agentDefinitions = new Map((window.AGENTS || []).map(agent => [agent.id, agent]));
       result.ratings = result.ratings.map(rating => ({...agentDefinitions.get(rating.id || rating.agentId), ...rating, id: rating.id || rating.agentId}));
-      evaluations.set(key, result);
+      if ((evaluationVersions.get(business.id) || 0) === version) evaluations.set(key, result);
       return result;
-    }).finally(() => pendingEvaluations.delete(key));
+    }).finally(() => {if (pendingEvaluations.get(key) === promise) pendingEvaluations.delete(key);});
     pendingEvaluations.set(key, promise);
     return promise;
   }
@@ -79,6 +81,13 @@
         : request(`/businesses/${encodeURIComponent(record.id)}`, {method: 'PUT', body: {record, expectedRevision: record.revision}});
     },
     stage(id, stage, action, expectedRevision) { return request(`/businesses/${encodeURIComponent(id)}/stages/${stage}/${action}`, {method: 'POST', body: expectedRevision === undefined ? {} : {expectedRevision}}); },
+    async deleteProject(id, expectedRevision) {
+      const result = await request(`/businesses/${encodeURIComponent(id)}`, {method:'DELETE',body:{expectedRevision}});
+      if (result?.deletedId !== id) throw new Error('The server did not confirm which project was deleted. Refresh your workspace before trying again.');
+      evaluationVersions.set(id, (evaluationVersions.get(id) || 0) + 1);
+      for (const cache of [evaluations,pendingEvaluations]) for (const key of cache.keys()) if (key.startsWith(id + ':')) cache.delete(key);
+      return result;
+    },
     launch(id) { return request(`/businesses/${encodeURIComponent(id)}/launch`, {method: 'POST', body: {}}); }
   };
 })();

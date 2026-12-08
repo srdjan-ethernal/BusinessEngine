@@ -53,6 +53,7 @@ const STORAGE='forge-businesses-v2';
 const LEGACY_STORAGE='forge-business-engine-v1';
 const serverConfigured=Boolean(window.BUSINESS_ENGINE_API&&window.BusinessServer);
 let serverReady=!serverConfigured,serverBusy=false,serverSyncing=false,serverFailure='',serverEvaluationError=null;
+let serverWorkspaceEpoch=0;
 let serverCapabilities={};
 function today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Belgrade',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
 function freshMeta(){return {kind:'custom',status:'planning',startedOn:null,preparedOn:today(),earned:0,profit:0,orders:0,customers:0,monthlyRevenue:[],description:'New business in preparation.',nextAction:'Enter your parameters and start the evaluation.',activity:[],assets:[]};}
@@ -104,7 +105,45 @@ function selectBusiness(id){const b=portfolio.businesses.find(b=>b.id===id);if(!
 function openBusiness(id){if(selectBusiness(id))routeTo('business/'+encodeURIComponent(id));}
 function newBusiness(){state=freshState();portfolio.activeId=null;portfolio.draft=state;persist();if(route==='project'&&!location.hash.includes('/'))render();else routeTo('project');}
 function launchBusiness(){if(serverConfigured){if(!state.phases.every(p=>p.status==='complete')){toast('Complete all four validation stages first.');return;}return serverMutation(()=>window.BusinessServer.launch(state.id),'Business launch saved on the server.');}if(!state.phases.every(p=>p.status==='complete')){toast('Complete all four validation stages first.');return;}if(state.meta.startedOn)return;state.meta.startedOn=today();state.meta.status='active';state.meta.nextAction='Track sales, costs and your first customers.';state.meta.activity.unshift({date:today(),label:'Demo business launched',description:'Validation is complete. Operating revenue starts at €0.'});persist();render();toast('Demo business launched.');}
-function businessHandlers(){return {openBusiness,newBusiness,openStep,results:()=>routeTo('results'),back:()=>routeTo('businesses'),launch:launchBusiness};}
+function businessHandlers(){return {openBusiness,newBusiness,deleteBusiness,openStep,results:()=>routeTo('results'),back:()=>routeTo('businesses'),launch:launchBusiness};}
+function deleteBusiness(id){
+ const record=portfolio.businesses.find(b=>b.id===id);
+ if(!record){toast('This project is no longer in your workspace.');return;}
+ if(serverConfigured&&(!serverReady||serverBusy)){toast(serverBusy?'Wait for the current server action to finish.':'Connect to the server before deleting a project.');return;}
+ const snapshot={id:record.id,revision:record.revision};
+ const running=record.phases.some(phase=>phase.status==='running');
+ const liveRunning=record.phases[0]?.status==='running'&&(record.phases[0].live||pmfCapability().provider==='openai');
+ showDialog('<div class="dialog-kicker">DELETE PROJECT</div><h2>Delete project?</h2><p class="dialog-text">Permanently delete <strong>'+esc(record.params.name)+'</strong> and its saved plans, agent assessments and stage history? This cannot be undone.</p>'+(running?'<p class="dialog-text">Active work will be stopped.'+(liveRunning?' API requests already accepted by the provider may still be billed.':'')+'</p>':'')+'<p class="dialog-text" id="delete-project-error" role="alert"></p><div class="dialog-actions"><button class="button secondary" id="cancel-delete-project">Cancel</button><button class="button button-danger" id="confirm-delete-project">Delete project</button></div>');
+ $('#cancel-delete-project').onclick=()=>$('#detail-dialog').close();
+ $('#confirm-delete-project').onclick=()=>confirmProjectDeletion(snapshot);
+}
+function removeDeletedProject(id){
+ portfolio.businesses=portfolio.businesses.filter(b=>b.id!==id);
+ if(portfolio.draft?.id===id)portfolio.draft=null;
+ if(portfolio.activeId===id)portfolio.activeId=null;
+ if(state.id===id){
+   state=portfolio.draft||portfolio.businesses.find(b=>b.id===portfolio.activeId)||portfolio.businesses[0]||freshState();
+   portfolio.activeId=portfolio.businesses.some(b=>b.id===state.id)?state.id:null;
+ }
+ evaluationSelection={stage:1,id:null,origin:'project'};serverEvaluationError=null;showAll=false;showEliminated=false;
+ persist();route='businesses';routeTo('businesses');render();
+}
+async function confirmProjectDeletion(snapshot){
+ if(serverConfigured&&(!serverReady||serverBusy)){toast('Wait for the current server action to finish.');return;}
+ const confirm=$('#confirm-delete-project'),cancel=$('#cancel-delete-project');
+ confirm.disabled=true;cancel.disabled=true;
+ if(serverConfigured){serverBusy=true;serverWorkspaceEpoch++;setServerConnection('Deleting');}
+ try{
+   if(serverConfigured)await window.BusinessServer.deleteProject(snapshot.id,snapshot.revision);
+   removeDeletedProject(snapshot.id);$('#detail-dialog').close();serverFailure='';
+   if(serverConfigured)setServerConnection('Server connected');
+   toast(storageOK?'Project deleted.':'Project removed for this session. Browser storage is unavailable.');
+ }catch(error){
+   const message=error.status===409?'This project changed. Close this dialog and reload the latest version before deleting it.':error.message||'The project could not be deleted.';
+   $('#delete-project-error').textContent=message;toast(message);
+   if(!error.status){serverFailure=message;setServerConnection('Server unavailable',true);}else setServerConnection('Server connected');
+ }finally{if(serverConfigured)serverBusy=false;confirm.disabled=false;cancel.disabled=false;}
+}
 function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),3500);}
 function elapsed(p){return p.elapsed+(p.status==='running'?Math.max(0,Date.now()-p.started):0);}
 
@@ -333,12 +372,14 @@ async function bootServer(){
 async function refreshServerWorkspace(force=false){
  if(!serverConfigured||!serverReady||serverSyncing||serverBusy)return;
  serverSyncing=true;
+ const epoch=serverWorkspaceEpoch;
  try{
    const data=await window.BusinessServer.workspace();
+   if(epoch!==serverWorkspaceEpoch)return;
    const changed=mergeServerWorkspace(data,force);serverFailure='';setServerConnection('Server connected');
    const editing=!force&&route==='project'&&state.activeStep===0&&Boolean($('#project-form'));
    if((changed||force)&&!editing)render();
- }catch(error){serverFailure=error.message;setServerConnection('Server unavailable',true);}
+ }catch(error){if(epoch!==serverWorkspaceEpoch)return;serverFailure=error.message;setServerConnection('Server unavailable',true);}
  finally{serverSyncing=false;}
 }
 async function serverMutation(action,message){
