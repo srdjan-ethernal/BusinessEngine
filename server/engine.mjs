@@ -277,10 +277,28 @@ return {allIdeas, rankedIdeas, ideaContext};
 export function generateStage(record, stage, generatedAt = Date.now()) {
   if (!Number.isInteger(stage) || stage < 1 || stage > 4) throw new Error('Invalid stage');
   const domain = calculation(record);
-  const ideas = domain.rankedIdeas(stage, true);
-  const selectedIds = domain.rankedIdeas(stage).map(idea => idea.id);
+  const continuation = stage > 1 && record.results?.[1]?.provider === 'openai';
+  let ideas, selectedIds;
+  if (continuation) {
+    const simulated = new Map(domain.allIdeas().map(idea => [idea.id, idea]));
+    const accepted = new Set(record.results[stage - 1]?.selectedIds || []);
+    ideas = record.results[1].ideas.filter(idea => accepted.has(idea.id)).map(idea => {
+      const metrics = simulated.get(idea.id);
+      return {...metrics, ...idea, gtmScore:metrics.gtmScore, marketingAgentScore:metrics.marketingAgentScore,
+        metricScore:metrics.metricScore, marketingScore:metrics.marketingScore, salesScore:metrics.salesScore,
+        visits:metrics.visits, replies:metrics.replies, subscribers:metrics.subscribers};
+    });
+    const ranking = stage === 2 ? 'gtmScore' : 'marketingScore';
+    ideas.sort((a,b) => b[ranking] - a[ranking] || a.id - b.id);
+    if (stage === 4) ideas = ideas.map((idea,index) => ({...idea,preorders:Math.max(3,25-index+hash('o'+idea.id)%10)}));
+    selectedIds = ideas.slice(0,stage === 2 ? 30 : 15).map(idea => idea.id);
+  } else {
+    ideas = domain.rankedIdeas(stage, true);
+    selectedIds = domain.rankedIdeas(stage).map(idea => idea.id);
+  }
   const evaluations = Object.fromEntries(ideas.map(idea => {
-    const view = evaluationContext({business:record, idea, stage, context:domain.ideaContext()});
+    const context = idea.plan ? {...domain.ideaContext(),problem:idea.plan.problem,solution:idea.plan.solution,model:idea.plan.businessModel,channels:idea.plan.goToMarket} : domain.ideaContext();
+    const view = evaluationContext({business:record, idea, stage, context});
     return [idea.id, scores(record.params, idea.id, stage).map(agent => ({
       ...agent, ...assessment(agent, view), provider:'simulation', model:'deterministic-v1', generatedAt
     }))];
@@ -288,3 +306,4 @@ export function generateStage(record, stage, generatedAt = Date.now()) {
   return {stage, provider:'simulation', generatedAt, ideas, selectedIds, evaluations};
 }
 export const phaseDurations = [18000, 20000, 24000, 22000];
+export const agentDefinitions = AGENTS;

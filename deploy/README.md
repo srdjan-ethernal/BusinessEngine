@@ -56,7 +56,8 @@ Replace `business.example.com` with your real domain, then open `https://busines
 ## Pull updates later
 
 ```sh
-sudo bash /opt/businessengine/deploy/hetzner.sh
+curl -fsSL https://raw.githubusercontent.com/srdjan-ethernal/BusinessEngine/main/deploy/hetzner.sh -o /tmp/businessengine-hetzner.sh
+sudo bash /tmp/businessengine-hetzner.sh
 ```
 
 The same command fetches `main`, accepts only a clean fast-forward checkout, builds the replacement while the old application runs, stops the app briefly for a consistent database backup, and checks the new container's health. A failed replacement attempts to recover the previous image, configuration and database. Interrupted or unsuccessful recovery reports where the files were kept. No Git reset, database deletion, or Docker volume pruning is performed.
@@ -76,6 +77,7 @@ sudo bash /opt/businessengine/deploy/hetzner.sh --private
 | `/opt/businessengine` | Git checkout; avoid local edits in this deployment checkout |
 | `/etc/businessengine/.env` | Username, password hash, origin, mode and domain/IP; root-readable only |
 | `/etc/businessengine/credentials.txt` | Initial generated username/password; root-readable only |
+| `/etc/businessengine/ai.env` | AI provider, private API key and run limits; root-readable only |
 | `/var/lib/businessengine/data` | Persistent SQLite database, outside Git and the container image |
 | `/var/lib/businessengine/backups` | Timestamped stopped-app backups and deployment configuration |
 | `/var/lib/businessengine/caddy-data` | Persistent TLS certificates |
@@ -92,4 +94,4 @@ sudo docker compose --project-name businessengine --project-directory /opt/busin
 
 For a domain, use `compose.https.yaml` instead. For direct IP HTTPS, use `compose.ip.yaml`. Request logs for `app` or `caddy`. Avoid posting `.env`, credentials, or database backups in issues.
 
-Agent assessments, market metrics and financial figures remain simulated in this release. The deployment script does not activate external AI, advertisements or payments.
+For real first-stage research and 24 AI assessments of each of 100 plans, follow [AI setup](AI.md). The installer prepares configuration but does not start paid work. Missing API credentials block real PMF; existing demo results remain labeled. Later-stage metrics and all financial forecasts remain illustrative. No advertising or payment service is activated.

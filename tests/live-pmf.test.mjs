@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createLivePmf,PMF_RESEARCH_AREAS,PMF_TOTAL_TASKS} from '../server/live-pmf.mjs';
+
+const agents=Array.from({length:24},(_,i)=>({id:'agent-'+i,name:'Specialist '+i,role:'Specialist perspective '+i,category:['Product','Capital','Growth','Operations'][Math.floor(i/6)],code:'A'+String(i+1).padStart(2,'0'),description:'Reviews the named specialty.'}));
+const record={id:'real-project',params:{name:'Robotics venture',industry:'Robotics and automation',capital:150000,roi:18,region:'Serbia and DACH',advantages:'Three industrial engineers and manufacturing contacts',notes:'Pilot robotic cells'}};
+const narrative='This proposal addresses a specific manufacturing customer problem using a bounded pilot and measurable operational tests. The business must validate the assumptions with actual customers before investing.';
+function plan(concept,sourceIds) {
+  return {id:concept.id,name:concept.name,executiveSummary:narrative,problem:narrative,solution:narrative,targetCustomer:'Manufacturing operations managers in Serbia',marketOpportunity:narrative,businessModel:'Direct pilot sales followed by maintenance contracts',competition:narrative,technology:'A modular robotic cell with integration and process monitoring',goToMarket:narrative,
+    implementation:Array.from({length:3},(_,i)=>({milestone:'Deliver and measure pilot milestone '+i,weeks:i+1,owner:'Founder and engineering lead'})),
+    raci:Array.from({length:3},(_,i)=>({activity:'Coordinate validated delivery activity '+i,responsible:'Engineering lead',accountable:'Founder',consulted:'Customer operations manager',informed:'Delivery team'})),
+    financials:{initialInvestment:50000,price:2000,variableCostPerUnit:500,monthlyFixedCosts:1000,expectedMonthlyUnits:10,assumptions:['Ten monthly units are a forecast requiring customer validation.','Unit price must be tested through qualified customer offers.','Supplier and implementation costs need actual quotations.']},
+    risks:Array.from({length:3},(_,i)=>({risk:'Unverified customer or delivery constraint '+i,mitigation:'Run a bounded pilot and document the measured outcome.'})),
+    validationExperiments:Array.from({length:2},(_,i)=>({hypothesis:'The customer has a costly repetitive task '+i,test:'Observe five customer workflows and compare a bounded pilot.',successCriterion:'At least three customers commit to a pilot conversation.'})),sourceIds,dataGaps:['Actual customer willingness to pay is not established.']};
+}
+function fixture({fault,concurrency=3}={}) {
+  const checkpoints=new Map(),calls=[],progress=[],reservations=[],usage=[];
+  const client={ready:true,async request(options){
+    const prompt=JSON.parse(options.input[1].content);
+    const key=options.name+':'+(prompt.area||prompt.concepts?.[0].id||prompt.agent?.id+':'+prompt.plans?.[0].id||'concepts');
+    await options.beforeRequest?.({kind:options.kind,estimatedInputTokens:100,maxOutputTokens:options.maxOutputTokens,attempt:1,model:options.model});
+    calls.push({key,kind:options.kind,model:options.model,prompt});
+    let data,sources=[];
+    if(options.kind==='research'){
+      const i=PMF_RESEARCH_AREAS.indexOf(prompt.area);
+      sources=[0,1].map(j=>({url:`https://source${i%3}.example/research/${i}/${j}`,title:'Public research '+i+'/'+j}));
+      data={summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source describes a customer or sector constraint.',sourceUrls:[source.url]})),gaps:['Customer interviews and verified supplier quotations remain outstanding.'],queries:[prompt.area+' '+prompt.brief.industry+' '+prompt.brief.region]};
+    }else if(options.kind==='concepts')data={concepts:Array.from({length:100},(_,i)=>({id:i+1,name:'Distinct robotics business '+(i+1),segment:'Manufacturing customer segment '+(i+1),oneLine:'A concrete pilot offer addressing a different process constraint '+(i+1)}))};
+    else if(options.kind==='plans')data={plans:prompt.concepts.map(concept=>plan(concept,prompt.research.sources.slice(0,2).map(s=>s.id)))};
+    else if(options.kind==='agent_review')data={ratings:prompt.plans.map(item=>({ideaId:item.id,score:60+Number(prompt.agent.id.split('-')[1])+item.id%5,reasoning:narrative,evidence:['The saved plan proposes an initial investment of EUR 50,000 as an unverified assumption.'],sourceIds:[prompt.research.sources[0].id],next:'Validate the customer problem and obtain a written supplier quotation.'}))};
+    const result={data,sources,usage:{inputTokens:100,outputTokens:50,totalTokens:150,webSearchCalls:options.webSearch?1:0},model:'mock-snapshot',responseId:'resp-'+calls.length};
+    fault?.({options,prompt,result,calls});
+    await options.onUsage?.({...result.usage,responseId:result.responseId,model:result.model});
+    return result;
+  }};
+  const provider=createLivePmf({client,agents,config:{concurrency}});
+  const context={load:async key=>checkpoints.has(key)?structuredClone(checkpoints.get(key)):null,save:async(key,value)=>checkpoints.set(key,structuredClone(value)),report:async value=>progress.push(value),reserveRequest:async value=>reservations.push(value),recordUsage:async value=>usage.push(value)};
+  return {provider,context,checkpoints,calls,progress,reservations,usage};
+}
+
+test('real pipeline creates 100 full plans and 2400 role-specific saved assessments from attributable sources',async()=>{
+  const f=fixture();const output=await f.provider.run(record,f.context);
+  assert.equal(f.calls.length,PMF_TOTAL_TASKS);assert.equal(f.checkpoints.size,269);
+  assert.equal(f.reservations.length,269);assert.equal(f.usage.length,269);
+  assert.equal(f.calls.filter(c=>c.kind==='research').length,8);
+  assert.equal(f.calls.filter(c=>c.kind==='agent_review').length,240);
+  assert.equal(new Set(f.calls.filter(c=>c.kind==='agent_review').map(c=>c.prompt.agent.id)).size,24);
+  assert.ok(f.calls.filter(c=>c.kind==='agent_review').every(c=>c.prompt.plans.length===10&&!JSON.stringify(c.prompt).includes('gtmScore')));
+  assert.ok(f.calls.every(c=>c.model==='gpt-6.1-terra'));
+  assert.equal(output.provider,'openai');assert.equal(output.ideas.length,100);assert.equal(output.selectedIds.length,50);
+  assert.equal(new Set(output.ideas.map(p=>p.name)).size,100);assert.equal(output.research.sources.length,16);
+  assert.ok(output.research.sources.every(s=>s.url.startsWith('https://')&&s.id&&s.retrievedAt));
+  assert.match(output.research.coverageLimit,/does not include every/);
+  const idea=output.ideas[0],ratings=output.evaluations[idea.id];
+  assert.equal(ratings.length,24);assert.equal(new Set(ratings.map(r=>r.id)).size,24);
+  assert.equal(idea.score,Math.round(ratings.reduce((sum,r)=>sum+r.score,0)/24*10)/10);
+  assert.equal(idea.plan.financials.monthlyRevenueEstimate,20000);assert.equal(idea.monthlyCash,14000);
+  assert.equal(idea.plan.financials.isForecast,true);assert.equal(idea.model,'mock-snapshot');
+  assert.ok(!Object.hasOwn(idea,'gtmScore')&&!Object.hasOwn(idea,'visits')&&!Object.hasOwn(idea,'preorders'));
+  assert.ok(ratings.every(r=>r.model==='mock-snapshot'&&r.provider==='openai'&&r.reasoning&&r.evidence.length&&r.responseId));
+  assert.equal(f.progress.at(-1).evaluationsCompleted,2400);assert.equal(f.progress.at(-1).completed,269);
+  assert.ok(Buffer.byteLength(JSON.stringify(output.ideas))<1800000);
+});
+
+test('pause/resume reuses completed checkpoints instead of repeating successful paid tasks',async()=>{
+  const f=fixture({concurrency:1});const abort=new AbortController();
+  const context={...f.context,signal:abort.signal,report:async p=>{f.progress.push(p);if(p.plansCompleted===10)abort.abort();}};
+  await assert.rejects(f.provider.run(record,context),e=>e.name==='AbortError');
+  assert.equal(f.checkpoints.size,11);
+  const output=await f.provider.run(record,f.context);
+  assert.equal(output.ideas.length,100);assert.equal(f.calls.length,269);
+  const count=f.calls.length;await f.provider.run(record,f.context);assert.equal(f.calls.length,count,'fully cached run does not contact the model');
+});
+
+test('fabricated research citations, duplicate concepts, unsupported plan references and missing agent reviews fail closed',async()=>{
+  const faults=[
+    ({options,result})=>{if(options.kind==='research')result.data.findings[0].sourceUrls=['https://invented.example/not-consulted'];},
+    ({options,result})=>{if(options.kind==='concepts')result.data.concepts[1].name=result.data.concepts[0].name;},
+    ({options,result})=>{if(options.kind==='plans')result.data.plans[0].sourceIds=['S999','S998'];},
+    ({options,result})=>{if(options.kind==='agent_review')result.data.ratings[1].ideaId=result.data.ratings[0].ideaId;}
+  ];
+  for(const fault of faults){const f=fixture({fault,concurrency:1});await assert.rejects(f.provider.run(record,f.context),e=>e.code==='validation');assert.notEqual(f.progress.at(-1)?.phase,'complete');}
+});
+
+test('a plan exceeding capital or compact storage limits is rejected before the 240 agent review calls',async()=>{
+  const f=fixture({concurrency:1,fault:({options,result})=>{if(options.kind==='plans')result.data.plans[0].financials.initialInvestment=150001;}});
+  await assert.rejects(f.provider.run(record,f.context),/capital/);assert.equal(f.calls.filter(c=>c.kind==='agent_review').length,0);
+});
+
+test('missing source diversity and budget exhaustion cannot produce synthetic success',async()=>{
+  const f=fixture({concurrency:1,fault:({options,result})=>{if(options.kind==='research'){result.sources.forEach((s,i)=>s.url='https://one-source.example/same/'+i);result.data.findings.forEach((finding,i)=>finding.sourceUrls=[result.sources[i].url]);}}});
+  await assert.rejects(f.provider.run(record,f.context),/eight usable public sources/);assert.equal(f.calls.length,8);
+  const b=fixture({concurrency:1});let reserved=0;
+  await assert.rejects(b.provider.run(record,{...b.context,reserveRequest:async()=>{if(++reserved>5){const error=new Error('Configured request budget reached');error.code='budget';throw error;}}}),e=>e.code==='budget');
+  assert.equal(b.calls.length,5);assert.equal(b.checkpoints.size,5);assert.notEqual(b.progress.at(-1)?.phase,'complete');
+});

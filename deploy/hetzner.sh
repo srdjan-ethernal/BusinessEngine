@@ -189,6 +189,13 @@ main() {
   [[ "$minimum" == 2.20.0 ]] || die 'Docker Compose v2.20 or later is required.'
 
   install -d -m 0700 "$config_dir" "$state_dir/backups"
+  # AI credentials live outside Git and never appear in the printed owner login.
+  [[ ! -L "$config_dir/ai.env" ]] || die 'AI configuration must not be a symbolic link.'
+  if [[ ! -e "$config_dir/ai.env" ]]; then
+    printf 'BUSINESS_ENGINE_PMF_PROVIDER=openai\n' > "$config_dir/ai.env"
+  fi
+  [[ -f "$config_dir/ai.env" && ! -L "$config_dir/ai.env" ]] || die 'AI configuration must be a regular file.'
+  chmod 0600 "$config_dir/ai.env"
   install -d -m 0750 -o 1000 -g 1000 "$data_dir"
   install -d -m 0700 "$state_dir/caddy-data" "$state_dir/caddy-config"
   if [[ -e "$env_file" ]]; then

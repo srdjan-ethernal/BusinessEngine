@@ -78,7 +78,7 @@
         ? request('/businesses', {method: 'POST', body: {record}})
         : request(`/businesses/${encodeURIComponent(record.id)}`, {method: 'PUT', body: {record, expectedRevision: record.revision}});
     },
-    stage(id, stage, action) { return request(`/businesses/${encodeURIComponent(id)}/stages/${stage}/${action}`, {method: 'POST', body: {}}); },
+    stage(id, stage, action, expectedRevision) { return request(`/businesses/${encodeURIComponent(id)}/stages/${stage}/${action}`, {method: 'POST', body: expectedRevision === undefined ? {} : {expectedRevision}}); },
     launch(id) { return request(`/businesses/${encodeURIComponent(id)}/launch`, {method: 'POST', body: {}}); }
   };
 })();

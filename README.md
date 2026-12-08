@@ -2,13 +2,14 @@
 
 BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.
 
-The first server release adds persistent projects, authoritative stage progress, stored results and individual agent reasoning. The stages and all 24 agent assessments still use a deterministic **simulation provider**. No external AI, advertising, email, payment, or order services are connected. Earnings, demand signals, preorders and financial outcomes remain illustrative.
+The Node/Hetzner edition supports real Product Market Fit research through the OpenAI Responses API: public web research, 100 detailed business plans, and 24 role-specific AI assessments per plan (2,400 saved assessments). An API key and API billing are required. See [AI setup](deploy/AI.md). Stages 2–4, advertising, preorders and financial outcomes remain simulations or forecasts; no advertising, email, payment or order service is connected.
 
 ## Editions
 
 - [Public browser demo](https://srdjan-ethernal.github.io/BusinessEngine/): a static GitHub Pages site. Projects and progress use that browser's `localStorage` and do not sync between devices.
 - [Private server edition](https://forge-business-engine.srdjan149404.chatgpt.site): the existing owner-private Site. Signed-in users have separate persisted workspaces in D1. Access remains controlled by the Site's audience settings.
 - **Local server:** Node.js 24 or newer with SQLite, running as a single-user development workspace on `127.0.0.1`.
+- **Hetzner server:** authenticated Node/SQLite deployment with resumable real PMF jobs when configured. A missing key blocks real PMF instead of producing demo results.
 
 The [marketing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) presents the workflow. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes product hypotheses, proposed milestones and an illustrative development budget. Its figures are planning examples, not commercial traction or an active fundraising offer.
 
@@ -20,7 +21,7 @@ From this directory, with Node.js 24 or newer:
 npm start
 ```
 
-No dependency installation or API key is required. Open the URL printed by the server; the default is [http://127.0.0.1:4173](http://127.0.0.1:4173).
+No dependency installation or API key is required for the default local simulation. Open the URL printed by the server; the default is [http://127.0.0.1:4173](http://127.0.0.1:4173). To enable real first-stage research locally, set `BUSINESS_ENGINE_PMF_PROVIDER=openai` and `OPENAI_API_KEY` in the server process environment. The server does not load `.env` files itself.
 
 Set environment variables in your shell before starting when needed:
 
@@ -31,7 +32,7 @@ Set environment variables in your shell before starting when needed:
 
 The server binds only to loopback and uses one local development identity. It is not a public multi-user authentication service. The `data/` directory and SQLite files are ignored by Git. Keep the database file to preserve the workspace between restarts.
 
-The local process checks due jobs once per second, so stages continue while the browser is closed **as long as the server is running**. After a restart, persisted elapsed time lets due jobs recover.
+The local process checks due jobs once per second, so stages continue while the browser is closed **as long as the server is running**. Simulation jobs recover from elapsed time; real PMF jobs recover from saved research, plan and assessment checkpoints. Pausing aborts pending requests where possible. A request already accepted by the provider can still be billed; uncertain interrupted requests may need to be repeated.
 
 ## Persistence and stage behavior
 
@@ -41,7 +42,7 @@ The API owns stage transitions, validates stage dependencies and supports pause/
 
 An empty server workspace can import the browser portfolio available on that origin, or its sample businesses. This bootstrap does not overwrite an existing server workspace. Browser storage is separate for the GitHub demo, the private Site and localhost. Unsaved drafts and view preferences remain local.
 
-The hosted Worker persists authoritative elapsed time and finalizes due work on the next authenticated API request. It does **not** have an always-on queue or autonomous AI orchestration yet. The local ticker and hosted request-driven recovery are different execution modes.
+The hosted Worker remains a simulation: it persists elapsed time and finalizes due work on the next authenticated API request. Real PMF runs require the always-running Node/Hetzner edition. Reading the API or importing sample businesses never starts paid research.
 
 ## Static demo
 
@@ -55,7 +56,7 @@ The local server and hosted Worker serve a runtime configuration pointing to the
 npm test
 ```
 
-This runs the portfolio regression suite, API/SQLite integration tests, local HTTP server tests and server-client tests. Coverage includes independent projects, migration, background progress, restart recovery, pause/resume, owner isolation, validation, stale revisions, completion/reset races, stored reasoning and financial exports.
+This runs the portfolio regression suite, API/SQLite integration tests, local HTTP server tests and server-client tests. Live PMF tests mock the model API and verify 100 plans, 2,400 saved assessments, attributable citations, checkpoint recovery, worker leases, budget reservations, pause/reset fencing and missing-key behavior. They do not spend API credit or establish live provider quality.
 
 ## Hosted build
 
@@ -67,6 +68,6 @@ In the managed Sites checkout, preserve the existing `.openai/hosting.json` `pro
 node scripts/build.mjs
 ```
 
-The build embeds the static assets and portable API/engine into `dist/server/index.js`, then includes the hosting manifest and schema migrations from `drizzle/`. Sites provisions D1 and applies the committed migrations through its publishing workflow. Runtime secrets belong in Sites settings, never in source or browser assets. This release needs no external model secret.
+The build embeds the static assets and portable simulation API/engine into `dist/server/index.js`, then includes the hosting manifest and schema migrations from `drizzle/`. Sites provisions D1 and applies the committed migrations through its publishing workflow. The Worker does not include the Node-only OpenAI runtime. Keep runtime secrets out of source and browser assets.
 
-Next work includes live agent orchestration with cost controls, attributable research, team collaboration, and customer validation. These capabilities are not provided by the current simulation.
+AI scores represent different specialist perspectives from the configured model, not independent human reviewers or proof of demand. Research covers discoverable public sources, not every available source. Each plan records citations, gaps and financial assumptions; customer validation and actual execution remain separate work.

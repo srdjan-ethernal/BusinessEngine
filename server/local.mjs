@@ -4,14 +4,15 @@ import {fileURLToPath} from 'node:url';
 import {resolve, dirname} from 'node:path';
 import {createApi} from './api.mjs';
 import {openSqliteDatabase} from './sqlite.mjs';
-import * as engine from './engine.mjs';
+import * as simulation from './engine.mjs';
+import {createRuntimeEngine} from './live-runtime.mjs';
 import {assets, contentType} from '../scripts/assets.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
 const securityHeaders = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'same-origin', 'Cache-Control':'no-store'};
 
-export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = engine.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false} = {}) {
+export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
   let canonical = null;
   if (publicOrigin) {
@@ -21,6 +22,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   if (authorize !== null && typeof authorize !== 'function') throw new Error('Invalid request authorizer');
   if (database !== ':memory:') await mkdir(dirname(resolve(database)), {recursive:true});
   const db = openSqliteDatabase(database);
+  const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
   const api = createApi({db, engine, durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
@@ -94,11 +96,12 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   });
   try {
     await new Promise((resolveReady, reject) => {server.once('error', reject); server.listen(port, host, resolveReady);});
-  } catch (error) {clearInterval(ticker);db.close();throw error;}
+  } catch (error) {clearInterval(ticker);await engine.close?.();db.close();throw error;}
   return {
     server, db, api, url:`http://127.0.0.1:${server.address().port}`,
     async close() {
       stopping = true; clearInterval(ticker);
+      await engine.close?.();
       await new Promise(resolveClose => server.close(resolveClose));
       while (ticking) await new Promise(resolveTick => setTimeout(resolveTick, 10));
       db.close();
@@ -109,6 +112,6 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const running = await startServer();
   console.log(`BusinessEngine server: ${running.url}`);
-  console.log('Persistent local workspace. Agent evaluations are simulated.');
+  console.log('Persistent workspace. Provider readiness is shown in the application.');
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal, async () => {await running.close(); process.exit(0);});
 }

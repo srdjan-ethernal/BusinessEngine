@@ -46,7 +46,7 @@ export async function startHetznerServer({env = process.env, ...options} = {}) {
   const authorize = createBasicAuthorizer(env.BUSINESS_ENGINE_USERNAME, env.BUSINESS_ENGINE_PASSWORD_HASH);
   const publicOrigin = env.PUBLIC_ORIGIN || null;
   if (publicOrigin && new URL(publicOrigin).protocol !== 'https:') throw new Error('PUBLIC_ORIGIN must use HTTPS');
-  return startServer({port:Number(env.PORT || 4173), database:env.BUSINESS_ENGINE_DB || '/data/business-engine.sqlite', host:'0.0.0.0', publicOrigin, healthcheck:true, ...options, authorize});
+  return startServer({port:Number(env.PORT || 4173), database:env.BUSINESS_ENGINE_DB || '/data/business-engine.sqlite', host:'0.0.0.0', publicOrigin, healthcheck:true, runtimeEnv:env, ...options, authorize});
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -61,7 +61,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else {
     const running = await startHetznerServer();
     console.log('BusinessEngine authenticated server is ready on port '+running.server.address().port);
-    console.log('Persistent SQLite workspace. Agent evaluations are simulated.');
+    console.log('Persistent SQLite workspace. Provider readiness is available in the application.');
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal, async () => {await running.close();process.exit(0);});
   }
 }

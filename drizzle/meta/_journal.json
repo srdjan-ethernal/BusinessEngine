@@ -6,6 +6,13 @@
       "breakpoints": true,
       "tag": "0000_business_engine",
       "idx": 0
+    },
+    {
+      "when": 1796720400000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0001_live_pmf",
+      "idx": 1
     }
   ],
   "dialect": "sqlite",
