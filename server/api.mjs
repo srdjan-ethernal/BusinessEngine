@@ -3,8 +3,11 @@
 export function createApi({ db, engine, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
+  const AUTO_RESUME_INTERVAL = 2 * 60 * 60 * 1000;
   const blockedKeys = new Set(['__proto__', 'prototype', 'constructor']);
   const activeCompletions = new Set();
+  const activeJobs = new Map();
+  const backgroundTasks = new Set();
   const generate = typeof engine === 'function' ? engine : engine?.generateStage?.bind(engine);
   if (!db || !generate || durations.length !== 4 || durations.some(value => !Number.isFinite(value) || value <= 0)) {
     throw new Error('A database, stage engine, and four positive stage durations are required.');
@@ -250,7 +253,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     record.savedAt = row.updated_at;
     record.phases = durations.map((duration, index) => {
       const job = jobRows.find(item => item.stage === index + 1);
-      return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, ...(job.last_error ? { error: job.last_error } : {}) }
+      const autoResume = index===0&&liveStage(1)?{enabled:job?.status==='running'||job?.status==='paused'&&!!job.last_error,intervalMs:AUTO_RESUME_INTERVAL,nextAttemptAt:job?.status==='paused'&&job.last_error?job.updated_at+AUTO_RESUME_INTERVAL:null}:undefined;
+      return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, ...(job.last_error ? { error: job.last_error } : {}),...(autoResume?{autoResume}:{}) }
         : { status: 'idle', started: 0, elapsed: 0, duration };
     });
     record.results = Object.fromEntries(outputRows.map(output => {
@@ -289,6 +293,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     const key = `${job.owner_id}\0${job.business_id}\0${job.stage}\0${job.token}`;
     if (activeCompletions.has(key)) return false;
     activeCompletions.add(key);
+    activeJobs.set(key,{owner:job.owner_id,business:job.business_id,stage:job.stage,token:job.token});
     try {
       const source = await business(job.owner_id, job.business_id);
       const generatedAt = iso(now());
@@ -313,15 +318,62 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
         statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, job.owner_id, job.business_id, job.owner_id, job.business_id, job.stage, fence)
       ]);
       return false;
-    } finally { activeCompletions.delete(key); }
+    } finally { activeCompletions.delete(key);activeJobs.delete(key); }
   }
 
-  async function processDue(ownerId,{allowLive=true}={}) {
+  async function resumeDue(ownerId) {
+    if(!liveStage(1))return;
+    let cursor=null,attempts=0;
+    // Keyset pagination skips obsolete brief snapshots without letting eight
+    // ineligible records permanently hide a later resumable project.
+    while(attempts<8){
+      const candidates=await rows(`SELECT j.*,b.revision FROM jobs j JOIN businesses b ON b.owner_id=j.owner_id AND b.id=j.business_id WHERE j.stage=1 AND j.status='paused' AND j.last_error IS NOT NULL AND j.updated_at<=? AND EXISTS(SELECT 1 FROM pmf_runs r WHERE r.owner_id=j.owner_id AND r.business_id=j.business_id AND r.status!='superseded')${ownerId?' AND j.owner_id=?':''}${cursor?' AND (j.updated_at,j.owner_id,j.business_id)>(?,?,?)':''} ORDER BY j.updated_at,j.owner_id,j.business_id LIMIT 32`,now()-AUTO_RESUME_INTERVAL,...(ownerId?[ownerId]:[]),...(cursor||[]));
+      if(!candidates.length)return;
+      for(const job of candidates){
+        cursor=[job.updated_at,job.owner_id,job.business_id];
+        try{
+          // Runtime enrichment excludes runs belonging to an obsolete brief. A
+          // failed live run may resume; a fresh or imported project may not start.
+          const current=await business(job.owner_id,job.business_id);
+          if(current.phases[0].status!=='paused'||!current.phases[0].autoResume?.enabled)continue;
+          attempts++;
+          await stageAction(job.owner_id,job.business_id,1,'start',{expectedRevision:job.revision});
+        }catch(error){
+          if(error instanceof ApiError&&error.status===404)continue;
+          if(error instanceof ApiError&&error.status===409){
+            const latest=await first('SELECT j.token,j.status,j.last_error,b.revision FROM jobs j JOIN businesses b ON b.owner_id=j.owner_id AND b.id=j.business_id WHERE j.owner_id=? AND j.business_id=? AND j.stage=1',job.owner_id,job.business_id);
+            if(!latest||latest.token!==job.token||latest.revision!==job.revision||latest.status!=='paused'||!latest.last_error)continue;
+          }
+          const fence=token(),timestamp=now(),message=error instanceof ApiError?error.message:generationError(error);
+          // Failed readiness checks also wait another two hours. Both the job
+          // token and project revision fence a concurrent pause/reset/delete.
+          await db.batch([
+            statement("UPDATE jobs SET token=?,last_error=?,updated_at=? WHERE owner_id=? AND business_id=? AND stage=1 AND token=? AND status='paused' AND last_error IS NOT NULL AND updated_at=? AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND revision=?)",fence,message,timestamp,job.owner_id,job.business_id,job.token,job.updated_at,job.owner_id,job.business_id,job.revision),
+            statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`,timestamp,job.owner_id,job.business_id,job.owner_id,job.business_id,1,fence)
+          ]);
+        }
+        if(attempts>=8)return;
+      }
+      if(candidates.length<32)return;
+    }
+  }
+
+  async function processDue(ownerId,{allowLive=true,dispatchLive=false}={}) {
+    if(allowLive)await resumeDue(ownerId);
     // Leave room for reads and recovery writes within a hosted D1 invocation.
     // A subsequent local tick or workspace poll continues a larger backlog.
-    const due = await rows(`SELECT * FROM jobs WHERE status='running'${liveStage(1)?" AND (stage=1 OR started_at + duration_ms - elapsed_ms <= ?)":" AND started_at + duration_ms - elapsed_ms <= ?"}${ownerId ? ' AND owner_id=?' : ''} ORDER BY updated_at LIMIT 8`, now(), ...(ownerId ? [ownerId] : []));
+    // Exclude active work before LIMIT, so a long first project cannot starve
+    // later projects. One JSON parameter keeps this below D1's bind limit.
+    const active=JSON.stringify([...activeJobs.values()]);
+    const due = await rows(`SELECT * FROM jobs WHERE status='running'${liveStage(1)?" AND (stage=1 OR started_at + duration_ms - elapsed_ms <= ?)":" AND started_at + duration_ms - elapsed_ms <= ?"}${!allowLive&&liveStage(1)?' AND stage!=1':''}${ownerId ? ' AND owner_id=?' : ''} AND NOT EXISTS(SELECT 1 FROM json_each(?) a WHERE json_extract(a.value,'$.owner')=jobs.owner_id AND json_extract(a.value,'$.business')=jobs.business_id AND json_extract(a.value,'$.stage')=jobs.stage AND json_extract(a.value,'$.token')=jobs.token) ORDER BY updated_at LIMIT 8`, now(), ...(ownerId ? [ownerId] : []),active);
     let completed = 0;
-    for (const job of due) if ((allowLive||!liveStage(job.stage))&&await complete(job)) completed += 1;
+    for (const job of due)if(allowLive||!liveStage(job.stage)){
+      if(dispatchLive&&liveStage(job.stage)){
+        let task;
+        task=complete(job).catch(()=>false).finally(()=>backgroundTasks.delete(task));
+        backgroundTasks.add(task);
+      }else if(await complete(job))completed+=1;
+    }
     return { completed };
   }
 
@@ -394,9 +446,9 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
         if (previous?.status !== 'complete') fail(409, 'Complete the previous stage before continuing.');
       }
       if (job.status === 'running' || job.status === 'complete') return json({ business: await business(ownerId, id) });
-    } else if (job.status !== 'running') return json({ business: await business(ownerId, id) });
+    } else if (job.status !== 'running'&&!(stage===1&&liveStage(1)&&job.status==='paused'&&job.last_error)) return json({ business: await business(ownerId, id) });
     const timestamp = now(), fence = token();
-    const elapsed = action === 'pause' ? Math.max(0, Math.min(job.duration_ms, job.elapsed_ms + Math.max(0, timestamp - job.started_at))) : job.elapsed_ms;
+    const elapsed = action === 'pause'&&job.status==='running' ? Math.max(0, Math.min(job.duration_ms, job.elapsed_ms + Math.max(0, timestamp - job.started_at))) : job.elapsed_ms;
     const result = await db.batch([
       statement('UPDATE jobs SET status=?,started_at=?,elapsed_ms=?,token=?,last_error=NULL,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status=? AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND revision=?)', action === 'start' ? 'running' : 'paused', action === 'start' ? timestamp : 0, elapsed, fence, timestamp, ownerId, id, stage, job.token, job.status, ownerId, id, row.revision),
       statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, ownerId, id, ownerId, id, stage, fence)
@@ -544,5 +596,5 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     }
   }
 
-  return { fetch, processDue };
+  return { fetch, processDue,async drainBackground(){while(backgroundTasks.size)await Promise.allSettled([...backgroundTasks]);} };
 }

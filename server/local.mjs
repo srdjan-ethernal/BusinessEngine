@@ -28,10 +28,18 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;
     ticking = true;
-    try { await api.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
+    try { await api.processDue(undefined,{dispatchLive:true}); } catch (error) { console.error('Background stage failed:', error.message); }
     finally { ticking = false; }
   }, backgroundInterval);
   ticker.unref();
+  async function stopBackground(){
+    stopping=true;clearInterval(ticker);
+    // Let an already-entered scheduler finish dispatching before aborting the
+    // engine. Otherwise it could launch work just after close() saw no tasks.
+    while(ticking)await new Promise(resolveTick=>setTimeout(resolveTick,10));
+    await engine.close?.();
+    await api.drainBackground();
+  }
 
   const server = createServer(async (incoming, outgoing) => {
     try {
@@ -96,14 +104,13 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   });
   try {
     await new Promise((resolveReady, reject) => {server.once('error', reject); server.listen(port, host, resolveReady);});
-  } catch (error) {clearInterval(ticker);await engine.close?.();db.close();throw error;}
+  } catch (error) {await stopBackground();db.close();throw error;}
   return {
     server, db, api, url:`http://127.0.0.1:${server.address().port}`,
     async close() {
       stopping = true; clearInterval(ticker);
-      await engine.close?.();
       await new Promise(resolveClose => server.close(resolveClose));
-      while (ticking) await new Promise(resolveTick => setTimeout(resolveTick, 10));
+      await stopBackground();
       db.close();
     }
   };

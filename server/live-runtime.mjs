@@ -49,6 +49,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   const keyReady=Boolean(client?.ready);
   const ready=!live||supported&&modelsValid&&keyReady&&(provider!=='gemini'||searchProvider==='tavily'&&searchClient.ready);
   const active=new Map();
+  let closed=false;
   const statement=(sql,...values)=>db.prepare(sql).bind(...values);
   const one=(sql,...values)=>statement(sql,...values).first();
   const all=async(sql,...values)=>(await statement(sql,...values).all()).results||[];
@@ -89,6 +90,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       Object.assign(phase,{live:false,provider:storedProvider||'simulation',agentCount:savedCount,assessments:savedCount*(result?.ideas?.length||100),workTotal:pmfWorkTotal(savedCount),documentVersion:0,rosterChanged:false});return record;
     }
     const run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND brief_hash=? AND status!='superseded' ORDER BY created_at DESC LIMIT 1",ownerId,record.id,briefHash(record.params));
+    if(phase.autoResume&&(!live||!run&&phase.status==='paused'))phase.autoResume={...phase.autoResume,enabled:false,nextAttemptAt:null};
     if(live||run||['openai','gemini'].includes(storedProvider)){
       const saved=run?JSON.parse(run.config_json):null,savedStats=run?JSON.parse(run.progress_json):{};
       // Snapshots predating roster IDs used the original 24-role team. Only
@@ -103,6 +105,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   }
 
   async function generateStage(record,stage,generatedAt,context={}){
+    if(closed)throw abort();
     if(!live||stage!==1||context.imported)return simulation.generateStage(record,stage,generatedAt);
     validateStart(stage);
     const {ownerId,businessId=record.id,jobToken}=context;
@@ -120,17 +123,21 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     const acquired=await statement("UPDATE pmf_runs SET status='running',job_token=?,lease_token=?,lease_expires=?,request_limit=?,token_limit=?,updated_at=? WHERE id=? AND (lease_expires<=? OR lease_token='') AND EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=1 AND token=? AND status='running')",jobToken,lease,timestamp+leaseMs,requestLimit,tokenLimit,timestamp,run.id,timestamp,ownerId,businessId,jobToken).run();
     if(!acquired.meta?.changes){const error=new Error('Another worker is processing this research run.');error.code='lease_busy';throw error;}
     const controller=new AbortController();
+    if(closed)controller.abort(abort());
     const entry={ownerId,businessId,jobToken,hash,controller};active.set(run.id,entry);
     const args=()=>[run.id,lease,now()];
     async function check(){
+      if(closed)controller.abort(abort());
       if(controller.signal.aborted)throw controller.signal.reason||abort();
       if(!await one(`SELECT id FROM pmf_runs WHERE ${guard}`,...args())){controller.abort(abort());throw controller.signal.reason;}
+      if(closed||controller.signal.aborted)throw controller.signal.reason||abort();
     }
     const heartbeat=setInterval(async()=>{
       try{const changed=await statement(`UPDATE pmf_runs SET lease_expires=?,updated_at=? WHERE ${guard}`,now()+leaseMs,now(),...args()).run();if(!changed.meta?.changes)controller.abort(abort());}
       catch{controller.abort(abort());}
     },heartbeatMs);heartbeat.unref?.();
     try{
+      await check();
       const output=await pmf.run(record,{
         signal:controller.signal,generatedAt,documentVersion:runDocumentVersion,
         async loadDossier(ideaId){await check();return dossierStore.load({runId:run.id,ownerId,businessId,ideaId});},
@@ -193,6 +200,6 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   }
 
   return {generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,isBackgroundStage:stage=>live&&stage===1,
-    async close(){for(const entry of active.values())entry.controller.abort(abort());}
+    async close(){closed=true;for(const entry of active.values())entry.controller.abort(abort());}
   };
 }

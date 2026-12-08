@@ -34,6 +34,8 @@ Each new real PMF run automatically prepares a detailed analysis for every one o
 
 Writing 100 separate documents can take hours or longer. Document chapters and completed PDF artifacts are durable checkpoints. Opening the browser again, pausing or restarting the server does not repeat successfully saved work. Existing explicit request/token limits are preserved on update and may need to be raised for the larger workflow; hitting a limit pauses rather than discards work.
 
+The server automatically tries **Resume real research** every two hours after a real run pauses because of an error, including existing failed real runs after an update. The next attempt is shown in the browser, while the manual resume button remains available. This works with the browser closed while the server is running. An overdue attempt runs once after server downtime, without replaying missed intervals. **Pause research** or **Pause automatic retries** stops the cadence until you resume manually. Completed runs, drafts and simulated stages are not started automatically. Saved work and request/token limits are retained; retries never raise limits, restart research or switch providers/models. Quota, key, model-access and budget issues may still require account or server changes.
+
 ## Limits and recovery
 
 Defaults are 1,000 external requests, 12,000,000 accounted/reserved model tokens per PMF run, and one concurrent task. Eight global research tasks and 100 proposal-specific research tasks each use Tavily search followed by Gemini structured extraction. The complete workflow has 749 logical tasks and 857 external requests before retries. Each successful search has a durable checkpoint, so extraction failures do not repeat it.

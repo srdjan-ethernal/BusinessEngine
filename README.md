@@ -49,6 +49,8 @@ The server binds only to loopback and uses one local development identity. It is
 
 The local process checks due jobs once per second, so stages continue while the browser is closed **as long as the server is running**. Simulation jobs recover from elapsed time; real PMF jobs recover from saved research, plan summaries, detailed-document chapters, PDFs and assessment checkpoints. Pausing aborts pending requests where possible. A request already accepted by the provider can still be billed; uncertain interrupted requests may need to be repeated.
 
+Real PMF research paused by an error is automatically retried every two hours from its saved work. This also applies to existing failed real runs after updating the server. The browser shows the next server attempt and keeps **Resume real research** available for an immediate manual attempt. **Pause research** or **Pause automatic retries** stops this cadence until you resume manually. Completed runs, drafts and simulations are not automatically started. A server restart retains the schedule; an overdue run is attempted once after startup, without replaying missed attempts. Automatic retries preserve request/token limits and never restart the analysis, raise a budget or switch providers/models.
+
 ## Persistence and stage behavior
 
 Server mode stores business briefs, stage jobs, ranked ideas, detailed analysis JSON/PDF artifacts and each agent's score, reasoning, evidence and suggested next step. Selecting an average score opens those saved evaluations. Marketing retains its separate combined ranking: 40% agent average and 60% simulated market metrics.
