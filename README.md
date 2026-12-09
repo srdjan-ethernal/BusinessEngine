@@ -1,5 +1,7 @@
 # BusinessEngine
 
+**AI logs** records external research requests, responses, usage, validation and failures in the database. Open it from the main navigation or a project's PMF page. See [AI communication logging](deploy/AI-LOGS.md) for filtering, payload limits and server updates.
+
 BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.
 
 Industry accepts free text. New projects start with **Europe** as the target market; existing project markets stay unchanged. Two additional brief settings control the proposals:

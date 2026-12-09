@@ -86,8 +86,22 @@
     return result;
   }
 
+  async function aiLogs(filters={}) {
+    const allowed=['businessId','runId','provider','event','callId','taskKey','cursor','limit'];
+    const query=allowed.filter(key=>filters[key]!==undefined&&filters[key]!==null&&filters[key]!=='').map(key=>encodeURIComponent(key)+'='+encodeURIComponent(String(filters[key]))).join('&');
+    const result=await request('/ai-logs'+(query?'?'+query:''));
+    if(!Array.isArray(result?.logs))throw new Error('The saved communication log could not be read.');
+    return result;
+  }
+  async function aiLog(id) {
+    if(typeof id!=='string'||!id)throw new Error('Choose a saved communication event.');
+    const result=await request('/ai-logs/'+encodeURIComponent(id));
+    if(result?.log?.id!==id)throw new Error('The saved communication event could not be read.');
+    return result;
+  }
+
   window.BusinessServer = {
-    configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport,
+    configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport, aiLogs, aiLog,
     save(record) {
       return record.revision === undefined
         ? request('/businesses', {method: 'POST', body: {record}})

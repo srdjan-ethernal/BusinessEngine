@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 
-const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers','0003_munito_dossiers'].map(tag=>({
+const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers','0003_munito_dossiers','0004_ai_communication_logs'].map(tag=>({
   tag,
   sql:readFileSync(new URL(`../drizzle/${tag}.sql`,import.meta.url),'utf8')
 }));
@@ -46,7 +46,7 @@ test('historical prepared migrations create the complete Node schema and preserv
     applyPreparedMigrations(migrated);
     const expected=schemaSnapshot(canonical);
     assert.deepEqual(schemaSnapshot(migrated),expected,'Every migration statement must execute through a prepared breakpoint segment');
-    for(const name of ['pmf_runs','pmf_checkpoints','pmf_requests','stage_metadata','plan_dossiers']){
+    for(const name of ['pmf_runs','pmf_checkpoints','pmf_requests','stage_metadata','plan_dossiers','ai_communication_logs']){
       assert.ok(expected.tables.some(table=>table.name===name),`Missing live-PMF table: ${name}`);
     }
     assert.ok(expected.objects.some(object=>object.name==='pmf_active_business'&&object.type==='index'),'The active-business partial unique index must exist');

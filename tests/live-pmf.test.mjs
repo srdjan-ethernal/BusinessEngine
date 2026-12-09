@@ -144,3 +144,19 @@ test('only confirmed truncation of the same task raises its next response allowa
     await assert.rejects(f.provider.run(record,{...f.context,previousFailure:prior}),/Stop after inspecting/);assert.equal(allowance,expected);assert.equal(f.reservations.length,1);
   }
 });
+
+test('a communication log failure before task execution prevents an external request',async()=>{
+  const f=fixture({concurrency:1});
+  await assert.rejects(f.provider.run(record,{...f.context,recordEvent:async()=>{throw Object.assign(new Error('Logging unavailable'),{code:'communication_log'});}}),error=>error.code==='communication_log');
+  assert.equal(f.calls.length,0);assert.equal(f.reservations.length,0);
+});
+
+test('a valid model answer is checkpointed before a deferred logging failure, so resume does not bill it twice',async()=>{
+  let first=true;const events=[];
+  const f=fixture({concurrency:1,fault:({result})=>{if(first){first=false;result.communicationLogFailed=true;}}});
+  const context={...f.context,recordEvent:async event=>events.push(event)};
+  await assert.rejects(f.provider.run(record,context),error=>error.code==='communication_log');
+  assert.equal(f.calls.length,1);assert.ok(f.checkpoints.has('research:0'));assert.equal(f.checkpoints.get('research:0').communicationLogFailed,undefined);
+  assert.ok(events.some(event=>event.event==='checkpoint_saved'));assert.ok(events.some(event=>event.event==='task_failed'));
+  const result=await f.provider.run(record,context);assert.equal(result.ideas.length,100);assert.equal(f.calls.length,249);assert.ok(events.some(event=>event.event==='checkpoint_reused'&&event.taskKey==='research:0'));
+});

@@ -4,6 +4,7 @@ import {agentDefinitions} from './engine.mjs';
 import {ideationSettings,publicIdeationKeywords,publicPlanSearchTerms} from './project-parameters.mjs';
 import {DOSSIER_VERSION,DOSSIER_PAGE_COUNT,DOSSIER_SECTIONS,DOSSIER_PARTS,dossierPartSchema,validateDossierPart,canonicalFinancialModel,dossierReviewExtract} from './dossier-spec.mjs';
 import {renderDossierPdf,validateDossierSectionLayout,validateDossierCoverLayout} from './dossier-pdf.mjs';
+import {publicResearchError} from './research-errors.mjs';
 
 export const PMF_RESEARCH_AREAS = ['Demand and market size','Customers and unmet problems','Competitors and alternatives','Pricing and unit costs','Technology and implementation','Regulation and compliance','Funding and capital requirements','Acquisition and go-to-market'];
 export const PMF_AGENT_COUNT = agentDefinitions.length;
@@ -103,27 +104,41 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
         usage.completedRequests++;
       };
       async function task(key,{kind,chosenModel,schema,input,maxOutputTokens,webSearch=false,searchQuery,validate}) {
+        const started=Date.now();
+        const emit=event=>context.recordEvent?.({...event,taskKey:key,provider:event.provider||provider,model:event.model||chosenModel});
         try {
         throwIfAborted(signal);
+        await emit({event:'task_started',details:{kind,webSearch}});
         let result=await context.load?.(key);
         if(result!=null) {
           if(result.version!==1||!result.data||typeof result.model!=='string'||!Number.isFinite(Date.parse(result.generatedAt)))fail('A saved research checkpoint has an unsupported format.');
           if((result.provider||'openai')!==provider)throw new OpenAIRequestError('Saved research uses a different provider. Restart Product Market Fit before continuing.','model_configuration');
           validateSchema(result.data,schema); validate?.(result);
+          await emit({event:'checkpoint_reused',details:{kind,checkpointKey:key,generatedAt:result.generatedAt}});
         } else {
           // A provider-confirmed truncation is retried only on an authorized
           // resume. Keep its saved search and the existing request/token budget.
           const prior=context.previousFailure;
           const responseAllowance=prior?.taskKey===key&&prior.reason==='output_limit'?Math.min(32000,maxOutputTokens*Math.min(4,2**Math.min(2,Math.max(1,Number(prior.attempts)||1)))):maxOutputTokens;
-          result=await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens:responseAllowance,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,
+          result=await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens:responseAllowance,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,...(context.recordEvent?{onEvent:emit}:{}),
             ...(externalSearch&&webSearch?{searchQuery,searchCheckpoint:{load:()=>context.load(key+':search'),save:value=>context.save(key+':search',value)}}:{})});
           validateSchema(result.data,schema);validate?.(result);
+          const communicationLogFailed=result.communicationLogFailed===true;
           result={version:1,...result,provider,generatedAt:new Date().toISOString()};
+          delete result.communicationLogFailed;
           throwIfAborted(signal);
           await context.save?.(key,result);
+          await emit({event:'checkpoint_saved',details:{kind,checkpointKey:key,generatedAt:result.generatedAt}});
+          if(communicationLogFailed)throw new OpenAIRequestError('The AI communication log could not be saved. Completed work is preserved.','communication_log');
         }
-        account(result);completed.add(key);return result;
-        } catch(error) {if(error instanceof Error&&Object.isExtensible(error))error.researchTaskKey=key;throw error;}
+        account(result);completed.add(key);
+        await emit({event:'task_completed',durationMs:Math.max(0,Date.now()-started),details:{kind,completedTasks:completed.size}});
+        return result;
+        } catch(error) {
+          if(error instanceof Error&&Object.isExtensible(error))error.researchTaskKey=key;
+          try{await emit({event:'task_failed',durationMs:Math.max(0,Date.now()-started),details:{kind,errorCode:error?.name==='AbortError'?'cancelled':error?.code||'unknown',errorReason:error?.reason||null,errorMessage:publicResearchError(error,{provider})}});}catch{}
+          throw error;
+        }
       }
       const research = await pool(PMF_RESEARCH_AREAS,concurrency,async(area,index)=>{
         const result=await task('research:'+index,{kind:'research',chosenModel:models.research,schema:researchSchema,webSearch:true,searchQuery:[`${brief.industry} ${brief.region} ${area} ${new Date(generatedAt).getUTCFullYear()}`,publicIdeationKeywords(brief)].filter(Boolean).join(' '),maxOutputTokens:4000,

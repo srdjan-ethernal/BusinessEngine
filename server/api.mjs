@@ -56,6 +56,36 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   // published by the completed first stage. Reset/restart removes that marker.
   const visibleDossiers=`FROM plan_dossiers d JOIN pmf_runs r ON r.id=d.run_id AND r.owner_id=d.owner_id AND r.business_id=d.business_id AND r.status='complete' JOIN stage_metadata m ON m.owner_id=d.owner_id AND m.business_id=d.business_id AND m.stage=1 AND json_extract(m.metadata_json,'$.dossierRunId')=d.run_id JOIN jobs j ON j.owner_id=d.owner_id AND j.business_id=d.business_id AND j.stage=1 AND j.status='complete' JOIN stage_outputs o ON o.owner_id=d.owner_id AND o.business_id=d.business_id AND o.stage=1 AND o.provider=d.provider WHERE d.owner_id=? AND EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=d.idea_id)`;
   const dossierMetadata=row=>({pageCount:row.page_count,generatedAt:row.generated_at,provider:row.provider,model:row.model});
+  const aiLogColumns='l.sequence,l.id,l.business_id,l.run_id,l.call_id,l.task_key,l.provider,l.model,l.event,l.created_at,l.duration_ms,l.http_status,l.reservation_id,l.input_tokens,l.output_tokens,l.total_tokens,l.endpoint,l.details_json,l.payload_truncated';
+  const aiLogSummary=row=>({id:row.id,sequence:row.sequence,businessId:row.business_id,businessName:typeof row.business_name==='string'?row.business_name:row.business_id,runId:row.run_id,callId:row.call_id,taskKey:row.task_key,provider:row.provider,model:row.model,event:row.event,createdAt:row.created_at,durationMs:row.duration_ms,httpStatus:row.http_status,reservationId:row.reservation_id,inputTokens:row.input_tokens,outputTokens:row.output_tokens,totalTokens:row.total_tokens,endpoint:row.endpoint,details:JSON.parse(row.details_json),payloadTruncated:row.payload_truncated===1});
+  async function aiLogs(ownerId,url){
+    const allowed=new Set(['businessId','runId','provider','event','callId','taskKey','limit','cursor']);
+    for(const key of url.searchParams.keys())if(!allowed.has(key)||url.searchParams.getAll(key).length!==1)fail(400,'Invalid AI log filter.');
+    const filters={};
+    for(const key of allowed){const value=url.searchParams.get(key);if(value!==null&&value!=='')filters[key]=value;}
+    for(const key of ['businessId','runId','callId'])if(filters[key]&&!validId(filters[key]))fail(400,'Invalid AI log filter.');
+    if(filters.provider&&!['openai','gemini','munito','tavily'].includes(filters.provider))fail(400,'Invalid AI log provider.');
+    if(filters.event&&!/^[a-z][a-z0-9_]{0,63}$/.test(filters.event))fail(400,'Invalid AI log event.');
+    if(filters.taskKey&&!/^[A-Za-z0-9_:.-]{1,200}$/.test(filters.taskKey))fail(400,'Invalid AI log task.');
+    const limit=filters.limit===undefined?50:Number(filters.limit);
+    if(!Number.isInteger(limit)||limit<1||limit>100||filters.limit&&!/^[1-9][0-9]{0,2}$/.test(filters.limit))fail(400,'AI log limit must be 1 to 100.');
+    let cursor;
+    if(filters.cursor){const match=/^(\d{1,16})~([1-9]\d{0,15})$/.exec(filters.cursor);if(!match||!match.slice(1).every(value=>Number.isSafeInteger(Number(value))))fail(400,'Invalid AI log cursor.');cursor=match.slice(1).map(Number);}
+    if(filters.businessId)await findBusiness(ownerId,filters.businessId);
+    if(filters.runId&&!await first('SELECT id FROM pmf_runs WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'Research run not found.');
+    const conditions=['l.owner_id=?'],values=[ownerId];
+    for(const [key,column] of [['businessId','business_id'],['runId','run_id'],['provider','provider'],['event','event'],['callId','call_id'],['taskKey','task_key']])if(filters[key]){conditions.push(`l.${column}=?`);values.push(filters[key]);}
+    if(cursor){conditions.push('(l.created_at,l.sequence)<(?,?)');values.push(...cursor);}
+    const selected=await rows(`SELECT ${aiLogColumns},json_extract(b.record_json,'$.params.name') AS business_name FROM ai_communication_logs l JOIN businesses b ON b.owner_id=l.owner_id AND b.id=l.business_id WHERE ${conditions.join(' AND ')} ORDER BY l.created_at DESC,l.sequence DESC LIMIT ?`,...values,limit+1);
+    const hasMore=selected.length>limit,page=selected.slice(0,limit),last=page.at(-1);
+    return json({logs:page.map(aiLogSummary),nextCursor:hasMore?`${last.created_at}~${last.sequence}`:null});
+  }
+  async function aiLogDetail(ownerId,id){
+    if(!validId(id))fail(400,'Invalid AI log ID.');
+    const row=await first(`SELECT ${aiLogColumns},l.payload_json,json_extract(b.record_json,'$.params.name') AS business_name FROM ai_communication_logs l JOIN businesses b ON b.owner_id=l.owner_id AND b.id=l.business_id WHERE l.id=? AND l.owner_id=?`,id,ownerId);
+    if(!row)fail(404,'AI communication log not found.');
+    return json({log:{...aiLogSummary(row),payload:JSON.parse(row.payload_json)}});
+  }
   const dossierDescriptor=(row,id)=>({status:'ready',...dossierMetadata(row),reportUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/report`,pdfUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/pdf`});
   async function validateStart(stage) {
     if(typeof engine?.validateStart !== 'function')return;
@@ -545,6 +575,9 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       }
       const path = url.pathname.replace(/\/$/, '');
       if (method === 'GET' && path === '/api/config') return json({ mode: 'server', provider: capabilities().pmf.provider, durations,capabilities:capabilities() });
+      if(method==='GET'&&path==='/api/ai-logs')return await aiLogs(ownerId,url);
+      const aiLog=path.match(/^\/api\/ai-logs\/([^/]+)$/);
+      if(method==='GET'&&aiLog){let logId;try{logId=decodeURIComponent(aiLog[1]);}catch{fail(400,'Invalid AI log ID.');}return await aiLogDetail(ownerId,logId);}
       if (method === 'GET' && path === '/api/workspace') { await processDue(ownerId,{allowLive:false}); return json(await workspace(ownerId)); }
       if (method === 'POST' && path === '/api/import') return await importWorkspace(ownerId, await body(request));
       if (method === 'POST' && path === '/api/businesses') return await create(ownerId, await body(request));

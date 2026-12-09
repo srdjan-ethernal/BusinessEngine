@@ -1,3 +1,4 @@
+import {createCommunicationEvents,readCommunicationJson,captureErrorResponse,communicationLogError} from './communication-events.mjs';
 // Server-only Responses API adapter. No key, prompt, or provider error body is logged.
 const ENDPOINT = 'https://api.openai.com/v1/responses';
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -62,22 +63,8 @@ function delay(ms, signal) {
   });
 }
 
-async function readJson(response) {
-  const reader = response.body?.getReader();
-  if (!reader) throw new OpenAIRequestError('The model service returned an empty response.', 'invalid_response');
-  const chunks = []; let length = 0;
-  try {
-    while (true) {
-      const item = await reader.read(); if (item.done) break;
-      length += item.value.byteLength;
-      if (length > MAX_RESPONSE_BYTES) { await reader.cancel(); throw new OpenAIRequestError('The model response exceeded its size limit.', 'invalid_response'); }
-      chunks.push(item.value);
-    }
-  } finally { reader.releaseLock(); }
-  const bytes = new Uint8Array(length); let offset = 0;
-  for (const chunk of chunks) {bytes.set(chunk,offset);offset += chunk.byteLength;}
-  try {return JSON.parse(new TextDecoder().decode(bytes));}
-  catch {throw new OpenAIRequestError('The model service returned invalid JSON.', 'invalid_response');}
+async function readJson(response,events){
+  return readCommunicationJson(response,{events,limit:MAX_RESPONSE_BYTES,makeError:reason=>new OpenAIRequestError(reason==='empty'?'The model service returned an empty response.':reason==='size'?'The model response exceeded its size limit.':'The model service returned invalid JSON.','invalid_response')});
 }
 
 function extract(response, schema, requireSearch, model) {
@@ -108,7 +95,7 @@ export function createOpenAIClient({apiKey, fetchImpl = globalThis.fetch, timeou
   const ready = typeof apiKey === 'string' && apiKey.trim().length > 0;
   return {
     ready,
-    async request({model:chosenModel=model,input,schema,name='business_output',webSearch=false,maxOutputTokens=6000,signal,beforeRequest,onUsage,kind='generation'}) {
+    async request({model:chosenModel=model,input,schema,name='business_output',webSearch=false,maxOutputTokens=6000,signal,beforeRequest,onUsage,onEvent,kind='generation'}) {
       if (!ready) throw new OpenAIRequestError('Configure OPENAI_API_KEY on the server to run real research.', 'configuration');
       if (!schema || !input) throw new Error('A structured schema and input are required');
       const body = {model:chosenModel,input,store:false,max_output_tokens:maxOutputTokens,reasoning:{effort:'low'},text:{format:{type:'json_schema',name,strict:true,schema}}};
@@ -119,43 +106,51 @@ export function createOpenAIClient({apiKey, fetchImpl = globalThis.fetch, timeou
         throwIfAborted(signal);
         const reservationId=await beforeRequest?.({model:chosenModel,kind,maxOutputTokens,estimatedInputTokens:Math.ceil(new TextEncoder().encode(encoded).byteLength / 3),attempt,webSearch});
         throwIfAborted(signal);
+        const events=createCommunicationEvents(onEvent,{provider:'openai',model:chosenModel,kind,endpoint:ENDPOINT,attempt,reservationId});
+        await events.start(body,signal);throwIfAborted(signal);
         const controller = new AbortController();
         const stop = () => controller.abort(signal.reason || abortError());
         signal?.addEventListener('abort',stop,{once:true});
         if (signal?.aborted) stop();
         const timer = setTimeout(() => controller.abort(new DOMException('Model request timed out','TimeoutError')),timeoutMs);
-        let response, parsed, accounting = false;
+        let response, parsed, accounting = false,failedLogged=false;
         try {
           response = await fetchImpl(ENDPOINT,{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:encoded,signal:controller.signal,redirect:'error'});
           if (!response.ok) {
-            try {await response.body?.cancel();} catch {}
+            await captureErrorResponse(response,events);
             const retryable = response.status === 429 || response.status >= 500;
+            const failure=new OpenAIRequestError(response.status === 401 ? 'The model API key was rejected. Update it on the server.' : response.status === 429 ? 'The model service rate limit or account quota was reached. Resume later.' : 'The model service could not complete this request.',response.status === 429 ? 'rate_limit' : 'http',response.status);
+            await events.failed(failure,{retryPlanned:retryable&&attempt<attempts});failedLogged=true;
+            if(events.finish())throw communicationLogError();
             if (retryable && attempt < attempts) {
               const seconds = Number(response.headers.get('retry-after'));
               clearTimeout(timer);signal?.removeEventListener('abort',stop);
               await delay(Number.isFinite(seconds) && seconds > 0 ? Math.min(20000,seconds*1000) : retryDelayMs*attempt,signal);
               continue;
             }
-            throw new OpenAIRequestError(response.status === 401 ? 'The model API key was rejected. Update it on the server.' : response.status === 429 ? 'The model service rate limit or account quota was reached. Resume later.' : 'The model service could not complete this request.',response.status === 429 ? 'rate_limit' : 'http',response.status);
+            throw failure;
           }
-          parsed = await readJson(response);
+          parsed = await readJson(response,events);
           // Account for billed usage even when content validation subsequently fails.
           const usage={...tokenUsage(parsed.usage),webSearchCalls:(parsed.output||[]).filter(item=>item.type==='web_search_call').length,responseId:parsed.id||null,model:parsed.model||chosenModel,reservationId};
           accounting = true;
           // Missing/invalid usage must retain the durable conservative reservation.
           if(usage.usageKnown)await onUsage?.(usage);
-          accounting = false;
-          return extract(parsed,schema,webSearch,chosenModel);
+          accounting = false;await events.usage(usage);
+          const result=extract(parsed,schema,webSearch,chosenModel);await events.validated({sourceCount:result.sources.length});
+          return {...result,...(events.finish()?{communicationLogFailed:true}:{})};
         } catch (error) {
-          throwIfAborted(signal);
-          if (accounting) throw error;
-          if (error instanceof OpenAIRequestError) throw error;
-          if (controller.signal.aborted) throw new OpenAIRequestError('The model request timed out. Resume this step to retry.', 'timeout');
-          if (attempt < attempts && error instanceof TypeError) {
+          let failure=error;
+          const retryable=!signal?.aborted&&!accounting&&!controller.signal.aborted&&error instanceof TypeError&&attempt<attempts;
+          if(signal?.aborted)failure=signal.reason||abortError();
+          else if(!accounting&&!(error instanceof OpenAIRequestError)&&error?.code!=='communication_log')failure=controller.signal.aborted?new OpenAIRequestError('The model request timed out. Resume this step to retry.','timeout'):new OpenAIRequestError('The model service is unreachable. Resume this step when the connection is restored.','network');
+          if(!failedLogged)await events.failed(failure,{retryPlanned:retryable});
+          if(retryable){
+            if(events.finish())throw communicationLogError();
             clearTimeout(timer);signal?.removeEventListener('abort',stop);
             await delay(retryDelayMs*attempt,signal);continue;
           }
-          throw new OpenAIRequestError('The model service is unreachable. Resume this step when the connection is restored.', 'network');
+          throw failure;
         } finally {clearTimeout(timer);signal?.removeEventListener('abort',stop);}
       }
       throw new OpenAIRequestError('The model request could not finish.', 'network');

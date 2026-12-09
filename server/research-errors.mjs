@@ -2,7 +2,7 @@
 // bodies, prompts, credentials and arbitrary exception text never reach the UI.
 const names={openai:'OpenAI',gemini:'Gemini',munito:'Munito',simulation:'The model provider'};
 const areas=['Demand and market size','Customers and unmet problems','Competitors and alternatives','Pricing and unit costs','Technology and implementation','Regulation and compliance','Funding and capital requirements','Acquisition and go-to-market'];
-const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network']);
+const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network','communication_log']);
 const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema']);
 function taskLabel(key){
   if(key==='concepts')return 'Creating 100 business concepts';
@@ -16,6 +16,7 @@ function taskLabel(key){
 export function publicResearchError(error,{provider='openai',configurationMessage}={}){
   const name=error?.provider==='tavily'?'Tavily':names[provider]||'The model provider';
   if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
+  if(error?.code==='communication_log')return 'The AI communication log could not be saved. Check the server database before resuming; completed work is preserved.';
   if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';
   if(error?.provider==='tavily'){
     if(error.code==='rate_limit')return 'Tavily search quota or rate limit was reached. Resume later.';

@@ -1,3 +1,4 @@
+import {createCommunicationEvents,readCommunicationJson,captureErrorResponse,recordCommunicationEvent,communicationLogError} from './communication-events.mjs';
 // Server-only Gemini generation. Public evidence comes from a separate Tavily
 // client; generation never enables built-in search or follows source URLs.
 import {createHash} from 'node:crypto';
@@ -51,12 +52,8 @@ function outputSchema(schema){
   if(schema.type==='string'&&(schema.minLength!==undefined||schema.maxLength!==undefined))result.description=[schema.description,`Text length: ${schema.minLength??0} to ${schema.maxLength??'unbounded'} characters.`].filter(Boolean).join(' ');
   return result;
 }
-async function readJson(response){
-  const reader=response.body?.getReader();if(!reader)fail('The Gemini service returned an empty response.','invalid_response');
-  const chunks=[];let size=0;
-  try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>8*1024*1024){await reader.cancel();fail('The Gemini response exceeded its size limit.','invalid_response');}chunks.push(part.value);}}finally{reader.releaseLock();}
-  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-  try{return JSON.parse(new TextDecoder().decode(bytes));}catch{fail('The Gemini service returned invalid JSON.','invalid_response');}
+async function readJson(response,events){
+  return readCommunicationJson(response,{events,limit:8388608,makeError:reason=>new GeminiRequestError(reason==='empty'?'The Gemini service returned an empty response.':reason==='size'?'The Gemini response exceeded its size limit.':'The Gemini service returned invalid JSON.','invalid_response')});
 }
 function answerText(response){
   if(response?.error)fail('The Gemini service could not complete this request.','http');
@@ -100,33 +97,36 @@ export function createGeminiClient({apiKey,model=DEFAULT_GEMINI_MODEL,fetchImpl=
   if(typeof fetchImpl!=='function')throw new Error('A fetch implementation is required');
   apiKey=normalizeGeminiKey(apiKey);
   const ready=Boolean(apiKey);
-  async function generate({chosenModel,body,signal,beforeRequest,onUsage,kind,maxOutputTokens}){
+  async function generate({chosenModel,body,signal,beforeRequest,onUsage,onEvent,kind,maxOutputTokens}){
     throwIfAborted(signal);const encoded=JSON.stringify(body);
     const reservationId=await beforeRequest?.({model:chosenModel,kind,maxOutputTokens,estimatedInputTokens:Math.ceil(new TextEncoder().encode(encoded).byteLength/3),attempt:1,webSearch:false});
     throwIfAborted(signal);
+    const events=createCommunicationEvents(onEvent,{provider:'gemini',model:chosenModel,kind,endpoint:API+encodeURIComponent(chosenModel)+':generateContent',attempt:1,reservationId});
+    await events.start(body,signal);throwIfAborted(signal);
     const controller=new AbortController(),stop=()=>controller.abort(signal.reason||new DOMException('The operation was aborted.','AbortError'));
     signal?.addEventListener('abort',stop,{once:true});if(signal?.aborted)stop();
     const timer=setTimeout(()=>controller.abort(new DOMException('Gemini request timed out.','TimeoutError')),timeoutMs);let accounting=false;
     try{
       const response=await fetchImpl(API+encodeURIComponent(chosenModel)+':generateContent',{method:'POST',headers:{'x-goog-api-key':apiKey,'Content-Type':'application/json'},body:encoded,redirect:'error',signal:controller.signal});
       if(!response.ok){
-        try{await response.body?.cancel();}catch{}
+        await captureErrorResponse(response,events);
         if(response.status===429)fail('The Gemini quota or rate limit was reached. Completed work is saved; resume later.','rate_limit',429);
         if(response.status===404||response.status===400)fail('The configured Gemini model or output settings are unavailable. Check server settings.','model_configuration',response.status);
         fail(response.status===401||response.status===403?'The Gemini API key was rejected or lacks access. Update it on the server.':'The Gemini service could not complete this request.','http',response.status);
       }
-      const parsed=await readJson(response);clearTimeout(timer);
+      const parsed=await readJson(response,events);clearTimeout(timer);
       if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))fail('The Gemini service returned an invalid response object.','invalid_response');
       const usage={...usageMetadata(parsed.usageMetadata),webSearchCalls:0,responseId:parsed.responseId||null,model:parsed.modelVersion||chosenModel,reservationId};
-      accounting=true;if(usage.usageKnown)await onUsage?.(usage);accounting=false;throwIfAborted(signal);return parsed;
+      accounting=true;if(usage.usageKnown)await onUsage?.(usage);accounting=false;await events.usage(usage);throwIfAborted(signal);return {parsed,events};
     }catch(error){
-      throwIfAborted(signal);if(accounting||error instanceof GeminiRequestError||error instanceof OpenAIRequestError)throw error;
-      if(controller.signal.aborted)fail('The Gemini request timed out. Resume this step to retry.','timeout');
-      fail('The Gemini service is unreachable. Resume when the connection is restored.','network');
+      let failure=error;
+      if(signal?.aborted)failure=signal.reason||new DOMException('The operation was aborted.','AbortError');
+      else if(!accounting&&!(error instanceof GeminiRequestError)&&!(error instanceof OpenAIRequestError)&&error?.code!=='communication_log')failure=controller.signal.aborted?new GeminiRequestError('The Gemini request timed out. Resume this step to retry.','timeout'):new GeminiRequestError('The Gemini service is unreachable. Resume when the connection is restored.','network');
+      await events.failed(failure);throw failure;
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',stop);}
   }
   return {ready,
-    async request({model:chosenModel=model,input,schema,webSearch=false,searchQuery,maxOutputTokens=6000,signal,beforeRequest,onUsage,kind='generation',searchCheckpoint}={}){
+    async request({model:chosenModel=model,input,schema,webSearch=false,searchQuery,maxOutputTokens=6000,signal,beforeRequest,onUsage,kind='generation',searchCheckpoint,onEvent}={}){
       throwIfAborted(signal);if(!ready)fail('Configure GEMINI_API_KEY on the server to run Gemini.','configuration');validModel(chosenModel);
       if(!schema||typeof schema!=='object')fail('A structured schema is required.','configuration');
       if(!Number.isInteger(maxOutputTokens)||maxOutputTokens<1||maxOutputTokens>65536)fail('Configure a valid Gemini output token limit.','configuration');
@@ -136,17 +136,22 @@ export function createGeminiClient({apiKey,model=DEFAULT_GEMINI_MODEL,fetchImpl=
         if(typeof searchQuery!=='string'||!searchQuery.trim()||searchQuery.length>400)fail('A deterministic web research query is required.','configuration');
         if(searchCheckpoint&&(typeof searchCheckpoint.load!=='function'||typeof searchCheckpoint.save!=='function'))fail('Both durable search checkpoint callbacks are required.','configuration');
         search=await searchCheckpoint?.load();throwIfAborted(signal);
-        if(search!=null)validateSearchCheckpoint(search,chosenModel,searchQuery);
+        if(search!=null){validateSearchCheckpoint(search,chosenModel,searchQuery);await recordCommunicationEvent(onEvent,{provider:'tavily',model:'tavily-basic',event:'search_checkpoint_reused',endpoint:'https://api.tavily.com/search',details:{kind:'web_search',sourceCount:search.sources.length,checkpointVersion:search.version}});}
         else{
-          const retrieved=await searchClient.search({query:searchQuery,signal,beforeRequest,onUsage});
+          const {communicationLogFailed,...retrieved}=await searchClient.search({query:searchQuery,signal,beforeRequest,onUsage,onEvent});
           search={...retrieved,version:3,requestedModel:chosenModel};
           validateSearchCheckpoint(search,chosenModel,searchQuery);throwIfAborted(signal);await searchCheckpoint?.save(search);
+          await recordCommunicationEvent(onEvent,{provider:'tavily',model:'tavily-basic',event:'search_checkpoint_saved',endpoint:'https://api.tavily.com/search',details:{kind:'web_search',sourceCount:search.sources.length,checkpointVersion:search.version}});
+          if(communicationLogFailed)throw communicationLogError();
         }
       }
       const finalContent=search?{systemInstruction:{parts:[{text:RESEARCH_EXTRACTION_INSTRUCTIONS}]},contents:[{role:'user',parts:[{text:JSON.stringify({originalInput:input,citationUriRegistry:search.sources,retrievedSnippets:search.content,executedQueries:search.queries})}]}]}:content;
-      const parsed=await generate({chosenModel,body:{...finalContent,generationConfig:{maxOutputTokens,thinkingConfig:{thinkingLevel:'low'},responseFormat:{text:{mimeType:'APPLICATION_JSON',schema:outputSchema(researchExtractionSchema(schema,search))}}}},signal,beforeRequest,onUsage,kind:search?kind+'_extraction':kind,maxOutputTokens});
-      return {data:structuredData(parsed,schema,search),sources:search?.sources||[],usage:combineUsage(search?.usage,{...usageMetadata(parsed.usageMetadata),webSearchCalls:0}),model:typeof parsed.modelVersion==='string'?parsed.modelVersion:chosenModel,responseId:typeof parsed.responseId==='string'?parsed.responseId:null,
+      const {parsed,events}=await generate({chosenModel,body:{...finalContent,generationConfig:{maxOutputTokens,thinkingConfig:{thinkingLevel:'low'},responseFormat:{text:{mimeType:'APPLICATION_JSON',schema:outputSchema(researchExtractionSchema(schema,search))}}}},signal,beforeRequest,onUsage,onEvent,kind:search?kind+'_extraction':kind,maxOutputTokens});
+      try{
+      const data=structuredData(parsed,schema,search);await events.validated({sourceCount:search?.sources.length||0});
+      return {data,...(events.finish()?{communicationLogFailed:true}:{}),sources:search?.sources||[],usage:combineUsage(search?.usage,{...usageMetadata(parsed.usageMetadata),webSearchCalls:0}),model:typeof parsed.modelVersion==='string'?parsed.modelVersion:chosenModel,responseId:typeof parsed.responseId==='string'?parsed.responseId:null,
         ...(search?{researchProvenance:{provider:'tavily',model:search.model,responseId:search.responseId,generatedAt:search.generatedAt,queries:search.queries}}:{})};
+      }catch(error){await events.failed(error);throw error;}
     }
   };
 }

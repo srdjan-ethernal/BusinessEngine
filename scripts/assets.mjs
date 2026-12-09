@@ -1,6 +1,6 @@
 export const assets = [
-  'index.html', 'styles.css', 'business.css', 'navigation.css', 'evaluations.css',
-  'agents.js', 'business-data.js', 'business.js', 'evaluations.js', 'app.js',
+  'index.html', 'styles.css', 'business.css', 'navigation.css', 'evaluations.css', 'ai-logs.css',
+  'agents.js', 'business-data.js', 'business.js', 'evaluations.js', 'ai-logs.js', 'app.js',
   'runtime-config.js', 'server-client.js', 'marketing.html', 'investment.html', 'project-pages.css'
 ];
 export const contentType = name => name.endsWith('.html') ? 'text/html; charset=utf-8'

@@ -27,6 +27,13 @@
       "breakpoints": true,
       "tag": "0003_munito_dossiers",
       "idx": 3
+    },
+    {
+      "when": 1796864400000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0004_ai_communication_logs",
+      "idx": 4
     }
   ],
   "dialect": "sqlite",

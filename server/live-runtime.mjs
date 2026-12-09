@@ -9,6 +9,7 @@ import {canonicalBrief} from './project-parameters.mjs';
 import {DOSSIER_VERSION,DOSSIER_PAGE_COUNT} from './dossier-spec.mjs';
 import {createDossierStore} from './dossier-store.mjs';
 import {publicResearchError,researchFailure} from './research-errors.mjs';
+import {createAiLogStore} from './ai-log-store.mjs';
 
 const abort = () => new DOMException('The research run was paused, replaced, or claimed by another worker.', 'AbortError');
 const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) && Number(value)>=min && Number(value)<=max ? Number(value) : fallback;
@@ -20,6 +21,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   if(![0,DOSSIER_VERSION].includes(documentVersion))throw new Error('Unsupported business document format');
   const roster=agents||agentDefinitions,agentIds=roster.map(agent=>agent.id),agentCount=agentIds.length,assessments=agentCount*100,workTotal=pmfWorkTotal(agentCount,documentVersion);
   const dossierStore=createDossierStore({db,now});
+  const communicationLogs=createAiLogStore({db,now,secrets:Object.entries(env).filter(([key,value])=>/(?:API_KEY|PASSWORD|SECRET)(?:$|_)|(?:^|_)TOKEN$/i.test(key)&&typeof value==='string'&&value.length).map(([,value])=>value)});
   const requested=env.BUSINESS_ENGINE_PMF_PROVIDER===undefined?'simulation':env.BUSINESS_ENGINE_PMF_PROVIDER;
   const provider=['openai','gemini','munito','simulation'].includes(requested)?requested:'unavailable';
   const live=provider!=='simulation',supported=['openai','gemini','munito'].includes(provider),externalSearch=['gemini','munito'].includes(provider);
@@ -142,6 +144,12 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       await check();
       const output=await pmf.run(record,{
         signal:controller.signal,generatedAt,documentVersion:runDocumentVersion,previousFailure:JSON.parse(run.progress_json).lastFailure||null,
+        async recordEvent(event){
+          if(event.event==='request_started')await check();
+          const recorded=await communicationLogs.record({...event,details:{...(event.kind?{kind:event.kind}:{}),...(event.attempt?{attempt:event.attempt}:{}),...event.details},ownerId,businessId,runId:run.id});
+          if(event.event==='request_started'){if(!recorded.recorded)throw abort();await check();}
+          return recorded;
+        },
         async loadDossier(ideaId){await check();return dossierStore.load({runId:run.id,ownerId,businessId,ideaId});},
         async saveDossier(dossier,pdf){await check();return dossierStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,dossier,pdf});},
         async load(key){await check();const saved=await one('SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key=?',run.id,key);return saved?JSON.parse(saved.value_json):null;},
