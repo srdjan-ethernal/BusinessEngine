@@ -1,6 +1,6 @@
 # Gemini with Tavily research
 
-Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes 100 full business analyses with a saved 24-page PDF per proposal and requests 22 role-specific AI assessments per plan. GitHub Pages and the managed Worker remain simulations.
+Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes the requested 1–100 business analyses with a saved 24-page PDF per proposal and requests assessments only from the project’s selected review agents (all 22 by default). GitHub Pages and the managed Worker remain simulations.
 
 ## Free quotas and account billing
 

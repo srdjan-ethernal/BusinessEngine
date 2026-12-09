@@ -1,3 +1,10 @@
+import {agentDefinitions} from './engine.mjs';
+
+export function projectAgentIds(params={},available=agentDefinitions){
+  const catalog=available.map(agent=>agent.id),ids=params.agentIds===undefined?catalog:params.agentIds;
+  if(!Array.isArray(ids)||!ids.length||ids.length>catalog.length||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!catalog.includes(id)))throw new Error('Choose at least one of the available review agents.');
+  return catalog.filter(id=>ids.includes(id));
+}
 export const INNOVATION_LEVELS={
   standard:'Established, proven business models using familiar products, services and delivery methods.',
   incremental:'Practical incremental improvements to an established offer, process or customer experience.',
@@ -25,6 +32,7 @@ export function canonicalBrief(params){
   if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;
   if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;
   if(result.planCount===undefined||result.planCount===DEFAULT_PLAN_COUNT)delete result.planCount;
+  if(result.agentIds!==undefined){const ids=projectAgentIds(result);if(ids.length===agentDefinitions.length)delete result.agentIds;else result.agentIds=ids;}
   return result;
 }
 export function ideationSettings(params){

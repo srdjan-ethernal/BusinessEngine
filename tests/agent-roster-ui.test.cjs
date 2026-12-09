@@ -120,5 +120,5 @@ test('public copy and new demo evaluations show 22 without changing simulation t
   assert.match(read('index.html'),/nav-count">22</);assert.match(read('marketing.html'),/22 expert perspectives/);
   assert.match(read('investment.html'),/from 22 simulated agent perspectives/);assert.match(read('marketing.html'),/18–24 second timers/);
   assert.deepEqual(app.json('PHASES.map(phase=>phase.demo)'),[18000,20000,24000,22000]);
-  assert.match(app.run('setup()'),/22 perspectives/);app.run('help()');assert.match(app.run('window.dialog'),/The 22 AI experts/);
+  assert.match(app.run('setup()'),/22 selected agents/);app.run('help()');assert.match(app.run('window.dialog'),/The 22 AI experts/);
 });

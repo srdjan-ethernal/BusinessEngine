@@ -7,7 +7,7 @@ const dist = path.join(__dirname, '..');
 const STORAGE = 'forge-businesses-v2';
 const LEGACY = 'forge-business-engine-v1';
 const INITIAL_TIME = Date.UTC(2026, 9, 11, 10, 0);
-const defaultedParameters=params=>({...params,innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity,planCount:params.planCount??100});
+const defaultedParameters=params=>({...params,innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity,planCount:params.planCount??100,agentIds:params.agentIds??['technical','research','pmf','product','market','finance','economics','vc','angel','exit','gtm','marketing','sales','pricing','content','partnerships','legal','operations','delivery','support','data','risk']});
 
 function boot(initialStorage = {}) {
   let now = INITIAL_TIME;

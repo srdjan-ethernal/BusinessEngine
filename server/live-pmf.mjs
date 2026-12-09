@@ -65,7 +65,7 @@ function validateRatings(data, plans, registry) {
 
 export function createLivePmf({client,agents,config={},renderPdf=renderDossierPdf}={}) {
   if(!client||typeof client.request!=='function')throw new Error('A model client is required');
-  if(!Array.isArray(agents)||agents.length!==PMF_AGENT_COUNT||new Set(agents.map(a=>a.id)).size!==PMF_AGENT_COUNT||agents.some(a=>typeof a.id!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/i.test(a.id)||!a.name||!a.role||!a.category||!a.code))throw new Error(`Exactly ${PMF_AGENT_COUNT} uniquely identified agent roles are required`);
+  if(!Array.isArray(agents)||!agents.length||agents.length>PMF_AGENT_COUNT||new Set(agents.map(a=>a.id)).size!==agents.length||agents.some(a=>!agentDefinitions.some(known=>known.id===a.id)||!a.name||!a.role||!a.category||!a.code))throw new Error(`Choose 1–${PMF_AGENT_COUNT} unique available agent roles`);
   const agentCount=agents.length,documentVersion=config.documentVersion??DOSSIER_VERSION,totalTasks=pmfWorkTotal(agentCount,documentVersion);
   if(![0,DOSSIER_VERSION].includes(documentVersion))throw new OpenAIRequestError('Unsupported business document format.','configuration');
   const concurrency=Math.min(4,Math.max(1,Number(config.concurrency)||3));
@@ -271,7 +271,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
       // Plan-specific evidence is stored with each dossier. Keeping only the
       // shared research here bounds the stage_metadata row below its 2 MB cap.
       // The evaluation read route merges each plan's saved citation registry.
-      return {stage:1,provider,generatedAt,ideas,selectedIds:ideas.slice(0,survivingCount(planCount)).map(idea=>idea.id),evaluations,...(detailed?{documentVersion:DOSSIER_VERSION}:{}),research:{...evidence,sources:baseSources,findings:baseFindings,queries:research.flatMap(part=>part.data.queries),researchedAt:new Date(Math.max(...allTimes)).toISOString(),researchStartedAt:new Date(Math.min(...allTimes)).toISOString(),...(detailed?{planSpecificResearch:'Stored with each detailed analysis; evaluation links load that proposal’s citation registry.'}:{})},usage};
+      return {stage:1,provider,generatedAt,ideas,selectedIds:ideas.slice(0,survivingCount(planCount)).map(idea=>idea.id),evaluations,agentCount,agentIds:agents.map(agent=>agent.id),...(detailed?{documentVersion:DOSSIER_VERSION}:{}),research:{...evidence,sources:baseSources,findings:baseFindings,queries:research.flatMap(part=>part.data.queries),researchedAt:new Date(Math.max(...allTimes)).toISOString(),researchStartedAt:new Date(Math.min(...allTimes)).toISOString(),...(detailed?{planSpecificResearch:'Stored with each detailed analysis; evaluation links load that proposal’s citation registry.'}:{})},usage};
     }
   };
 }

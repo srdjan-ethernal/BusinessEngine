@@ -1,6 +1,6 @@
 # Munito EU with Tavily research
 
-Munito is an alternative provider for real PMF on Node/Hetzner. The connector writes 100 detailed analyses with a saved 24-page PDF per proposal, then saves 22 role-specific AI assessments per plan. GitHub Pages and the managed Worker remain simulations.
+Munito is an alternative provider for real PMF on Node/Hetzner. The connector writes the requested 1–100 detailed analyses with a saved 24-page PDF per proposal, then saves one assessment per selected review agent per plan (all 22 roles by default). GitHub Pages and the managed Worker remain simulations.
 
 Inference is pinned to `https://api.eu.munito.ai/inference/v1`; the connector does not use the global host. Munito documents this host for EU processing. Tavily is a separate public-search service with its own processing terms, so the whole research workflow is not represented as exclusively EU processing. See [Munito regions](https://docs.munito.ai/regions).
 

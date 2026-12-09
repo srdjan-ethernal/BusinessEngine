@@ -14,7 +14,7 @@ function fixture({stored={},server=false,fetchHandler}={}){
       classList:{add(){},remove(){},toggle(){}},querySelector:node,querySelectorAll:()=>[],setAttribute(){},removeAttribute(){},addEventListener(){},reportValidity:()=>true,close(){this.open=false;},showModal(){this.open=true;}});
     return nodes.get(selector);
   };
-  class FormValues {constructor(form){this.values=form.values;}[Symbol.iterator](){return Object.entries(this.values)[Symbol.iterator]();}}
+  class FormValues {constructor(form){this.values=form.values;}getAll(key){const value=this.values[key];return value===undefined||value===''?[]:String(value).split(',');}[Symbol.iterator](){return Object.entries(this.values)[Symbol.iterator]();}}
   const context=vm.createContext({console,Date,Intl,JSON,Number,String,Math,Array,Object,Map,Set,URL,Error,TypeError,AbortController,FormData:FormValues,
     window:{...(server?{BUSINESS_ENGINE_API:'/api'}:{}),scrollTo(){}},document:{querySelector:node,querySelectorAll:()=>[]},location:{hash:'#project'},
     localStorage:{getItem:key=>stored[key]||null,setItem:(key,value)=>{stored[key]=value;}},setTimeout:()=>0,clearTimeout(){},setInterval:()=>0,
@@ -25,7 +25,7 @@ function fixture({stored={},server=false,fetchHandler}={}){
   run('showDialog=html=>window.dialog=html;toast=message=>window.lastToast=message;render=()=>{};serverReady=true;route="project";');
   const json=expression=>JSON.parse(run(`JSON.stringify(${expression})`));
   const set=record=>run(`state=normalizeRecord(${JSON.stringify(record)});portfolio.businesses=[state];portfolio.activeId=state.id;`);
-  const fill=values=>{node('#project-form').values=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,String(value??'')]));};
+  const fill=values=>{values={...values,agentIds:values.agentIds===undefined?json('selectedReviewAgents().map(agent=>agent.id)'):values.agentIds};node('#project-form').values=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,String(value??'')]));};
   return {run,node,calls,stored,json,set,fill};
 }
 function project(app,params={}){const record=app.json('window.DEMO_BUSINESSES[2]');record.id='custom-project';record.params={...record.params,name:'Textile lab',industry:'Sustainable fashion',region:'Japan',...params};return record;}
@@ -52,6 +52,33 @@ test('industry is escaped free text and both choice controls expose the exact op
   assert.deepEqual([...diversity.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)].map(match=>[match[1],match[2]]),[['concentrated','Concentrated'],['focused','Moderately concentrated'],['balanced','Balanced'],['broad','Broad'],['wide','Very broad']]);
   assert.match(innovation,/value="disruptive" selected/);assert.match(diversity,/value="wide" selected/);
   assert.match(html,/whether the requested ideas stay close to one another/);
+});
+
+test('the checkbox multiselect lists22 available roles, saves only checked roles and rejects an empty panel',async()=>{
+  const {generateStage}=await import('../server/engine.mjs');
+  const stored={},app=fixture({stored});app.run('newBusiness()');const picker=app.run('reviewAgentPicker()');
+  assert.equal([...picker.matchAll(/type="checkbox" name="agentIds"/g)].length,22);assert.equal([...picker.matchAll(/ checked/g)].length,22);
+  assert.match(picker,/22 of 22 selected/);assert.match(picker,/Select all/);assert.match(picker,/Clear selection/);assert.doesNotMatch(picker,/value="robotics"|value="government"/);
+  const base={...app.json('state.params'),name:'My warehouse idea',advantages:'Delivery team',planCount:7};
+  for(const agentIds of [[],['outside'],['finance','finance']]){app.fill({...base,agentIds});assert.equal(app.run('readForm()'),null);}
+  app.fill({...base,agentIds:['legal','finance']});app.run('commitForm(true)');assert.deepEqual(app.json('state.params.agentIds'),['finance','legal']);
+  assert.equal(app.run('configuredAgentCount()'),2);assert.equal(app.run('configuredAssessments()'),14);assert.equal(app.run('stageAgentCount(1)'),2);
+  const after=app.run('reviewAgentPicker()');assert.equal([...after.matchAll(/ checked/g)].length,2);assert.match(after,/2 of 22 selected/);
+  const id=app.run('state.id'),reopened=fixture({stored});reopened.run(`selectBusiness(${JSON.stringify(id)})`);assert.deepEqual(reopened.json('state.params.agentIds'),['finance','legal']);assert.match(reopened.run('window.BusinessViews.detail(state)'),/Financial analyst, Legal expert/);
+  const record=app.json('state');let selected=generateStage(record,1);
+  for(let stage=1;stage<=4;stage++){
+    if(stage>1)selected=generateStage(record,stage);record.results??={};record.results[stage]=selected;
+    for(const idea of selected.ideas){assert.deepEqual(selected.evaluations[idea.id].map(rating=>rating.id),['finance','legal']);const field=['score','gtmScore','marketingAgentScore','salesScore'][stage-1];assert.equal(idea[field],Math.round(selected.evaluations[idea.id].reduce((sum,rating)=>sum+rating.score,0)/2*10)/10);}
+  }
+  const browserIdea=app.json('allIdeas()[0]'),serverIdea=generateStage(app.json('state'),1).ideas.find(idea=>idea.id===browserIdea.id);assert.equal(browserIdea.score,serverIdea.score);
+  app.run('state.phases[0].status="complete"');assert.deepEqual(app.json(`evaluationPayload(1,${browserIdea.id}).ratings.map(rating=>rating.id)`),['finance','legal']);
+});
+
+test('changing the selected review panel uses the existing reset confirmation; order alone is not a change',()=>{
+  const app=fixture(),record=project(app,{agentIds:['finance','legal']});record.phases[0].status='complete';app.set(record);
+  assert.equal(app.run(`sameParams(state.params,{...state.params,agentIds:['legal','finance']})`),true);
+  app.fill({...app.json('state.params'),agentIds:['finance']});app.run('commitForm(false)');assert.match(app.run('window.dialog'),/Restart the evaluation/);assert.equal(app.run('state.phases[0].status'),'complete');
+  app.node('#confirm-reset').onclick();assert.deepEqual(app.json('state.params.agentIds'),['finance']);assert.ok(app.json('state.phases').every(phase=>phase.status==='idle'));
 });
 
 test('plan count is saved, validates whole numbers and preserves a single founder idea',async()=>{

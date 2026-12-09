@@ -22,9 +22,10 @@
     if(seedParams.innovationLevel === undefined || seedParams.innovationLevel === 'standard') delete seedParams.innovationLevel;
     if(seedParams.ideaDiversity === undefined || seedParams.ideaDiversity === 'balanced') delete seedParams.ideaDiversity;
     if(seedParams.planCount === undefined || seedParams.planCount === 100) delete seedParams.planCount;
+    delete seedParams.agentIds;
     const seed = hash(JSON.stringify(seedParams));
     const index = Number(ideaId) - 1;
-    return agents.map((agent, agentIndex) => {
+    return agents.filter(agent=>!Array.isArray(params.agentIds)||params.agentIds.includes(agent.id)).map((agent, agentIndex) => {
       const code = /^A(\d+)$/.exec(String(agent.code || ''));
       const ordinal = code && Number(code[1]) > 0 ? Number(code[1]) - 1 : agentIndex;
       return {...agent, score: 62 + (hash(seed + '|' + index + '|' + stage + '|' + ordinal) % 370) / 10};

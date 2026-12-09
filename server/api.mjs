@@ -4,6 +4,9 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
   const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
+  // Portable and injected development engines may omit the built-in catalogue.
+  const availableAgentIds=engine?.agentDefinitions?.map(agent=>agent.id)||'technical research pmf product market finance economics vc angel exit gtm marketing sales pricing content partnerships legal operations delivery support data risk'.split(' ');
+  const normalizeAgentIds=ids=>{if(!Array.isArray(ids)||!ids.length||ids.length>availableAgentIds.length||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!availableAgentIds.includes(id)))fail(400,'Choose at least one of the available review agents.');return availableAgentIds.filter(id=>ids.includes(id));};
   const blockedKeys = new Set(['__proto__', 'prototype', 'constructor']);
   const activeCompletions = new Set();
   const activeJobs = new Map();
@@ -218,7 +221,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
 
   const innovationLevels=['standard','incremental','innovative','disruptive','breakthrough','new_category'];
   const ideaDiversities=['concentrated','focused','balanced','broad','wide'];
-  const canonicalParams=value=>{const result={...value};if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;if(result.planCount===undefined||result.planCount===100)delete result.planCount;return result;};
+  const canonicalParams=value=>{const result={...value};if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;if(result.planCount===undefined||result.planCount===100)delete result.planCount;if(result.agentIds!==undefined){result.agentIds=normalizeAgentIds(result.agentIds);if(result.agentIds.length===availableAgentIds.length)delete result.agentIds;}return result;};
   function params(value,existing={}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Business parameters are required.');
     const capital = value.capital, roi = value.roi;
@@ -235,7 +238,8 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       notes: text(value.notes, 'Notes', 6000),
       innovationLevel:value.innovationLevel===undefined?existing.innovationLevel??'standard':value.innovationLevel,
       ideaDiversity:value.ideaDiversity===undefined?existing.ideaDiversity??'balanced':value.ideaDiversity,
-      planCount:value.planCount===undefined?existing.planCount??100:value.planCount
+      planCount:value.planCount===undefined?existing.planCount??100:value.planCount,
+      ...((value.agentIds===undefined?existing.agentIds:value.agentIds)===undefined?{}:{agentIds:normalizeAgentIds(value.agentIds===undefined?existing.agentIds:value.agentIds)})
     };
     if(!Number.isInteger(result.planCount)||result.planCount<1||result.planCount>100)fail(400,'Choose a whole number of business plans from 1 to 100.');
     if(!innovationLevels.includes(result.innovationLevel))fail(400,'Choose a valid innovation level.');

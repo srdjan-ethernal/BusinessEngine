@@ -43,7 +43,7 @@ const AGENTS = [
     return result;
   }
 
-  function simulationParams(params){const copy={...params};if(copy.innovationLevel===undefined||copy.innovationLevel==='standard')delete copy.innovationLevel;if(copy.ideaDiversity===undefined||copy.ideaDiversity==='balanced')delete copy.ideaDiversity;if(copy.planCount===undefined||copy.planCount===100)delete copy.planCount;return copy;}
+  function simulationParams(params){const copy={...params};if(copy.innovationLevel===undefined||copy.innovationLevel==='standard')delete copy.innovationLevel;if(copy.ideaDiversity===undefined||copy.ideaDiversity==='balanced')delete copy.ideaDiversity;if(copy.planCount===undefined||copy.planCount===100)delete copy.planCount;delete copy.agentIds;return copy;}
   function simulationProposal(ctx,index,params){
     const novelty=['standard','incremental','innovative','disruptive','breakthrough','new_category'].includes(params.innovationLevel)?params.innovationLevel:'standard';
     const diversity=['concentrated','focused','balanced','broad','wide'].includes(params.ideaDiversity)?params.ideaDiversity:'balanced';
@@ -63,7 +63,7 @@ const AGENTS = [
   function scores(params, ideaId, stage, agents = AGENTS || []) {
     const seed = hash(JSON.stringify(simulationParams(params)));
     const index = Number(ideaId) - 1;
-    return agents.map((agent, agentIndex) => ({
+    return agents.filter(agent=>!Array.isArray(params.agentIds)||params.agentIds.includes(agent.id)).map((agent, agentIndex) => ({
       ...agent,
       score: 62 + (hash(seed + '|' + index + '|' + stage + '|' + (/^A\d+$/.test(agent.code)?Number(agent.code.slice(1))-1:agentIndex)) % 370) / 10
     }));
@@ -270,7 +270,7 @@ function ideaContext(){
 }
 function allIdeas(){const params=simulationParams(state.params),seed=hash(JSON.stringify(params)),ctx=ideaContext();return Array.from({length:Number.isInteger(state.params.planCount)&&state.params.planCount>=1&&state.params.planCount<=100?state.params.planCount:100},(_,i)=>{
  const proposal=simulationProposal(ctx,i,state.params),name=state.params.planCount===1?state.params.name:proposal.name;
- const rating=phase=>AgentEvaluations.average(AgentEvaluations.scores(params,i+1,phase));
+ const rating=phase=>AgentEvaluations.average(AgentEvaluations.scores(state.params,i+1,phase));
  const price=ctx.prices[proposal.nameIndex],units=ctx.kind==='dropshipping'?100:ctx.kind==='affiliate'?120:1;
  return {id:i+1,name,score:rating(1),gtmScore:rating(2),marketingAgentScore:rating(3),salesScore:rating(4),metricScore:65+(hash('m'+seed+i)%300)/10,marketingScore:Math.round((rating(3)*.4+(65+(hash('m'+seed+i)%300)/10)*.6)*10)/10,price,investment:Math.round(state.params.capital*(.5+((i+1)%6)*.06)),monthlyCash:Math.round(price*units*(ctx.kind==='dropshipping'?.25:.6+((i+1)%5)*.1)),icp:ctx.icp[proposal.icpIndex],...(proposal.innovationApproach?{innovationApproach:proposal.innovationApproach}:{}),...(proposal.ideaScope?{ideaScope:proposal.ideaScope}:{}),visits:1800+hash('v'+seed+i)%6500,replies:20+hash('e'+seed+i)%160,subscribers:80+hash('s'+seed+i)%600};
 });}
@@ -309,7 +309,7 @@ export function generateStage(record, stage, generatedAt = Date.now()) {
       ...agent, ...assessment(agent, view), provider:'simulation', model:'deterministic-v1', generatedAt
     }))];
   }));
-  return {stage, provider:'simulation', generatedAt, ideas, selectedIds, evaluations};
+  return {stage, provider:'simulation', generatedAt, ideas, selectedIds, evaluations,agentCount:scores(record.params,1,stage).length,agentIds:scores(record.params,1,stage).map(agent=>agent.id)};
 }
 export const phaseDurations = [18000, 20000, 24000, 22000];
 export const agentDefinitions = AGENTS;

@@ -5,7 +5,7 @@ import {createApi} from '../server/api.mjs';
 import {createRuntimeEngine} from '../server/live-runtime.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
 import * as simulation from '../server/engine.mjs';
-import {canonicalBrief,ideationSettings,publicIdeationKeywords,INNOVATION_LEVELS,IDEA_DIVERSITIES} from '../server/project-parameters.mjs';
+import {canonicalBrief,ideationSettings,publicIdeationKeywords,INNOVATION_LEVELS,IDEA_DIVERSITIES,projectAgentIds} from '../server/project-parameters.mjs';
 
 const record=(overrides={})=>({id:'parameter-project',created:true,params:{name:'A new business',industry:'Healthcare services',capital:100000,roi:18,region:'Serbia',advantages:'Experienced founder',linkedin:'',website:'',notes:'A small pilot',...overrides}});
 const output=()=>({stage:1,provider:'openai',ideas:[{id:1,name:'Saved business idea',score:80}],selectedIds:[1],evaluations:{1:[{id:'technical',score:80,reasoning:'Saved assessment'}]}});
@@ -24,6 +24,36 @@ test('free-text industry and new-project defaults are accepted while invalid enu
 
 test('an omitted market during update retains the existing region',async t=>{
   const f=fixture();t.after(()=>f.close());const project=await f.create();delete project.params.region;const saved=await f.save(project);assert.equal(saved.status,200);assert.equal(saved.body.business.params.region,'Serbia');
+});
+
+test('review agents are a validated project selection and normalize to catalogue order',async t=>{
+  const f=fixture();t.after(()=>f.close());const project=await f.create({agentIds:['legal','finance']});assert.deepEqual(project.params.agentIds,['finance','legal']);assert.equal(project.phases[0].agentCount,2);assert.equal(project.phases[0].assessments,200);
+  delete project.params.agentIds;assert.deepEqual((await f.save(project)).body.business.params.agentIds,['finance','legal']);
+  for(const agentIds of [[],['unknown'],['robotics'],['government'],['finance','finance'],'finance',null,[1]]){
+    const invalid=record({agentIds});invalid.id='invalid-agents';assert.equal((await f.call('/api/businesses','POST',{record:invalid})).status,400);
+    assert.throws(()=>projectAgentIds({agentIds}));
+  }
+  const ids=simulation.agentDefinitions.map(agent=>agent.id);assert.deepEqual(projectAgentIds({}),ids);
+  assert.deepEqual(canonicalBrief({...record().params,agentIds:[...ids].reverse()}),canonicalBrief(record().params));
+  assert.deepEqual(canonicalBrief({...record().params,agentIds:['legal','finance']}).agentIds,['finance','legal']);
+});
+
+test('default all-agent normalization retains paid checkpoints, while a different panel resets the run',async t=>{
+  const f=fixture(async(_,ctx)=>{await ctx.save('paid-research',{retained:true});throw new Error('Paused');});t.after(()=>f.close());
+  await f.create();await f.start();await f.api.processDue();const before=await f.db.prepare('SELECT * FROM pmf_runs').first(),job=await f.db.prepare('SELECT token FROM jobs WHERE stage=1').first();
+  let project=await f.project();project.params.agentIds=simulation.agentDefinitions.map(agent=>agent.id).reverse();assert.equal((await f.save(project)).status,200);
+  assert.deepEqual(await f.db.prepare('SELECT token FROM jobs WHERE stage=1').first(),job);assert.equal((await f.project()).phases[0].runId,before.id);
+  project=await f.project();project.params.agentIds=['finance'];assert.equal((await f.save(project)).status,200);assert.ok((await f.project()).phases.every(phase=>phase.status==='idle'));
+  assert.equal((await f.db.prepare('SELECT status FROM pmf_runs WHERE id=?').bind(before.id).first()).status,'superseded');
+  assert.ok(await f.db.prepare("SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key='paid-research'").bind(before.id).first());
+});
+
+test('a selected review panel resumes the same run and keeps its paid checkpoint',async t=>{
+  let calls=0;
+  const f=fixture(async(_,ctx)=>{if(++calls===1){const reservationId=await ctx.reserveRequest({estimatedInputTokens:10,maxOutputTokens:20});await ctx.recordUsage({reservationId,inputTokens:10,outputTokens:20,totalTokens:30});await ctx.save('paid-research',{retained:true});throw new Error('Paused');}assert.equal((await ctx.load('paid-research')).retained,true);const result=output();result.evaluations[1]=simulation.agentDefinitions.filter(agent=>['finance','legal'].includes(agent.id)).map(agent=>({...agent,score:80,reasoning:'Saved assessment'}));return result;});t.after(()=>f.close());
+  await f.create({agentIds:['legal','finance']});await f.start();await f.api.processDue();const before=await f.db.prepare('SELECT * FROM pmf_runs').first();
+  const paused=await f.project();assert.equal(paused.phases[0].agentCount,2);assert.equal(paused.phases[0].rosterChanged,false);assert.deepEqual(JSON.parse(before.config_json).agentIds,['finance','legal']);
+  await f.start();assert.equal((await f.api.processDue()).completed,1);const after=await f.db.prepare('SELECT * FROM pmf_runs').first();assert.equal(after.id,before.id);assert.equal(after.requests,1);assert.equal(after.tokens,30);assert.equal((await f.project()).phases[0].agentCount,2);
 });
 
 test('plan count is a validated saved parameter, defaults to100 and omitted updates retain the chosen count',async t=>{
