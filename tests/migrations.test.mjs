@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 
-const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers','0003_munito_dossiers','0004_ai_communication_logs'].map(tag=>({
+const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers','0003_munito_dossiers','0004_ai_communication_logs','0005_live_gtm'].map(tag=>({
   tag,
   sql:readFileSync(new URL(`../drizzle/${tag}.sql`,import.meta.url),'utf8')
 }));
@@ -14,6 +14,7 @@ function applyPreparedMigrations(db){
   // Drizzle prepares each breakpoint segment separately. Using exec() here
   // would hide missing separators because it executes every SQL statement.
   for(const migration of historicalMigrations){
+    if(migration.tag==='0005_live_gtm'&&db.prepare('PRAGMA table_info(pmf_runs)').all().some(column=>column.name==='stage'))continue;
     for(const sql of migration.sql.split('--> statement-breakpoint')){
       if(sql.trim())db.prepare(sql).run();
     }

@@ -34,6 +34,13 @@
       "breakpoints": true,
       "tag": "0004_ai_communication_logs",
       "idx": 4
+    },
+    {
+      "when": 1796871600000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0005_live_gtm",
+      "idx": 5
     }
   ],
   "dialect": "sqlite",

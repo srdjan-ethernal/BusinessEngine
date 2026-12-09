@@ -7,6 +7,8 @@ import {createOpenAIClient} from '../server/openai-client.mjs';
 import {createMunitoClient} from '../server/munito-client.mjs';
 import {createTavilyClient} from '../server/tavily-client.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
+import {createLiveGtm} from '../server/live-gtm.mjs';
+import {mockGtmClient} from './fixtures/gtm.mjs';
 import {pmfWorkTotal} from '../server/live-pmf.mjs';
 import * as simulation from '../server/engine.mjs';
 import {createGeminiHttpMock,createOpenAIHttpMock} from './fixtures/gemini-http.mjs';
@@ -19,7 +21,7 @@ for(const [provider,count,documentVersion,agentIds] of [['gemini',1,1],['gemini'
     const http=(provider==='gemini'?createGeminiHttpMock:provider==='openai'?createOpenAIHttpMock:createMunitoHttpMock)(mockOptions);
     const client=(provider==='gemini'?createGeminiClient:provider==='openai'?createOpenAIClient:createMunitoClient)({apiKey,fetchImpl:http.fetchImpl,...(provider!=='openai'?{searchClient:createTavilyClient({apiKey:searchApiKey,fetchImpl:http.fetchImpl})}:{})});
     const db=openSqliteDatabase(':memory:');let timestamp=Date.UTC(2026,11,9,12);
-    const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:provider,[provider.toUpperCase()+'_API_KEY']:apiKey,TAVILY_API_KEY:searchApiKey},simulation,client,documentVersion,now:()=>timestamp});
+    const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:provider,[provider.toUpperCase()+'_API_KEY']:apiKey,TAVILY_API_KEY:searchApiKey},simulation,client,documentVersion,liveGtm:createLiveGtm({client:mockGtmClient({provider}),agents:simulation.agentDefinitions.filter(agent=>!agentIds||agentIds.includes(agent.id)),config:{provider,model:'test-gtm'}}),now:()=>timestamp});
     const api=createApi({db,engine:runtime,now:()=>timestamp,durations:[1,1,1,1]});
     const call=async(path,method='GET',body)=>{const response=await api.fetch(new Request('https://count.test'+path,{method,headers:{Origin:'https://count.test','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'owner');return {status:response.status,body:await response.json()};};
     const project=async()=>(await call('/api/workspace')).body.businesses[0];
@@ -47,11 +49,11 @@ for(const [provider,count,documentVersion,agentIds] of [['gemini',1,1],['gemini'
       for(let stage=2;stage<=4;stage++){
         assert.equal(saved.results[stage-1].selectedIds.length,survivors);const accepted=new Set(saved.results[stage-1].selectedIds);
         assert.equal((await call(`/api/businesses/count-project/stages/${stage}/start`,'POST',{})).status,200);timestamp+=10;assert.equal((await api.processDue()).completed,1);
-        saved=await project();assert.equal(saved.results[stage].ideas.length,survivors);assert.ok(saved.results[stage].ideas.every(idea=>accepted.has(idea.id)&&idea.plan.provenance.provider===provider));
+        saved=await project();if(stage===2){assert.equal(saved.results[2].provider,provider);assert.ok(saved.results[2].ideas.every(idea=>idea.gtm.isDraft));}assert.equal(saved.results[stage].ideas.length,survivors);assert.ok(saved.results[stage].ideas.every(idea=>accepted.has(idea.id)&&idea.plan.provenance.provider===provider));
         const ratings=(await call(`/api/businesses/count-project/evaluations/${stage}/${saved.results[stage].ideas[0].id}`)).body.ratings;assert.deepEqual(ratings.map(rating=>rating.id).sort(),[...selectedIds].sort());
         if(stage<4)survivors=Math.max(1,Math.ceil(survivors/2));assert.equal(saved.results[stage].selectedIds.length,survivors);
       }
-      assert.equal(http.requests.length,requestCount,'Later simulated stages reuse the saved plans');
+      assert.equal(http.requests.length,requestCount,'GTM uses its separate mocked connector and Marketing/Sales reuse saved plans');
     }finally{await runtime.close();db.close();}
   });
 }

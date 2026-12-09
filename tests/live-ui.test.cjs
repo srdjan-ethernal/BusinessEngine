@@ -99,5 +99,5 @@ test('later stages retain explicit simulation labels and their own saved scores'
   record.phases[0].status='complete';record.phases[1].status='complete';record.results={1:{provider:'openai',ideas:[idea],selectedIds:[1],research},2:{provider:'simulation',ideas:[{...idea,gtmScore:91}],selectedIds:[1]}};app.set(record);
   assert.match(app.run('resultsTable(2)'),/Go-To-Market is still a simulation/);
   assert.match(app.run('ideaScoreSummary(allIdeas()[0],2)'),/91\/100 · simulation/);
-  assert.match(app.run('serverView("body")'),/Stages 2–4 remain simulated/);
+  assert.match(app.run('serverView("body")'),/Marketing and Sales remain simulated/);
 });

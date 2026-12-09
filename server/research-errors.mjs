@@ -5,6 +5,10 @@ const areas=['Demand and market size','Customers and unmet problems','Competitor
 const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network','communication_log']);
 const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema']);
 function taskLabel(key){
+  let gtm=/^gtm:(research|strategy):([1-9]\d{0,2})$/.exec(key||'');
+  if(gtm&&Number(gtm[2])<=100)return `GTM ${gtm[1]==='research'?'market research':'strategy'} for proposal ${Number(gtm[2])}`;
+  gtm=/^gtm:evaluation:[a-z][a-z0-9_-]{0,63}:([0-9])$/.exec(key||'');
+  if(gtm)return `GTM agent assessments, batch ${Number(gtm[1])+1}`;
   if(key==='concepts')return 'Creating 100 business concepts';
   let match=/^research:([0-7])$/.exec(key||'');if(match)return `Research area ${Number(match[1])+1}/8: ${areas[Number(match[1])]}`;
   match=/^plans:(\d{1,2})$/.exec(key||'');if(match&&Number(match[1])<20)return `Writing plans ${Number(match[1])*5+1}–${Number(match[1])*5+5}`;
@@ -24,7 +28,7 @@ export function publicResearchError(error,{provider='openai',configurationMessag
     if(error.code==='http')return 'Tavily source search could not finish. Resume later to retry.';
   }
   if(error?.code==='configuration')return configurationMessage||'Check the model API key and research settings on the server.';
-  if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider, model or agent team changed, or the model is unavailable. Update the server settings and restart Product Market Fit.';
+  if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider, model or agent team changed, or the model is unavailable. Update the server settings and restart '+(error?.researchStage===2||error?.researchTaskKey?.startsWith('gtm:')?'Go-To-Market.':'Product Market Fit.');
   if(['search_configuration','search_unavailable'].includes(error?.code))return `${name} source search is unavailable. Check the search provider and API key on the server before resuming.`;
   if(['rate_limit','quota'].includes(error?.code))return `${name} account quota or rate limit was reached. Resume later.`;
   if(error?.code==='capacity')return `${name} has no available capacity. Completed work is saved; resume later.`;

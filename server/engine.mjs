@@ -288,7 +288,7 @@ export function generateStage(record, stage, generatedAt = Date.now()) {
   if (continuation) {
     const simulated = new Map(domain.allIdeas().map(idea => [idea.id, idea]));
     const accepted = new Set(record.results[stage - 1]?.selectedIds || []);
-    ideas = record.results[1].ideas.filter(idea => accepted.has(idea.id)).map(idea => {
+    ideas = (record.results[stage - 1].ideas||record.results[1].ideas).filter(idea => accepted.has(idea.id)).map(idea => {
       const metrics = simulated.get(idea.id);
       return {...metrics, ...idea, gtmScore:metrics.gtmScore, marketingAgentScore:metrics.marketingAgentScore,
         metricScore:metrics.metricScore, marketingScore:metrics.marketingScore, salesScore:metrics.salesScore,

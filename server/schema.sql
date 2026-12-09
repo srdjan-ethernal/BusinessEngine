@@ -81,9 +81,10 @@ CREATE TABLE IF NOT EXISTS pmf_runs (
   token_limit INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
+  stage INTEGER NOT NULL DEFAULT 1 CHECK(stage BETWEEN 1 AND 4),
   FOREIGN KEY(owner_id,business_id) REFERENCES businesses(owner_id,id) ON DELETE CASCADE
 );
-CREATE UNIQUE INDEX IF NOT EXISTS pmf_active_business ON pmf_runs(owner_id,business_id) WHERE status != 'superseded';
+CREATE UNIQUE INDEX IF NOT EXISTS pmf_active_business ON pmf_runs(owner_id,business_id,stage) WHERE status != 'superseded';
 
 CREATE TABLE IF NOT EXISTS pmf_checkpoints (
   run_id TEXT NOT NULL REFERENCES pmf_runs(id) ON DELETE CASCADE,

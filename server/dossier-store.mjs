@@ -8,7 +8,7 @@ const fail=message=>{throw new Error(message);};
 export function createDossierStore({db,now=Date.now}={}){
   if(!db?.prepare)throw new Error('A database is required for business reports.');
   const statement=(sql,...values)=>db.prepare(sql).bind(...values);
-  const current=`id=? AND owner_id=? AND business_id=? AND lease_token=? AND lease_expires>? AND status='running' AND EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=pmf_runs.owner_id AND j.business_id=pmf_runs.business_id AND j.stage=1 AND j.status='running' AND j.token=pmf_runs.job_token)`;
+  const current=`stage=1 AND id=? AND owner_id=? AND business_id=? AND lease_token=? AND lease_expires>? AND status='running' AND EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=pmf_runs.owner_id AND j.business_id=pmf_runs.business_id AND j.stage=1 AND j.status='running' AND j.token=pmf_runs.job_token)`;
   const aborted=()=>new DOMException('The business report run no longer owns its worker lease.','AbortError');
   return {
     async load({runId,ownerId,businessId,ideaId:id}){

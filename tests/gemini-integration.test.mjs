@@ -15,7 +15,7 @@ import {createGeminiHttpMock,createOpenAIHttpMock} from './fixtures/gemini-http.
 
 test('Gemini HTTP publishes 100 saved 24-page PDFs and 2200 ratings in 857 requests',async t=>{
   const folder=await mkdtemp(join(tmpdir(),'businessengine-gemini-integration-')),filename=join(folder,'workspace.sqlite');
-  const apiKey='mock-gemini-integration-private-key',searchApiKey='tvly-mock-integration-private-key',env={BUSINESS_ENGINE_PMF_PROVIDER:'gemini',GEMINI_API_KEY:apiKey,TAVILY_API_KEY:searchApiKey};
+  const apiKey='mock-gemini-integration-private-key',searchApiKey='tvly-mock-integration-private-key',env={BUSINESS_ENGINE_PMF_PROVIDER:'gemini',BUSINESS_ENGINE_GTM_MODE:'simulation',GEMINI_API_KEY:apiKey,TAVILY_API_KEY:searchApiKey};
   const http=createGeminiHttpMock({apiKey,searchApiKey,industry:'Robotics and automation',region:'Serbia',year:2026,privateValues:['PRIVATE_PROJECT_NAME','PRIVATE_ADVANTAGES','PRIVATE_NOTES','https://private-company.example','https://private-profile.example']}),searchClient=createTavilyClient({apiKey:searchApiKey,fetchImpl:http.fetchImpl}),client=createGeminiClient({apiKey,searchClient,fetchImpl:http.fetchImpl});let timestamp=Date.UTC(2026,11,8,12),db=openSqliteDatabase(filename),runtime,api;
   const connect=()=>{runtime=createRuntimeEngine({db,env,simulation,client,now:()=>timestamp});api=createApi({db,engine:runtime,now:()=>timestamp,durations:[10,10,10,10]});};connect();
   t.after(async()=>{await runtime.close();db.close();await rm(filename,{force:true});await rmdir(folder);});

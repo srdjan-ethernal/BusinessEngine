@@ -7,11 +7,16 @@ export function openSqliteDatabase(filename = ':memory:') {
   const connection = new DatabaseSync(filename);
   try {
     connection.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
-    connection.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+
     // CREATE IF NOT EXISTS does not update an installed table's CHECK clause.
     // Serialize upgrades with writers and copy existing PDFs in one transaction.
     connection.exec('BEGIN IMMEDIATE');
     try {
+      const installed=connection.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='pmf_runs'").get();
+      if(installed&&!connection.prepare('PRAGMA table_info(pmf_runs)').all().some(column=>column.name==='stage')){
+        connection.exec('ALTER TABLE pmf_runs ADD COLUMN stage INTEGER NOT NULL DEFAULT 1 CHECK(stage BETWEEN 1 AND 4); DROP INDEX IF EXISTS pmf_active_business;');
+      }
+      connection.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
       const {sql} = connection.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='plan_dossiers'").get();
       if (!sql.includes("'munito'")) connection.exec(readFileSync(new URL('./migrate-munito.sql', import.meta.url), 'utf8'));
       connection.exec('COMMIT');
