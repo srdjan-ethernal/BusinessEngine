@@ -79,7 +79,7 @@ test('normalizing legacy default parameters resumes the same Tavily checkpoint w
     const checkpoint=await db.prepare("SELECT * FROM pmf_checkpoints WHERE task_key='research:0:search'").first();assert.ok(checkpoint);
     const legacySearch=JSON.parse(checkpoint.value_json);legacySearch.version=2;legacySearch.inputHash='a'.repeat(64);
     await db.prepare('UPDATE pmf_checkpoints SET value_json=? WHERE run_id=? AND task_key=?').bind(JSON.stringify(legacySearch),run.id,checkpoint.task_key).run();
-    const stored=await db.prepare('SELECT * FROM businesses').first(),legacyRecord=JSON.parse(stored.record_json);delete legacyRecord.params.innovationLevel;delete legacyRecord.params.ideaDiversity;
+    const stored=await db.prepare('SELECT * FROM businesses').first(),legacyRecord=JSON.parse(stored.record_json);delete legacyRecord.params.innovationLevel;delete legacyRecord.params.ideaDiversity;delete legacyRecord.params.planCount;
     await db.prepare('UPDATE businesses SET record_json=? WHERE owner_id=? AND id=?').bind(JSON.stringify(legacyRecord),'legacy-owner',record.id).run();
     await db.prepare('UPDATE pmf_runs SET brief_hash=? WHERE id=?').bind(createHash('sha256').update(JSON.stringify(legacyRecord.params)).digest('hex'),run.id).run();
     const hydrated=(await call('/api/workspace')).body.businesses[0];assert.equal(hydrated.params.innovationLevel,'standard');assert.equal(hydrated.params.ideaDiversity,'balanced');

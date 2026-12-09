@@ -43,7 +43,7 @@ const AGENTS = [
     return result;
   }
 
-  function simulationParams(params){const copy={...params};if(copy.innovationLevel===undefined||copy.innovationLevel==='standard')delete copy.innovationLevel;if(copy.ideaDiversity===undefined||copy.ideaDiversity==='balanced')delete copy.ideaDiversity;return copy;}
+  function simulationParams(params){const copy={...params};if(copy.innovationLevel===undefined||copy.innovationLevel==='standard')delete copy.innovationLevel;if(copy.ideaDiversity===undefined||copy.ideaDiversity==='balanced')delete copy.ideaDiversity;if(copy.planCount===undefined||copy.planCount===100)delete copy.planCount;return copy;}
   function simulationProposal(ctx,index,params){
     const novelty=['standard','incremental','innovative','disruptive','breakthrough','new_category'].includes(params.innovationLevel)?params.innovationLevel:'standard';
     const diversity=['concentrated','focused','balanced','broad','wide'].includes(params.ideaDiversity)?params.ideaDiversity:'balanced';
@@ -161,7 +161,7 @@ const AGENTS = [
       },
       marketing: {
         reasoning: stage >= 3 ? `The simulated responses show activity around “${x.name}”, but visits and subscriptions are weaker evidence than qualified buying intent. Compare channels by cost and lead quality before expanding the budget.` : `The proposed ${channels} can expose the offer to the target audience. Campaign performance is not available at this stage, so the review focuses on test design and measurable goals.`,
-        evidence: [stageEvidence, stage >= 3 ? `Illustrative budget per idea: ${money(numeric(p.capital) * (stage === 3 ? 0.1 / 30 : 0.2 / 15))}.` : priceEvidence],
+        evidence: [stageEvidence, stage >= 3 ? `Illustrative budget per idea: ${money(numeric(p.capital) * (stage === 3 ? 0.1 : 0.2) / Math.max(1,Math.ceil((p.planCount||100)/2**(stage-1))))}.` : priceEvidence],
         next: 'Run one controlled campaign with consistent budgets and track qualified responses alongside traffic.'
       },
       sales: {
@@ -268,13 +268,13 @@ function ideaContext(){
  if(kind==='affiliate')return {kind,names:['Home office guide','Ergonomic chair comparisons','Headphone reviews','Smart home guide','Laptop accessory recommendations','Monitor comparisons','Travel accessory guide','Photography equipment reviews','Kitchen equipment recommendations','Fitness device guide','E-reader comparisons','Gaming equipment recommendations','Office lighting reviews','Hobby equipment guide','Household tool comparisons'],segments:['for beginners','for small budgets','for advanced users','for remote work','for freelancers','for small teams','for shoppers in DACH'],prices:[12,18,8,15,6,20,5,24,7,10,6,16,5,9,8],icp:['Buying guide reader','Comparison shopper','Newsletter subscriber','Search visitor'],model:'Affiliate commission',problem:'Shoppers struggle to choose between competing products. The idea adds value through clear content and help with buying decisions.',solution:'A content website with comparisons, reviews and demo affiliate recommendations. There is no active affiliate account or confirmed commission revenue.',channels:'Organic search, a newsletter and social media. Catalog: guides, comparisons and reviews.',plan:'The founder selects a niche, the editor prepares content, marketing tracks traffic and the analyst checks demo conversions. Demo timeline: research in 2 weeks, initial content in 4 weeks, audience testing in 4 weeks.'};
  return {kind,names,segments,prices:[18500,4200,12500,28000,35000,16000,2900,6400,22000,1200,3400,4800,19000,25000,7800],icp:['Operations director','Quality manager','Production director','Logistics manager'],model:'B2B sales + service',problem:'Manufacturers struggle with repetitive tasks, workforce availability and consistent quality.',solution:'A modular robotic solution with sensors, integration and training. A pilot cell with performance monitoring and a service package.',channels:'Direct B2B sales, LinkedIn and email. Catalog: a core package, integration and annual servicing.',plan:'The founder owns the decisions. The technical team runs the pilot, sales manages customers, and finance and legal agents provide assessments. Demo timeline: research in 2 weeks, pilot in 6 weeks, sales testing in 4 weeks.'};
 }
-function allIdeas(){const params=simulationParams(state.params),seed=hash(JSON.stringify(params)),ctx=ideaContext();return Array.from({length:100},(_,i)=>{
- const proposal=simulationProposal(ctx,i,state.params),name=proposal.name;
+function allIdeas(){const params=simulationParams(state.params),seed=hash(JSON.stringify(params)),ctx=ideaContext();return Array.from({length:Number.isInteger(state.params.planCount)&&state.params.planCount>=1&&state.params.planCount<=100?state.params.planCount:100},(_,i)=>{
+ const proposal=simulationProposal(ctx,i,state.params),name=state.params.planCount===1?state.params.name:proposal.name;
  const rating=phase=>AgentEvaluations.average(AgentEvaluations.scores(params,i+1,phase));
  const price=ctx.prices[proposal.nameIndex],units=ctx.kind==='dropshipping'?100:ctx.kind==='affiliate'?120:1;
  return {id:i+1,name,score:rating(1),gtmScore:rating(2),marketingAgentScore:rating(3),salesScore:rating(4),metricScore:65+(hash('m'+seed+i)%300)/10,marketingScore:Math.round((rating(3)*.4+(65+(hash('m'+seed+i)%300)/10)*.6)*10)/10,price,investment:Math.round(state.params.capital*(.5+((i+1)%6)*.06)),monthlyCash:Math.round(price*units*(ctx.kind==='dropshipping'?.25:.6+((i+1)%5)*.1)),icp:ctx.icp[proposal.icpIndex],...(proposal.innovationApproach?{innovationApproach:proposal.innovationApproach}:{}),...(proposal.ideaScope?{ideaScope:proposal.ideaScope}:{}),visits:1800+hash('v'+seed+i)%6500,replies:20+hash('e'+seed+i)%160,subscribers:80+hash('s'+seed+i)%600};
 });}
-function rankedIdeas(stage,all=false){let ideas=allIdeas().sort((a,b)=>b.score-a.score||a.id-b.id);if(stage===1)return all?ideas:ideas.slice(0,50);ideas=ideas.slice(0,50).sort((a,b)=>b.gtmScore-a.gtmScore||a.id-b.id);if(stage===2)return all?ideas:ideas.slice(0,30);ideas=ideas.slice(0,30).sort((a,b)=>b.marketingScore-a.marketingScore||a.id-b.id);if(stage===3)return all?ideas:ideas.slice(0,15);return ideas.slice(0,15).map((x,i)=>({...x,preorders:Math.max(3,25-i+hash('o'+x.id)%10)}));}
+function rankedIdeas(stage,all=false){let ideas=allIdeas();for(let current=1;current<=stage;current++){const key=['score','gtmScore','marketingScore','salesScore'][current-1];ideas.sort((a,b)=>b[key]-a[key]||a.id-b.id);if(current===4)return ideas.map((x,i)=>({...x,preorders:Math.max(3,25-i+hash('o'+x.id)%10)}));if(current===stage&&all)return ideas;ideas=ideas.slice(0,Math.max(1,Math.ceil(ideas.length/2)));}return ideas;}
 function financial(x){return {revenue:x.price*(x.preorders||0),roi:Math.round((x.monthlyCash*state.params.roi/x.investment-1)*100),payback:Math.round(x.investment/x.monthlyCash*10)/10};}
 
 return {allIdeas, rankedIdeas, ideaContext};
@@ -297,7 +297,7 @@ export function generateStage(record, stage, generatedAt = Date.now()) {
     const ranking = stage === 2 ? 'gtmScore' : 'marketingScore';
     ideas.sort((a,b) => b[ranking] - a[ranking] || a.id - b.id);
     if (stage === 4) ideas = ideas.map((idea,index) => ({...idea,preorders:Math.max(3,25-index+hash('o'+idea.id)%10)}));
-    selectedIds = ideas.slice(0,stage === 2 ? 30 : 15).map(idea => idea.id);
+    selectedIds = ideas.slice(0,stage === 4 ? ideas.length : Math.max(1,Math.ceil(ideas.length/2))).map(idea => idea.id);
   } else {
     ideas = domain.rankedIdeas(stage, true);
     selectedIds = domain.rankedIdeas(stage).map(idea => idea.id);

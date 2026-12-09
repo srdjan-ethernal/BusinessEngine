@@ -26,9 +26,27 @@ test('an omitted market during update retains the existing region',async t=>{
   const f=fixture();t.after(()=>f.close());const project=await f.create();delete project.params.region;const saved=await f.save(project);assert.equal(saved.status,200);assert.equal(saved.body.business.params.region,'Serbia');
 });
 
+test('plan count is a validated saved parameter, defaults to100 and omitted updates retain the chosen count',async t=>{
+  const f=fixture();t.after(()=>f.close());let project=await f.create({planCount:13});assert.equal(project.params.planCount,13);
+  delete project.params.planCount;assert.equal((await f.save(project)).body.business.params.planCount,13);
+  for(const value of [0,-1,101,1.5,'1',null]){
+    const invalid=record({planCount:value});invalid.id='invalid-count';assert.equal((await f.call('/api/businesses','POST',{record:invalid})).status,400);
+  }
+  project=await f.project();project.params.planCount=1;assert.equal((await f.save(project)).body.business.params.planCount,1);
+  assert.deepEqual(canonicalBrief({...record().params,planCount:100}),canonicalBrief(record().params));
+});
+
+test('changing plan count resets results and prevents the old paid run from continuing',async t=>{
+  const f=fixture(async(_,ctx)=>{await ctx.save('old-plan',{retained:true});throw new Error('Interrupted');});t.after(()=>f.close());
+  await f.create();await f.start();await f.api.processDue();const run=await f.db.prepare('SELECT * FROM pmf_runs').first();
+  const project=await f.project();assert.equal(project.params.planCount,100);project.params.planCount=1;
+  assert.equal((await f.save(project)).status,200);assert.ok((await f.project()).phases.every(phase=>phase.status==='idle'));
+  assert.equal((await f.db.prepare('SELECT status FROM pmf_runs WHERE id=?').bind(run.id).first()).status,'superseded');assert.deepEqual((await f.project()).results,{});
+});
+
 test('normalizing legacy default fields preserves paid run identity, checkpoints and completed history',async t=>{
   let invocation=0;const f=fixture(async(_,ctx)=>{if(++invocation===1){const reservationId=await ctx.reserveRequest({estimatedInputTokens:10,maxOutputTokens:20});await ctx.recordUsage({reservationId,inputTokens:10,outputTokens:20,totalTokens:30});await ctx.save('concepts',{version:1,data:{retained:true}});throw new Error('Interrupted');}assert.equal((await ctx.load('concepts')).data.retained,true);return output();});t.after(()=>f.close());
-  await f.create();await f.start();await f.api.processDue();const row=await f.db.prepare('SELECT record_json FROM businesses').first(),legacy=JSON.parse(row.record_json);delete legacy.params.innovationLevel;delete legacy.params.ideaDiversity;await f.db.prepare('UPDATE businesses SET record_json=?').bind(JSON.stringify(legacy)).run();
+  await f.create();await f.start();await f.api.processDue();const row=await f.db.prepare('SELECT record_json FROM businesses').first(),legacy=JSON.parse(row.record_json);delete legacy.params.innovationLevel;delete legacy.params.ideaDiversity;delete legacy.params.planCount;await f.db.prepare('UPDATE businesses SET record_json=?').bind(JSON.stringify(legacy)).run();
   const before=await f.db.prepare('SELECT * FROM pmf_runs').first(),job=await f.db.prepare('SELECT token FROM jobs WHERE stage=1').first();assert.equal(before.brief_hash,createHash('sha256').update(JSON.stringify(legacy.params)).digest('hex'));
   let project=await f.project();assert.equal(project.phases[0].runId,before.id);assert.equal(project.params.innovationLevel,'standard');assert.equal(project.params.ideaDiversity,'balanced');assert.equal((await f.save(project)).status,200);assert.equal((await f.db.prepare('SELECT token FROM jobs WHERE stage=1').first()).token,job.token);assert.equal((await f.db.prepare('SELECT status FROM pmf_runs').first()).status,'paused');
   await f.start();assert.equal((await f.api.processDue()).completed,1);assert.equal((await f.db.prepare('SELECT count(*) AS count FROM pmf_runs').first()).count,1);assert.equal((await f.db.prepare('SELECT requests FROM pmf_runs').first()).requests,1);

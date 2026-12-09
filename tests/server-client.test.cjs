@@ -161,8 +161,8 @@ test('the real SQLite API supports frontend create, all four stages, stored eval
       clock += 11;
       await app.run('refreshServerWorkspace()');
       assert.equal(app.run(`state.phases[${stage - 1}].status`), 'complete');
-      assert.equal(app.run(`rankedIdeas(${stage},true).length`), [100, 50, 30, 15][stage - 1]);
-      assert.equal(app.run(`rankedIdeas(${stage}).length`), [50, 30, 15, 15][stage - 1]);
+      assert.equal(app.run(`rankedIdeas(${stage},true).length`), [100, 50, 25, 13][stage - 1]);
+      assert.equal(app.run(`rankedIdeas(${stage}).length`), [50, 25, 13, 13][stage - 1]);
     }
     const idea = app.run('rankedIdeas(4)[0].id');
     await app.run(`window.BusinessServer.loadEvaluation(state,4,${idea})`);

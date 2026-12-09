@@ -42,7 +42,7 @@ export function createGeminiHttpMock({apiKey,searchApiKey,industry,region,year,p
         kind='research_json';assert.equal(prompt.citationUriRegistry.length,2);assert.ok(prompt.citationUriRegistry.every(source=>sourceUrls.has(source.url)));
         data={summary:narrative,findings:prompt.citationUriRegistry.map(source=>({claim:'A retrieved source describes a manufacturing customer constraint requiring a measured robotic pilot.',sourceUrls:[source.url]})),gaps:['Customer interviews and current supplier quotations remain necessary.'],queries:prompt.executedQueries};
       }else if(properties.concepts){
-        kind='concepts_json';data={concepts:Array.from({length:100},(_,index)=>({id:index+1,name:'Integrated robot application '+(index+1),segment:'Manufacturing customer segment '+(index+1),oneLine:'A specific robotic pilot addressing production workflow constraint '+(index+1)}))};
+        kind='concepts_json';data={concepts:Array.from({length:prompt.brief.planCount??100},(_,index)=>({id:index+1,name:'Integrated robot application '+(index+1),segment:'Manufacturing customer segment '+(index+1),oneLine:'A specific robotic pilot addressing production workflow constraint '+(index+1)}))};
       }else if(properties.plans){
         kind='plans_json';data={plans:prompt.concepts.map(concept=>makePlan(concept,prompt.research.sources.slice(0,2).map(source=>source.id)))};
       }else if(properties.sections){
@@ -74,7 +74,7 @@ export function createOpenAIHttpMock({apiKey,industry,region,year,innovationLeve
       data={summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source identifies a customer problem requiring further validation.',sourceUrls:[source.url]})),gaps:['Customer interviews and supplier quotations remain unverified.'],queries:[query]};
       searchOutput=[{type:'web_search_call',status:'completed',action:{type:'search',query,sources}}];
     }else if(properties.concepts){
-      kind='concepts_json';data={concepts:Array.from({length:100},(_,index)=>({id:index+1,name:'Custom industry opportunity '+(index+1),segment:'Customer segment '+(index+1),oneLine:'A concrete offer for a distinct customer problem in the selected industry '+(index+1)}))};
+      kind='concepts_json';data={concepts:Array.from({length:prompt.brief.planCount??100},(_,index)=>({id:index+1,name:'Custom industry opportunity '+(index+1),segment:'Customer segment '+(index+1),oneLine:'A concrete offer for a distinct customer problem in the selected industry '+(index+1)}))};
     }else if(properties.plans){
       kind='plans_json';data={plans:prompt.concepts.map(concept=>makePlan(concept,prompt.research.sources.slice(0,2).map(source=>source.id)))};
     }else if(properties.sections){

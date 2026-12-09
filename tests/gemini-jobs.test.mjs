@@ -72,5 +72,5 @@ test('Gemini search, quota and model failures pause safely without simulation fa
 
 test('later simulated stages retain Gemini PMF plans and selected IDs',()=>{
   const ideas=Array.from({length:100},(_,index)=>({...output().ideas[0],id:index+1,name:'Gemini plan '+(index+1)}));const project={params:record().params,results:{1:{provider:'gemini',ideas,selectedIds:ideas.slice(50).map(idea=>idea.id)}}};
-  for(const stage of [2,3,4]){const accepted=new Set(project.results[stage-1].selectedIds);const result=generateStage(project,stage);assert.equal(result.provider,'simulation');assert.ok(result.ideas.every(idea=>accepted.has(idea.id)&&idea.name==='Gemini plan '+idea.id&&idea.plan.provenance.provider==='gemini'));assert.equal(result.selectedIds.length,stage===2?30:15);project.results[stage]=result;}
+  for(const stage of [2,3,4]){const accepted=new Set(project.results[stage-1].selectedIds);const result=generateStage(project,stage);assert.equal(result.provider,'simulation');assert.ok(result.ideas.every(idea=>accepted.has(idea.id)&&idea.name==='Gemini plan '+idea.id&&idea.plan.provenance.provider==='gemini'));assert.equal(result.selectedIds.length,stage===4?accepted.size:Math.max(1,Math.ceil(accepted.size/2)));project.results[stage]=result;}
 });

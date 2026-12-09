@@ -51,7 +51,36 @@ test('industry is escaped free text and both choice controls expose the exact op
   assert.deepEqual([...innovation.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)].map(match=>[match[1],match[2]]),[['standard','Standard business'],['incremental','Incremental innovation'],['innovative','Innovative business'],['disruptive','Market disruption'],['breakthrough','Breakthrough innovation'],['new_category','Entirely new idea']]);
   assert.deepEqual([...diversity.matchAll(/<option value="([^"]+)"[^>]*>([^<]+)<\/option>/g)].map(match=>[match[1],match[2]]),[['concentrated','Concentrated'],['focused','Moderately concentrated'],['balanced','Balanced'],['broad','Broad'],['wide','Very broad']]);
   assert.match(innovation,/value="disruptive" selected/);assert.match(diversity,/value="wide" selected/);
-  assert.match(html,/whether the 100 ideas stay close to one another/);
+  assert.match(html,/whether the requested ideas stay close to one another/);
+});
+
+test('plan count is saved, validates whole numbers and preserves a single founder idea',async()=>{
+  const {generateStage}=await import('../server/engine.mjs');
+  const stored={},app=fixture({stored});app.run('newBusiness()');assert.equal(app.run('state.params.planCount'),100);
+  assert.match(app.run('setup()'),/name="planCount" type="number"[^>]*min="1" max="100" step="1"/);
+  const base={...app.json('state.params'),name:'My exoskeleton idea',advantages:'Engineering team',notes:'Wearable support for warehouse workers.'};
+  for(const planCount of ['0','101','1.5','']){app.fill({...base,planCount});assert.equal(app.run('readForm()'),null);}
+  app.fill({...base,planCount:'1'});app.run('commitForm(true)');assert.equal(app.run('state.params.planCount'),1);
+  assert.equal(app.run('allIdeas()[0].name'),'My exoskeleton idea');const id=app.run('state.id'),reopened=fixture({stored});reopened.run(`selectBusiness(${JSON.stringify(id)})`);assert.equal(reopened.run('state.params.planCount'),1);
+  assert.match(reopened.run('window.BusinessViews.detail(state)'),/Number of business plans/);
+  for(const count of [1,2,3,7,13,100]){
+    app.set(project(app,{name:'My own business idea',planCount:count}));const record=app.json('state');let input=count;
+    for(let stage=1;stage<=4;stage++){
+      const output=generateStage(record,stage);assert.equal(output.ideas.length,input);
+      const kept=stage===4?input:Math.max(1,Math.ceil(input/2));assert.equal(output.selectedIds.length,kept);
+      assert.equal(app.run(`rankedIdeas(${stage},true).length`),input);assert.equal(app.run(`rankedIdeas(${stage}).length`),kept);
+      assert.deepEqual(output.ideas,app.json(`rankedIdeas(${stage},true)`));input=kept;
+    }
+  }
+});
+
+test('real research notices and stage counts use the project count rather than server defaults',()=>{
+  const app=fixture({server:true});app.set(project(app,{planCount:1}));
+  app.run('serverCapabilities={pmf:{provider:"gemini",ready:true,agentCount:22,assessments:2200,plans:100,documentVersion:1}};state.phases[0]={status:"idle",live:true,provider:"gemini"};');
+  assert.match(app.run('pmfSetupNotice()'),/writes 1 detailed analysis/);assert.equal(app.run('configuredAssessments()'),22);
+  assert.match(app.run('phaseView()'),/From evidence to 1 detailed business analysis/);
+  assert.match(app.run('taskMarkup(0)'),/Business plans written<\/span><strong>0 \/ 1/);
+  app.run('state.params.planCount=7');assert.match(app.run('stepper()'),/7 → 4 ideas/);assert.match(app.run('stepper()'),/4 → 2 ideas/);assert.match(app.run('stepper()'),/2 → 1 ideas/);
 });
 
 test('form save and browser reopen preserve the new settings and show their labels in details',()=>{

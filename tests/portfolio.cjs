@@ -7,7 +7,7 @@ const dist = path.join(__dirname, '..');
 const STORAGE = 'forge-businesses-v2';
 const LEGACY = 'forge-business-engine-v1';
 const INITIAL_TIME = Date.UTC(2026, 9, 11, 10, 0);
-const defaultedParameters=params=>({...params,innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity});
+const defaultedParameters=params=>({...params,innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity,planCount:params.planCount??100});
 
 function boot(initialStorage = {}) {
   let now = INITIAL_TIME;
@@ -187,7 +187,7 @@ assert.equal(run('state.meta.activity.length'), launchActivity, 'Launching again
 
 // Existing financial exports and multi-stage selection remain available per business.
 assert.equal(run('allIdeas().length'), 100);
-for (const [stage, count] of [[1, 50], [2, 30], [3, 15], [4, 15]]) {
+for (const [stage, count] of [[1, 50], [2, 25], [3, 13], [4, 13]]) {
   assert.equal(run(`rankedIdeas(${stage}).length`), count);
 }
 assert.equal(run('rankedIdeas(2).every(x=>rankedIdeas(1).some(a=>a.id===x.id))'), true);
@@ -201,12 +201,12 @@ run('exportProject()');
 const exported = JSON.parse(run('window.lastDownload.content'));
 assert.equal(exported.project.id, newId);
 assert.equal(exported.results.length, 4);
-assert.equal(exported.results[3].ideas.length, 15);
+assert.equal(exported.results[3].ideas.length, 13);
 assert.equal(typeof exported.results[3].ideas[0].financialModel.roi, 'number');
 assert.equal(typeof exported.results[3].ideas[0].financialModel.revenue, 'number');
 run('exportCSV(4)');
 const csv = run('window.lastDownload.content');
-assert.equal(csv.split('\r\n').length, 16);
+assert.equal(csv.split('\r\n').length, 14);
 assert.equal(csv.includes('DEMO SIMULATION'), true);
 assert.equal(run("esc('<img onerror=1>')"), '&lt;img onerror=1&gt;');
 

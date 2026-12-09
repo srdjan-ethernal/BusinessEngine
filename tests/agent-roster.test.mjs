@@ -13,7 +13,7 @@ const record=(id='roster-project')=>({id,created:true,activeStep:1,params:{name:
 const hash=value=>{let result=0;for(const character of value)result=(result*31+character.charCodeAt(0))>>>0;return result;};
 const originalScore=(params,ideaId,stage,code)=>{
   // Historical seeds predate these default-valued fields added by API hydration.
-  const originalParams={...params};if(originalParams.innovationLevel==='standard')delete originalParams.innovationLevel;if(originalParams.ideaDiversity==='balanced')delete originalParams.ideaDiversity;
+  const originalParams={...params};if(originalParams.innovationLevel==='standard')delete originalParams.innovationLevel;if(originalParams.ideaDiversity==='balanced')delete originalParams.ideaDiversity;if(originalParams.planCount===100)delete originalParams.planCount;
   return 62+hash(hash(JSON.stringify(originalParams))+'|'+(ideaId-1)+'|'+stage+'|'+(Number(code.slice(1))-1))%370/10;
 };
 const generatedOutput=()=>({stage:1,provider:'openai',ideas:Array.from({length:100},(_,index)=>({id:index+1,name:'Current plan '+(index+1),score:80})),selectedIds:Array.from({length:50},(_,index)=>index+1),evaluations:Object.fromEntries(Array.from({length:100},(_,index)=>[index+1,simulation.agentDefinitions.map(agent=>({...agent,score:80,provider:'openai',reasoning:'A saved assessment for the current team',evidence:['Recorded source evidence'],next:'Validate the pilot with customers.'}))]))});
@@ -84,7 +84,7 @@ test('a saved 24-agent simulation keeps its original selected cohort and PMF dat
     ...ideas.map(idea=>f.db.prepare('INSERT INTO idea_evaluations(owner_id,business_id,stage,idea_id,ratings_json,provider,generated_at) VALUES(?,?,?,?,?,?,?)').bind('owner','roster-project',1,idea.id,JSON.stringify(historicalRatings(idea.id)),'simulation','2026-11-01T00:00:00Z'))
   ]);
   const saved=await f.project();assert.equal(saved.results[1].agentCount,24);assert.equal((await f.call('/api/businesses/roster-project/stages/2/start','POST',{expectedRevision:saved.revision})).status,200);await new Promise(resolve=>setTimeout(resolve,15));await f.api.processDue();const project=await f.project(),next=project.results[2];
-  assert.equal(next.ideas.length,50);assert.deepEqual([...next.ideas.map(idea=>idea.id)].sort((a,b)=>a-b),[...selected].sort((a,b)=>a-b));assert.equal(next.agentCount,22);assert.equal(next.selectedIds.length,30);
+  assert.equal(next.ideas.length,50);assert.deepEqual([...next.ideas.map(idea=>idea.id)].sort((a,b)=>a-b),[...selected].sort((a,b)=>a-b));assert.equal(next.agentCount,22);assert.equal(next.selectedIds.length,25);
   for(const idea of next.ideas){const previous=ideas.find(saved=>saved.id===idea.id);for(const field of ['name','score','price','investment','monthlyCash','icp','snapshotNote'])assert.equal(idea[field],previous[field]);const evaluation=await f.call(`/api/businesses/roster-project/evaluations/2/${idea.id}`);assert.equal(evaluation.body.ratings.length,22);assert.ok(evaluation.body.ratings.every(rating=>activeIds.includes(rating.id)&&rating.score===originalScore(created.params,idea.id,2,rating.code)));}
   assert.equal((await f.db.prepare("SELECT ideas_json FROM stage_outputs WHERE business_id='roster-project' AND stage=1").first()).ideas_json,encodedIdeas);assert.equal(f.calls,0);
 });

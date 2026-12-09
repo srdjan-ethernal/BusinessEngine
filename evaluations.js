@@ -21,6 +21,7 @@
     const seedParams = {...params};
     if(seedParams.innovationLevel === undefined || seedParams.innovationLevel === 'standard') delete seedParams.innovationLevel;
     if(seedParams.ideaDiversity === undefined || seedParams.ideaDiversity === 'balanced') delete seedParams.ideaDiversity;
+    if(seedParams.planCount === undefined || seedParams.planCount === 100) delete seedParams.planCount;
     const seed = hash(JSON.stringify(seedParams));
     const index = Number(ideaId) - 1;
     return agents.map((agent, agentIndex) => {
@@ -132,7 +133,7 @@
       },
       marketing: {
         reasoning: stage >= 3 ? `The simulated responses show activity around “${x.name}”, but visits and subscriptions are weaker evidence than qualified buying intent. Compare channels by cost and lead quality before expanding the budget.` : `The proposed ${channels} can expose the offer to the target audience. Campaign performance is not available at this stage, so the review focuses on test design and measurable goals.`,
-        evidence: [stageEvidence, stage >= 3 ? `Illustrative budget per idea: ${money(numeric(p.capital) * (stage === 3 ? 0.1 / 30 : 0.2 / 15))}.` : priceEvidence],
+        evidence: [stageEvidence, stage >= 3 ? `Illustrative budget per idea: ${money(numeric(p.capital) * (stage === 3 ? 0.1 : 0.2) / Math.max(1,Math.ceil((p.planCount||100)/2**(stage-1))))}.` : priceEvidence],
         next: 'Run one controlled campaign with consistent budgets and track qualified responses alongside traffic.'
       },
       sales: {

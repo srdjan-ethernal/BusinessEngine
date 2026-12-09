@@ -13,17 +13,26 @@ export const IDEA_DIVERSITIES={
   broad:'Explore multiple customer segments, customer problems and commercial approaches across the chosen industry. Produce 100 distinct proposals.',
   wide:'Explore widely across customer segments and the industry value chain, including different offers, delivery models and business models. Produce 100 distinct proposals.'
 };
+export const DEFAULT_PLAN_COUNT=100;
+export function projectPlanCount(params={}){
+  const count=params.planCount===undefined?DEFAULT_PLAN_COUNT:params.planCount;
+  if(!Number.isInteger(count)||count<1||count>100)throw new Error('Choose a whole number of business plans from 1 to 100.');
+  return count;
+}
+export const survivingCount=count=>Math.max(1,Math.ceil(count/2));
 export function canonicalBrief(params){
   const result={...params};
   if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;
   if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;
+  if(result.planCount===undefined||result.planCount===DEFAULT_PLAN_COUNT)delete result.planCount;
   return result;
 }
 export function ideationSettings(params){
   const innovationLevel=params.innovationLevel||'standard',ideaDiversity=params.ideaDiversity||'balanced';
+  const planCount=projectPlanCount(params);
   if(!Object.hasOwn(INNOVATION_LEVELS,innovationLevel)||!Object.hasOwn(IDEA_DIVERSITIES,ideaDiversity))throw new Error('Unsupported project ideation settings');
-  return {innovationLevel,innovationDescription:INNOVATION_LEVELS[innovationLevel],ideaDiversity,diversityDescription:IDEA_DIVERSITIES[ideaDiversity],
-    generationDirective:'Respect the requested novelty and diversity while staying inside the chosen industry, region, founder constraints and capital budget. Novelty is a design target, never proof of originality, technical feasibility, demand or returns. Mark unproven claims and validation needs explicitly.',
+  return {innovationLevel,innovationDescription:INNOVATION_LEVELS[innovationLevel],ideaDiversity,diversityDescription:planCount===1?'Develop only the founder’s own business idea from the project name and notes. Do not generate alternative businesses.':IDEA_DIVERSITIES[ideaDiversity].replaceAll('100 distinct',planCount+' distinct'),
+    generationDirective:'Respect the requested novelty and diversity while staying inside the chosen industry, region, founder constraints and capital budget. '+(planCount===1?'Expand only the founder’s own idea from the project name and notes, preserving its identity. Do not replace it with another idea. ':'Use the founder’s idea and notes as the starting point for the requested proposals. ')+'Novelty is a design target, never proof of originality, technical feasibility, demand or returns. Mark unproven claims and validation needs explicitly.',
     evaluationDirective:'Assess each proposal against the requested novelty level and the intended diversity of the full portfolio. Do not automatically reward innovation or penalize a proven standard model. Judge customer value, evidence, feasibility, economics and fit; identify unsupported novelty claims and adoption risks.'};
 }
 export function publicIdeationKeywords(params){

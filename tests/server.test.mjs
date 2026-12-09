@@ -298,8 +298,8 @@ test('the simulation provider preserves the four-stage funnel and individual sav
   const business = record('engine-project');
   const original = structuredClone(business);
   const stages = [1, 2, 3, 4].map(stage => generateStage(business, stage, INITIAL_TIME));
-  assert.deepEqual(stages.map(s => s.ideas.length), [100, 50, 30, 15]);
-  assert.deepEqual(stages.map(s => s.selectedIds.length), [50, 30, 15, 15]);
+  assert.deepEqual(stages.map(s => s.ideas.length), [100, 50, 25, 13]);
+  assert.deepEqual(stages.map(s => s.selectedIds.length), [50, 25, 13, 13]);
   for (let index = 0; index < stages.length; index++) {
     const output = stages[index];
     assert.equal(output.provider, 'simulation');

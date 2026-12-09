@@ -11,7 +11,7 @@ test('later simulated stages keep actual PMF plans and respect the previous sele
     assert.equal(output.provider,'simulation');
     assert.equal(output.ideas.length,previous.size);
     assert.ok(output.ideas.every(idea=>previous.has(idea.id)&&idea.name==='Researched offer '+idea.id&&idea.plan.executiveSummary==='Stored AI plan'&&idea.icp==='Actual target buyer'));
-    assert.equal(output.selectedIds.length,stage===2?30:15);
+    assert.equal(output.selectedIds.length,stage===4?previous.size:Math.max(1,Math.ceil(previous.size/2)));
     assert.ok(Object.values(output.evaluations).every(ratings=>ratings.length===agentDefinitions.length&&ratings.every(r=>r.provider==='simulation'&&!['robotics','government'].includes(r.id))));
     record.results[stage]=output;
   }

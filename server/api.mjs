@@ -218,7 +218,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
 
   const innovationLevels=['standard','incremental','innovative','disruptive','breakthrough','new_category'];
   const ideaDiversities=['concentrated','focused','balanced','broad','wide'];
-  const canonicalParams=value=>{const result={...value};if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;return result;};
+  const canonicalParams=value=>{const result={...value};if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;if(result.planCount===undefined||result.planCount===100)delete result.planCount;return result;};
   function params(value,existing={}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Business parameters are required.');
     const capital = value.capital, roi = value.roi;
@@ -234,8 +234,10 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       website: text(value.website, 'Website', 2000),
       notes: text(value.notes, 'Notes', 6000),
       innovationLevel:value.innovationLevel===undefined?existing.innovationLevel??'standard':value.innovationLevel,
-      ideaDiversity:value.ideaDiversity===undefined?existing.ideaDiversity??'balanced':value.ideaDiversity
+      ideaDiversity:value.ideaDiversity===undefined?existing.ideaDiversity??'balanced':value.ideaDiversity,
+      planCount:value.planCount===undefined?existing.planCount??100:value.planCount
     };
+    if(!Number.isInteger(result.planCount)||result.planCount<1||result.planCount>100)fail(400,'Choose a whole number of business plans from 1 to 100.');
     if(!innovationLevels.includes(result.innovationLevel))fail(400,'Choose a valid innovation level.');
     if(!ideaDiversities.includes(result.ideaDiversity))fail(400,'Choose a valid idea diversity.');
     for (const key of ['linkedin', 'website']) {
@@ -354,7 +356,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
 
   function hydrate(row, jobRows, outputRows,metadataRows=[],evaluationRows=[],dossierRows=[]) {
     const record = JSON.parse(row.record_json);
-    record.params.innovationLevel??='standard';record.params.ideaDiversity??='balanced';
+    record.params.innovationLevel??='standard';record.params.ideaDiversity??='balanced';record.params.planCount??=100;
     record.revision = row.revision;
     record.savedAt = row.updated_at;
     record.phases = durations.map((duration, index) => {
