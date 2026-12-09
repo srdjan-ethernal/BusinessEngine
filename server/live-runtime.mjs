@@ -8,6 +8,7 @@ import {agentDefinitions} from './engine.mjs';
 import {canonicalBrief} from './project-parameters.mjs';
 import {DOSSIER_VERSION,DOSSIER_PAGE_COUNT} from './dossier-spec.mjs';
 import {createDossierStore} from './dossier-store.mjs';
+import {publicResearchError,researchFailure} from './research-errors.mjs';
 
 const abort = () => new DOMException('The research run was paused, replaced, or claimed by another worker.', 'AbortError');
 const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) && Number(value)>=min && Number(value)<=max ? Number(value) : fallback;
@@ -100,7 +101,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       const savedVersion=run?saved.documentVersion||0:complete?0:documentVersion;
       const savedWorkTotal=savedStats.total||pmfWorkTotal(savedCount,savedVersion),savedAssessments=savedStats.evaluationsTotal||savedCount*100;
       const stats={phase:complete?'complete':'ready',completed:complete?savedWorkTotal:0,total:savedWorkTotal,researchCompleted:complete?PMF_RESEARCH_AREAS.length:0,researchTotal:PMF_RESEARCH_AREAS.length,plansCompleted:complete?100:0,plansTotal:100,evaluationsCompleted:complete?savedAssessments:0,evaluationsTotal:savedAssessments,reportsCompleted:complete&&savedVersion===DOSSIER_VERSION?100:0,reportsTotal:savedVersion===DOSSIER_VERSION?100:0,planResearchCompleted:complete&&savedVersion===DOSSIER_VERSION?100:0,planResearchTotal:savedVersion===DOSSIER_VERSION?100:0,...savedStats,agentCount:savedCount};
-      Object.assign(phase,{live:true,documentVersion:savedVersion,provider:complete&&storedProvider?storedProvider:run?savedProvider(run):provider,agentCount:savedCount,assessments:savedAssessments,rosterChanged:!complete&&Boolean(run)&&!sameRoster(saved),progress:complete?100:Math.min(99,Math.floor((stats.completed||0)/savedWorkTotal*100)),workTotal:savedWorkTotal,message:stats.phase||'ready',stats,runId:run?.id||null,usage:run?{requests:run.requests,tokens:run.tokens,reservedTokens:run.reserved_tokens,inputTokens:run.input_tokens,outputTokens:run.output_tokens,webSearchCalls:run.search_calls,requestLimit:run.request_limit,tokenLimit:run.token_limit}:null});
+      Object.assign(phase,{live:true,documentVersion:savedVersion,provider:complete&&storedProvider?storedProvider:run?savedProvider(run):provider,agentCount:savedCount,assessments:savedAssessments,rosterChanged:!complete&&Boolean(run)&&!sameRoster(saved),progress:complete?100:Math.min(99,Math.floor((stats.completed||0)/savedWorkTotal*100)),workTotal:savedWorkTotal,message:stats.phase||'ready',stats,lastFailure:complete?null:savedStats.lastFailure||null,runId:run?.id||null,usage:run?{requests:run.requests,tokens:run.tokens,reservedTokens:run.reserved_tokens,inputTokens:run.input_tokens,outputTokens:run.output_tokens,webSearchCalls:run.search_calls,requestLimit:run.request_limit,tokenLimit:run.token_limit}:null});
     }
     return record;
   }
@@ -140,7 +141,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     try{
       await check();
       const output=await pmf.run(record,{
-        signal:controller.signal,generatedAt,documentVersion:runDocumentVersion,
+        signal:controller.signal,generatedAt,documentVersion:runDocumentVersion,previousFailure:JSON.parse(run.progress_json).lastFailure||null,
         async loadDossier(ideaId){await check();return dossierStore.load({runId:run.id,ownerId,businessId,ideaId});},
         async saveDossier(dossier,pdf){await check();return dossierStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,dossier,pdf});},
         async load(key){await check();const saved=await one('SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key=?',run.id,key);return saved?JSON.parse(saved.value_json):null;},
@@ -152,7 +153,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
         async report(progress){
           await check();const completed=Math.max(0,Math.min(runWorkTotal,Number(progress.completed)||0));
           const normalizedProgress={...progress,total:runWorkTotal,agentCount,evaluationsTotal:assessments,researchTotal:PMF_RESEARCH_AREAS.length,plansTotal:100};
-          await statement(`UPDATE pmf_runs SET completed=?,progress_json=?,updated_at=? WHERE ${guard} AND completed<=?`,completed,encode(normalizedProgress),now(),...args(),completed).run();
+          await statement(`UPDATE pmf_runs SET completed=?,progress_json=json_patch(progress_json,?),updated_at=? WHERE ${guard} AND completed<=?`,completed,encode(normalizedProgress),now(),...args(),completed).run();
         },
         async reserveRequest(meta={}){
           await check();const reservation=randomUUID();
@@ -192,7 +193,13 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       const ledger=await one('SELECT * FROM pmf_runs WHERE id=?',run.id);
       return {...output,...(output.documentVersion===DOSSIER_VERSION?{dossierRunId:run.id}:{}),usage:{...output.usage,inputTokens:ledger.input_tokens,outputTokens:ledger.output_tokens,totalTokens:ledger.tokens,webSearchCalls:ledger.search_calls,requests:ledger.requests,reservedTokens:ledger.reserved_tokens,requestLimit:ledger.request_limit,tokenLimit:ledger.token_limit}};
     }catch(error){
-      if(error?.code==='budget')throw error;
+      if(error?.name!=='AbortError'&&!controller.signal.aborted){
+        const latest=await one(`SELECT progress_json FROM pmf_runs WHERE ${guard}`,...args());
+        if(latest){
+          const previous=JSON.parse(latest.progress_json).lastFailure,failure=researchFailure(error,{provider,occurredAt:now(),previous,configurationMessage:capabilities().pmf.reason});
+          await statement(`UPDATE pmf_runs SET progress_json=json_set(progress_json,'$.lastFailure',json(?)),updated_at=? WHERE ${guard}`,encode(failure),now(),...args()).run();
+        }
+      }
       throw error;
     }finally{
       clearInterval(heartbeat);if(active.get(run.id)===entry)active.delete(run.id);
@@ -200,7 +207,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     }
   }
 
-  return {generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,isBackgroundStage:stage=>live&&stage===1,
+  return {generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,describeError:error=>publicResearchError(error,{provider,configurationMessage:capabilities().pmf.reason}),isBackgroundStage:stage=>live&&stage===1,
     async close(){closed=true;for(const entry of active.values())entry.controller.abort(abort());}
   };
 }

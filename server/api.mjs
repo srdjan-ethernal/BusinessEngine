@@ -35,6 +35,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
   const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
+    if(typeof engine?.describeError==='function')return engine.describeError(error);
     if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
     if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';
     if(error?.provider==='tavily')return error.code==='rate_limit'?'Tavily search quota or rate limit was reached. Resume later.':error.code==='search_configuration'?'Configure a valid TAVILY_API_KEY on the server before resuming source research.':'Tavily source search could not finish. Resume later to retry.';

@@ -40,6 +40,10 @@ The server automatically tries **Resume real research** every two hours after a 
 
 Defaults are 1,000 external requests, 12,000,000 accounted/reserved model tokens per PMF run, and one concurrent task. Eight global research tasks and 100 proposal-specific research tasks each use Tavily search followed by Gemini structured extraction. The complete workflow has 749 logical tasks and 857 external requests before retries. Each successful search has a durable checkpoint, so extraction failures do not repeat it.
 
+If research pauses, **Last failed attempt** records the failed task, safe error category, time and consecutive attempt count. These details survive **Pause automatic retries** and a server restart. Failures from older versions cannot be reconstructed after their error was cleared; resume once after updating to record the next failure. The interface also shows the exact saved-task count, including progress below 1%.
+
+Executed queries are recorded directly from Tavily, and extracted citations are constrained to retrieved URLs. Research extraction requests concise output. If Gemini explicitly reports that its response was cut off at the output limit, the next authorized resume increases only that unfinished task's response allowance, up to four times its original allowance and at most 32,000 tokens. The existing run request/token budget still applies. Saved work and successful searches are reused; a format or quota error does not trigger a larger response allowance.
+
 To raise a limit while retaining both keys and other settings:
 
 ```sh

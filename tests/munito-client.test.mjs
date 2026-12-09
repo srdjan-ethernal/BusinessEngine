@@ -12,7 +12,7 @@ const usage={prompt_tokens:12,completion_tokens:8,total_tokens:20,completion_tok
 const result=(text='{"answer":"verified"}',extra={})=>({model:DEFAULT_MUNITO_MODEL,id:'munito-mock',usage,choices:[{finish_reason:'stop',message:{role:'assistant',content:text,reasoning_content:'Private thoughts are not an answer.'}}],...extra});
 const searchResult=()=>({results:[{url:firstUri,title:'Industry report',content:'Factories need smaller supervised robot pilots.'},{url:secondUri,title:'Buyer study',content:'Buyer willingness to pay remains unvalidated.'}],request_id:'tavily-mock'});
 const json=(value,headers={})=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json',...headers}});
-const researchData=(url=firstUri)=>({findings:[{claim:'Factories need smaller supervised robot pilots.',sourceUrls:[url]}],queries:[query]});
+const researchData=(url=firstUri)=>({findings:[{claim:'Factories need smaller supervised robot pilots.',sourceUrls:[url]}]});
 
 test('Munito pins EU Chat Completions, bearer auth and strict JSON schema without stored output or overflow',async()=>{
   let request;const reservations=[],usages=[];
@@ -40,6 +40,7 @@ test('Munito research uses Tavily snippets, accounts both requests and preserves
   const value=await client.request({...args,schema:researchSchema,webSearch:true,searchQuery:query,beforeRequest:meta=>{reservations.push(meta);return 'reservation-'+reservations.length;},onUsage:meta=>usages.push(meta)});
   assert.deepEqual(calls.map(call=>call.url),['https://api.tavily.com/search',MUNITO_EU_BASE_URL+'/chat/completions']);assert.equal(calls[0].body.search_depth,'basic');assert.equal(calls[0].body.auto_parameters,false);assert.equal(calls[1].body.tools,undefined);
   const extraction=JSON.parse(calls[1].body.messages[1].content);assert.deepEqual(extraction.originalInput,args.input);assert.deepEqual(extraction.citationUriRegistry.map(source=>source.url),[firstUri,secondUri]);assert.match(extraction.retrievedSnippets[0].snippet,/smaller supervised/);assert.deepEqual(extraction.executedQueries,[query]);
+  const outputSchema=calls[1].body.response_format.json_schema.schema;assert.deepEqual(outputSchema.properties.findings.items.properties.sourceUrls.items.enum,[firstUri,secondUri]);assert.equal(Object.hasOwn(outputSchema.properties,'queries'),false);assert.equal(outputSchema.required.includes('queries'),false);assert.ok(researchSchema.properties.queries,'The shared schema must remain unchanged');assert.deepEqual(value.data.queries,[query]);assert.match(calls[1].body.messages[0].content,/Be concise/);
   assert.deepEqual(value.sources.map(source=>source.url),[firstUri,secondUri]);assert.equal(value.usage.totalTokens,20);assert.equal(value.usage.webSearchCalls,1);assert.equal(value.usage.searchCredits,1);
   assert.deepEqual(reservations.map(meta=>meta.webSearch),[false,false]);assert.deepEqual(reservations.map(meta=>meta.kind),['web_search','research_extraction']);assert.equal(reservations[0].estimatedInputTokens,0);assert.equal(reservations[0].maxOutputTokens,0);
   assert.deepEqual(usages.map(meta=>meta.reservationId),['reservation-1','reservation-2']);assert.equal(value.researchProvenance.provider,'tavily');assert.deepEqual(value.researchProvenance.queries,[query]);
@@ -53,16 +54,26 @@ test('Munito saves search before failed extraction and resumes without another T
   await assert.rejects(client.request(options),error=>error.code==='validation');assert.equal(searchCalls,1);assert.equal(saves,1);assert.equal(checkpoint.version,3);
   const value=await client.request(options);assert.equal(searchCalls,1);assert.equal(generationCalls,2);assert.equal(saves,1);assert.equal(value.sources[0].retrievedAt,checkpoint.sources[0].retrievedAt);
   for(const mutation of [{provider:'munito'},{version:1},{queryHash:'wrong'},{requestedModel:'qwen/another-model'}]){const original=structuredClone(checkpoint);Object.assign(checkpoint,mutation);await assert.rejects(client.request(options),error=>error.code==='model_configuration');checkpoint=original;}
-  checkpoint.sources[0].url='http://127.0.0.1/private';await assert.rejects(client.request(options),error=>error.code==='validation');assert.equal(generationCalls,2);
+  checkpoint.version=2;checkpoint.inputHash='a'.repeat(64);const legacy=await client.request(options);assert.equal(searchCalls,1);assert.equal(generationCalls,3);assert.equal(saves,1);assert.deepEqual(legacy.data.queries,[query]);
+  checkpoint.sources[0].url='http://127.0.0.1/private';await assert.rejects(client.request(options),error=>error.code==='validation');assert.equal(generationCalls,3);
 });
 
-test('Munito requires search readiness and refuses invented sources or unexecuted queries',async()=>{
+test('Munito requires search readiness and refuses invented source URLs',async()=>{
   let calls=0;const noSearch=createMunitoClient({apiKey:secret,fetchImpl:async()=>calls++});
   await assert.rejects(noSearch.request({...args,webSearch:true,searchQuery:query}),error=>error.code==='search_configuration');assert.equal(calls,0);
-  for(const invalid of [researchData('https://invented.example/report'),{...researchData(),queries:['not executed']}]){
+  for(const invalid of [researchData('https://invented.example/report')]){
     let accounted=0;const fetchImpl=async url=>json(url==='https://api.tavily.com/search'?searchResult():result(JSON.stringify(invalid)));
     const client=createMunitoClient({apiKey:secret,fetchImpl,searchClient:createTavilyClient({apiKey:searchKey,fetchImpl})});
-    await assert.rejects(client.request({...args,schema:researchSchema,webSearch:true,searchQuery:query,onUsage:()=>accounted++}),error=>error.code==='validation');assert.equal(accounted,2);
+    await assert.rejects(client.request({...args,schema:researchSchema,webSearch:true,searchQuery:query,onUsage:()=>accounted++}),error=>error.code==='validation'&&error.reason==='invalid_citation');assert.equal(accounted,2);
+  }
+});
+
+test('Munito records executed Tavily queries even when output omits or rewrites that metadata',async()=>{
+  for(const metadata of [{},{queries:['A plausible query the model did not execute']},{queries:'Wrong model metadata type'}]){
+    let accounted=0;
+    const client=createMunitoClient({apiKey:secret,fetchImpl:async()=>json(result(JSON.stringify({...researchData(),...metadata}))),searchClient:createTavilyClient({apiKey:searchKey,fetchImpl:async()=>json(searchResult())})});
+    const value=await client.request({...args,schema:researchSchema,webSearch:true,searchQuery:query,onUsage:()=>accounted++});
+    assert.deepEqual(value.data.queries,[query]);assert.deepEqual(value.researchProvenance.queries,[query]);assert.equal(accounted,2);
   }
 });
 
@@ -74,6 +85,14 @@ test('Munito refusals, truncation, malformed answers and non-EU response regions
   for(const [value,code] of fixtures){let accounted=0;const client=createMunitoClient({apiKey:secret,fetchImpl:async()=>json(value)});await assert.rejects(client.request({...args,onUsage:()=>accounted++}),error=>error.code===code);assert.equal(accounted,1);}
   for(const region of ['US','GLOBAL']){let accounted=0;const client=createMunitoClient({apiKey:secret,fetchImpl:async()=>json(result(),{'munito-region':region})});await assert.rejects(client.request({...args,onUsage:()=>accounted++}),error=>error.code==='model_configuration');assert.equal(accounted,1);}
   assert.equal((await createMunitoClient({apiKey:secret,fetchImpl:async()=>json(result(),{'munito-region':'EU_PROVIDER'})}).request(args)).data.answer,'verified');
+});
+
+test('Munito exposes safe output failure reasons without provider response content',async()=>{
+  const truncated=result();truncated.choices[0].finish_reason='length';
+  for(const [value,reason] of [[truncated,'output_limit'],[result('PRIVATE_INVALID_JSON_BODY'),'invalid_json'],[result('{"answer":"x"}'),'invalid_schema']]){
+    let accounted=0;const client=createMunitoClient({apiKey:secret,fetchImpl:async()=>json(value)});
+    await assert.rejects(client.request({...args,onUsage:()=>accounted++}),error=>error.reason===reason&&!error.message.includes('PRIVATE_INVALID_JSON_BODY')&&!error.message.includes(secret));assert.equal(accounted,1);
+  }
 });
 
 test('Munito missing or inconsistent usage leaves the conservative reservation unsettled',async()=>{

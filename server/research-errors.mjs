@@ -1,0 +1,48 @@
+// Public diagnostics use fixed messages and internal task IDs only. Provider
+// bodies, prompts, credentials and arbitrary exception text never reach the UI.
+const names={openai:'OpenAI',gemini:'Gemini',munito:'Munito',simulation:'The model provider'};
+const areas=['Demand and market size','Customers and unmet problems','Competitors and alternatives','Pricing and unit costs','Technology and implementation','Regulation and compliance','Funding and capital requirements','Acquisition and go-to-market'];
+const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network']);
+const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema']);
+function taskLabel(key){
+  if(key==='concepts')return 'Creating 100 business concepts';
+  let match=/^research:([0-7])$/.exec(key||'');if(match)return `Research area ${Number(match[1])+1}/8: ${areas[Number(match[1])]}`;
+  match=/^plans:(\d{1,2})$/.exec(key||'');if(match&&Number(match[1])<20)return `Writing plans ${Number(match[1])*5+1}–${Number(match[1])*5+5}`;
+  match=/^plan-research:(\d{1,3})$/.exec(key||'');if(match&&Number(match[1])>=1&&Number(match[1])<=100)return `Market research for proposal ${Number(match[1])}`;
+  match=/^dossier:(\d{1,3}):([0-3])$/.exec(key||'');if(match&&Number(match[1])>=1&&Number(match[1])<=100)return `Proposal ${Number(match[1])}, document part ${Number(match[2])+1}/4`;
+  match=/^evaluation:[a-z][a-z0-9_-]{0,63}:([0-9])$/.exec(key||'');if(match)return `Agent assessments for proposals ${Number(match[1])*10+1}–${Number(match[1])*10+10}`;
+  return null;
+}
+export function publicResearchError(error,{provider='openai',configurationMessage}={}){
+  const name=error?.provider==='tavily'?'Tavily':names[provider]||'The model provider';
+  if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
+  if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';
+  if(error?.provider==='tavily'){
+    if(error.code==='rate_limit')return 'Tavily search quota or rate limit was reached. Resume later.';
+    if(error.code==='search_configuration')return 'Configure a valid TAVILY_API_KEY on the server before resuming source research.';
+    if(error.code==='http')return 'Tavily source search could not finish. Resume later to retry.';
+  }
+  if(error?.code==='configuration')return configurationMessage||'Check the model API key and research settings on the server.';
+  if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider, model or agent team changed, or the model is unavailable. Update the server settings and restart Product Market Fit.';
+  if(['search_configuration','search_unavailable'].includes(error?.code))return `${name} source search is unavailable. Check the search provider and API key on the server before resuming.`;
+  if(['rate_limit','quota'].includes(error?.code))return `${name} account quota or rate limit was reached. Resume later.`;
+  if(error?.code==='capacity')return `${name} has no available capacity. Completed work is saved; resume later.`;
+  if(error?.code==='http'&&[401,403].includes(error?.status))return `${name} API key was rejected. Update it on the server.`;
+  if(error?.reason==='output_limit')return `${name} reached the response length limit before finishing. Resume retries this task with a larger, bounded response allowance; completed tasks stay saved.`;
+  if(error?.reason==='invalid_citation')return `${name} cited a source outside the retrieved evidence. The unfinished response was rejected; saved research is preserved.`;
+  if(error?.reason==='invalid_json'||error?.code==='invalid_response')return `${name} returned incomplete or invalid JSON. The unfinished response was not saved. Resume to retry this task.`;
+  if(error?.code==='validation')return `${name} returned an answer that did not meet the required format or evidence checks. The unfinished response was not saved. Resume to retry this task.`;
+  if(error?.code==='missing_sources')return `${name} returned insufficient usable source evidence. Resume to retry the unfinished research.`;
+  if(error?.code==='incomplete')return `${name} did not finish its response. Resume to retry the unfinished task.`;
+  if(error?.code==='refusal')return `${name} declined this request. Check the project brief before resuming.`;
+  if(error?.code==='timeout')return `${name} did not respond before the time limit. Resume to retry the unfinished task.`;
+  if(error?.code==='network')return `${name} could not be reached. Resume when the connection is restored.`;
+  if(error?.code==='http')return `${name} could not complete the request. Resume when the service is available.`;
+  return 'The evaluation could not finish. Resume the stage to retry.';
+}
+export function researchFailure(error,{provider,occurredAt,previous,configurationMessage}={}){
+  const label=taskLabel(error?.researchTaskKey),code=codes.has(error?.code)?error.code:'unknown',reason=reasons.has(error?.reason)?error.reason:null;
+  const key=label?error.researchTaskKey:null;
+  const attempts=previous?.taskKey===key&&previous?.code===code&&previous?.reason===reason?Math.min(10000,(Number.isInteger(previous.attempts)?Math.max(0,previous.attempts):0)+1):1;
+  return {provider:Object.hasOwn(names,provider)?provider:'unknown',code,reason,taskKey:key,taskLabel:label||'Finishing the current research step',occurredAt,message:publicResearchError(error,{provider,configurationMessage}),attempts};
+}

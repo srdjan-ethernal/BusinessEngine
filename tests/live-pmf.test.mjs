@@ -136,3 +136,11 @@ test('Tavily search has a separate durable checkpoint that survives Gemini extra
 test('configured Gemini request limits above 300 allow accounted search and retry attempts',async()=>{
   const f=fixture({provider:'gemini',concurrency:1,maxRequests:320,extraAttempts:60});const output=await f.provider.run(record,f.context);assert.equal(output.ideas.length,100);assert.equal(f.reservations.length,309);
 });
+
+test('only confirmed truncation of the same task raises its next response allowance, with a bounded cap',async()=>{
+  for(const [prior,expected] of [[{taskKey:'research:0',reason:'output_limit',attempts:1},8000],[{taskKey:'research:0',reason:'output_limit',attempts:2},16000],[{taskKey:'research:0',reason:'output_limit',attempts:999},16000],[{taskKey:'research:1',reason:'output_limit',attempts:1},4000],[{taskKey:'research:0',reason:'invalid_schema',attempts:1},4000]]){
+    let allowance;
+    const f=fixture({provider:'gemini',concurrency:1,fault:({options})=>{allowance=options.maxOutputTokens;throw new Error('Stop after inspecting the first request');}});
+    await assert.rejects(f.provider.run(record,{...f.context,previousFailure:prior}),/Stop after inspecting/);assert.equal(allowance,expected);assert.equal(f.reservations.length,1);
+  }
+});

@@ -13,7 +13,7 @@ const usage={promptTokenCount:10,candidatesTokenCount:5,thoughtsTokenCount:3,too
 const result=(text='{"answer":"verified"}',extra={})=>({modelVersion:'gemini-3.5-flash-lite-actual',responseId:'gemini-mock',usageMetadata:usage,candidates:[{finishReason:'STOP',content:{parts:[{thought:true,text:'Private thought text is not output.'},{text}]}}],...extra});
 const searchResult=()=>({query,results:[{url:firstUri,title:'Industry report',content:'Factories need smaller supervised robot pilots.'},{url:secondUri,title:'Buyer study',content:'Buyer willingness to pay remains unvalidated.'}],usage:{credits:1},request_id:'tavily-mock'});
 const json=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
-const researchData=(url=firstUri)=>({findings:[{claim:'Factories need smaller supervised robot pilots.',sourceUrls:[url]}],queries:[query]});
+const researchData=(url=firstUri)=>({findings:[{claim:'Factories need smaller supervised robot pilots.',sourceUrls:[url]}]});
 
 test('Gemini uses a fixed endpoint, header key, explicit schema and complete token accounting',async()=>{
   let request;const reservations=[],usages=[];
@@ -46,6 +46,8 @@ test('research uses Tavily snippets then Gemini JSON extraction without built-in
   assert.equal(calls[0].body.search_depth,'basic');assert.equal(calls[0].body.auto_parameters,false);assert.equal(calls[0].body.include_answer,false);assert.equal(calls[1].body.tools,undefined);
   assert.doesNotMatch(JSON.stringify(calls[1].body),/googleSearch|google_search|groundingMetadata|renderedContent/);
   const extraction=JSON.parse(calls[1].body.contents[0].parts[0].text);assert.deepEqual(extraction.citationUriRegistry.map(source=>source.url),[firstUri,secondUri]);assert.match(extraction.retrievedSnippets[0].snippet,/smaller supervised/);assert.deepEqual(extraction.executedQueries,[query]);
+  const outputSchema=calls[1].body.generationConfig.responseFormat.text.schema;assert.deepEqual(outputSchema.properties.findings.items.properties.sourceUrls.items.enum,[firstUri,secondUri]);assert.equal(Object.hasOwn(outputSchema.properties,'queries'),false);assert.equal(outputSchema.required.includes('queries'),false);assert.ok(researchSchema.properties.queries,'The shared schema must remain unchanged');assert.deepEqual(value.data.queries,[query]);
+  assert.match(calls[1].body.systemInstruction.parts[0].text,/Be concise/);assert.match(calls[1].body.systemInstruction.parts[0].text,/20–60 words/);
   assert.deepEqual(value.sources.map(source=>source.url),[firstUri,secondUri]);assert.equal(value.usage.totalTokens,20);assert.equal(value.usage.webSearchCalls,1);assert.equal(value.usage.searchCredits,1);
   assert.deepEqual(reservations.map(meta=>meta.webSearch),[false,false]);assert.deepEqual(reservations.map(meta=>meta.kind),['web_search','research_extraction']);assert.equal(reservations[0].estimatedInputTokens,0);assert.equal(reservations[0].maxOutputTokens,0);
   assert.deepEqual(usages.map(meta=>meta.reservationId),['reservation-1','reservation-2']);assert.equal(usages[0].totalTokens,0);assert.equal(value.researchProvenance.provider,'tavily');assert.equal(value.researchProvenance.model,'tavily-basic');assert.deepEqual(value.researchProvenance.queries,[query]);
@@ -89,15 +91,24 @@ test('legacy query-matched search survives added default parameters and directiv
   assert.equal(searchCalls,1);assert.equal(generationCalls,2,'Rejected query or source changes must not make a model request');
 });
 
-test('failed search stops before any generation and extraction cannot invent URLs or queries',async()=>{
+test('failed search stops before any generation and extraction cannot invent source URLs',async()=>{
   let generationCalls=0;
   const failed=createGeminiClient({apiKey:secret,fetchImpl:async()=>{generationCalls++;},searchClient:createTavilyClient({apiKey:searchKey,fetchImpl:async()=>new Response(searchKey,{status:432})})});
   await assert.rejects(failed.request({...args,webSearch:true,searchQuery:query}),error=>error.code==='rate_limit');assert.equal(generationCalls,0);
-  for(const invalid of [researchData('https://invented.example/report'),{...researchData(),queries:['not executed']}]){
+  for(const invalid of [researchData('https://invented.example/report')]){
     let accounted=0;
     const fetchImpl=async url=>json(url==='https://api.tavily.com/search'?searchResult():result(JSON.stringify(invalid)));
     const client=createGeminiClient({apiKey:secret,fetchImpl,searchClient:createTavilyClient({apiKey:searchKey,fetchImpl})});
-    await assert.rejects(client.request({...args,schema:researchSchema,webSearch:true,searchQuery:query,onUsage:()=>accounted++}),error=>error.code==='validation');assert.equal(accounted,2);
+    await assert.rejects(client.request({...args,schema:researchSchema,webSearch:true,searchQuery:query,onUsage:()=>accounted++}),error=>error.code==='validation'&&error.reason==='invalid_citation');assert.equal(accounted,2);
+  }
+});
+
+test('Gemini records executed Tavily queries even when output omits or rewrites that metadata',async()=>{
+  for(const metadata of [{},{queries:['A plausible query the model did not execute']},{queries:'Wrong model metadata type'}]){
+    let accounted=0;
+    const client=createGeminiClient({apiKey:secret,fetchImpl:async url=>json(url==='https://api.tavily.com/search'?searchResult():result(JSON.stringify({...researchData(),...metadata}))),searchClient:createTavilyClient({apiKey:searchKey,fetchImpl:async()=>json(searchResult())})});
+    const value=await client.request({...args,schema:researchSchema,webSearch:true,searchQuery:query,onUsage:()=>accounted++});
+    assert.deepEqual(value.data.queries,[query]);assert.deepEqual(value.researchProvenance.queries,[query]);assert.equal(accounted,2);
   }
 });
 
@@ -107,6 +118,14 @@ test('refusal, truncation and malformed output fail closed after recording real 
   fixtures.push([result('',{candidates:[],promptFeedback:{blockReason:'SAFETY'}}),'refusal']);fixtures.push([result('{"answer":"x"}'),'validation']);
   const thoughtOnly=result();thoughtOnly.candidates[0].content.parts=[{thought:true,text:'{"answer":"private thought"}'}];fixtures.push([thoughtOnly,'incomplete']);
   for(const [value,code] of fixtures){let accounted=0;const client=createGeminiClient({apiKey:secret,fetchImpl:async()=>json(value)});await assert.rejects(client.request({...args,onUsage:()=>accounted++}),error=>error.code===code);assert.equal(accounted,1);}
+});
+
+test('Gemini exposes safe output failure reasons without provider response content',async()=>{
+  const truncated=result();truncated.candidates[0].finishReason='MAX_TOKENS';
+  for(const [value,reason] of [[truncated,'output_limit'],[result('PRIVATE_INVALID_JSON_BODY'),'invalid_json'],[result('{"answer":"x"}'),'invalid_schema']]){
+    let accounted=0;const client=createGeminiClient({apiKey:secret,fetchImpl:async()=>json(value)});
+    await assert.rejects(client.request({...args,onUsage:()=>accounted++}),error=>error.reason===reason&&!error.message.includes('PRIVATE_INVALID_JSON_BODY')&&!error.message.includes(secret));assert.equal(accounted,1);
+  }
 });
 
 test('missing or inconsistent Gemini usage retains the conservative reservation',async()=>{

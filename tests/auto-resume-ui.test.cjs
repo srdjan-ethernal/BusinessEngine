@@ -85,3 +85,49 @@ test('completed, idle, simulated and legacy metadata-free work never claim autom
   app.set(app.record);app.run('state.phases[1]={status:"paused",autoResume:{enabled:true,intervalMs:7200000,nextAttemptAt:1}}');
   assert.doesNotMatch(app.run('progressMarkup(1)'),/Automatic resume every|Next server attempt/);assert.doesNotMatch(app.run('phaseActions(1)'),/pause-auto-resume/);
 });
+
+test('early research progress remains visible below one percent of the complete document workflow',()=>{
+  const app=fixture();
+  app.run('state.phases[0].progress=0;state.phases[0].stats={completed:3,total:749,researchCompleted:3};');
+  const html=app.run('progressMarkup(0)');
+  assert.match(html,/0\.4%/);assert.match(html,/Saved tasks: <strong>3 \/ 749/);
+  assert.match(html,/aria-valuenow="0\.4"/);assert.match(html,/Overall progress includes research, writing and agent reviews/);
+  assert.equal(app.run('progress(0)'),0,'The presentation does not rewrite authoritative server progress');
+  for(const invalid of ['state.phases[0].stats.completed=-1','state.phases[0].stats.completed=750','state.phases[0].stats.completed="<script>"','state.phases[0].stats.total=0']){
+    app.run('state.phases[0].stats={completed:3,total:749}');app.run(invalid);
+    assert.doesNotMatch(app.run('progressMarkup(0)'),/Saved tasks:|<script>|NaN|Infinity/);
+  }
+});
+
+test('paused research without an error does not claim an API request is still running',()=>{
+  const app=fixture();
+  app.run('delete state.phases[0].error;state.phases[0].message="research";state.phases[0].autoResume.enabled=false;');
+  const html=app.run('liveLog(0)');assert.match(html,/Research is paused; completed work is saved/);
+  assert.doesNotMatch(html,/Researching public sources|quota|API key/);
+  assert.match(app.run('progressMarkup(0)'),/Automatic retries are paused/);
+});
+
+test('the last failed task stays visible after manual pause clears the scheduling error',()=>{
+  const app=fixture();
+  const failure={message:'Gemini returned an incomplete response <script>',taskLabel:'Research: Competitors <img>',occurredAt:nextAttempt,attempts:4,code:'incomplete',reason:'output_limit'};
+  app.run(`state.phases[0].lastFailure=${JSON.stringify(failure)};delete state.phases[0].error;state.phases[0].autoResume.enabled=false;`);
+  const html=app.run('progressMarkup(0)');
+  assert.match(html,/Last failed attempt/);assert.match(html,/Gemini returned an incomplete response &lt;script&gt;/);
+  assert.match(html,/Task: Research: Competitors &lt;img&gt;/);assert.match(html,/Failed attempts: 4/);
+  assert.match(html,/datetime="2026-12-09T12:30:00\.000Z"/);assert.match(html,/Automatic retries are paused/);
+  assert.doesNotMatch(html,/<script>|<img>|No failure details/);
+  app.run(`state.phases[0].error=${JSON.stringify(failure.message)}`);
+  assert.equal(app.run('progressMarkup(0)').split('Gemini returned an incomplete response').length,2,'The same failure is shown once');
+  for(const status of ['idle','complete']){
+    app.run(`state.phases[0].status=${JSON.stringify(status)}`);
+    assert.doesNotMatch(app.run('progressMarkup(0)'),/Last failed attempt|Gemini returned an incomplete/);
+  }
+});
+
+test('old pauses disclose missing failure details without inventing a quota diagnosis',()=>{
+  const app=fixture();app.run('delete state.phases[0].error;delete state.phases[0].lastFailure;');
+  const html=app.run('pmfFailureNotice(state.phases[0])');assert.match(html,/No failure details were saved for this pause/);
+  assert.doesNotMatch(html,/quota|rate limit|rejected|API key/);
+  app.run('state.phases[0].lastFailure={message:"Saved failure",occurredAt:"<script>",attempts:"<img>"};');
+  assert.doesNotMatch(app.run('pmfFailureNotice(state.phases[0])'),/datetime=|Invalid Date|Failed attempts|<script>|<img>/);
+});

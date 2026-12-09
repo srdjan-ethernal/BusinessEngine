@@ -103,6 +103,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
         usage.completedRequests++;
       };
       async function task(key,{kind,chosenModel,schema,input,maxOutputTokens,webSearch=false,searchQuery,validate}) {
+        try {
         throwIfAborted(signal);
         let result=await context.load?.(key);
         if(result!=null) {
@@ -110,7 +111,11 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
           if((result.provider||'openai')!==provider)throw new OpenAIRequestError('Saved research uses a different provider. Restart Product Market Fit before continuing.','model_configuration');
           validateSchema(result.data,schema); validate?.(result);
         } else {
-          result=await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,
+          // A provider-confirmed truncation is retried only on an authorized
+          // resume. Keep its saved search and the existing request/token budget.
+          const prior=context.previousFailure;
+          const responseAllowance=prior?.taskKey===key&&prior.reason==='output_limit'?Math.min(32000,maxOutputTokens*Math.min(4,2**Math.min(2,Math.max(1,Number(prior.attempts)||1)))):maxOutputTokens;
+          result=await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens:responseAllowance,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,
             ...(externalSearch&&webSearch?{searchQuery,searchCheckpoint:{load:()=>context.load(key+':search'),save:value=>context.save(key+':search',value)}}:{})});
           validateSchema(result.data,schema);validate?.(result);
           result={version:1,...result,provider,generatedAt:new Date().toISOString()};
@@ -118,6 +123,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
           await context.save?.(key,result);
         }
         account(result);completed.add(key);return result;
+        } catch(error) {if(error instanceof Error&&Object.isExtensible(error))error.researchTaskKey=key;throw error;}
       }
       const research = await pool(PMF_RESEARCH_AREAS,concurrency,async(area,index)=>{
         const result=await task('research:'+index,{kind:'research',chosenModel:models.research,schema:researchSchema,webSearch:true,searchQuery:[`${brief.industry} ${brief.region} ${area} ${new Date(generatedAt).getUTCFullYear()}`,publicIdeationKeywords(brief)].filter(Boolean).join(' '),maxOutputTokens:4000,
