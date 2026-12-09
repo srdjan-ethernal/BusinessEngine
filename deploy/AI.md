@@ -2,7 +2,7 @@
 
 Real PMF is available on the Node/Hetzner server. GitHub Pages and the managed Worker remain demos. A new Hetzner deployment selects the real provider but blocks starting PMF until an API key is configured. Existing sample results retain their simulation labels.
 
-This page describes OpenAI. For Google's provider, see [Gemini setup](GEMINI.md), including its Tavily research key and free-tier limits. Use `--provider openai` when switching back from Gemini; provider or model changes require an explicit PMF restart.
+This page describes OpenAI. Alternative providers are covered in [Gemini setup](GEMINI.md) and [Munito EU setup](MUNITO.md), including their Tavily research keys and free-tier limits. Use `--provider openai` when switching back; provider or model changes require an explicit PMF restart.
 
 ## 1. Create an API project and key
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 
-const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers'].map(tag=>({
+const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers','0003_munito_dossiers'].map(tag=>({
   tag,
   sql:readFileSync(new URL(`../drizzle/${tag}.sql`,import.meta.url),'utf8')
 }));
@@ -54,10 +54,16 @@ test('historical prepared migrations create the complete Node schema and preserv
     migrated.prepare('INSERT INTO businesses(owner_id,id,record_json,mutation_token,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('owner','robot-business','{}','mutation',1,1);
     migrated.prepare("INSERT INTO pmf_runs(id,owner_id,business_id,brief_hash,job_token,status,request_limit,token_limit,created_at,updated_at) VALUES (?,?,?,?,?,'paused',?,?,?,?)").run('run','owner','robot-business','brief','job',300,8000000,1,1);
     migrated.prepare('INSERT INTO pmf_checkpoints(run_id,task_key,value_json,updated_at) VALUES (?,?,?,?)').run('run','research:0','{"saved":true}',1);
+    const reportBytes=new Uint8Array([37,80,68,70,45,0,255,128]);
+    const saveReport=migrated.prepare('INSERT INTO plan_dossiers(run_id,owner_id,business_id,idea_id,document_json,pdf_bytes,page_count,generated_at,provider,model) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    for(const [index,provider] of ['openai','gemini','munito'].entries())saveReport.run('run','owner','robot-business',index+1,JSON.stringify({provider}),reportBytes,24,'2026-12-09T10:00:00Z',provider,'test-model');
 
     applyPreparedMigrations(migrated);
     assert.deepEqual(schemaSnapshot(migrated),expected,'Repeating migrations must preserve all schema objects and constraints');
     assert.equal(migrated.prepare('SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key=?').get('run','research:0').value_json,'{"saved":true}','Repeating migrations must preserve saved research');
+    const reports=migrated.prepare('SELECT provider,pdf_bytes FROM plan_dossiers ORDER BY idea_id').all();
+    assert.deepEqual(reports.map(row=>row.provider),['openai','gemini','munito']);
+    for(const report of reports)assert.deepEqual(report.pdf_bytes,reportBytes,'Rebuilding the table must preserve PDF blobs byte for byte');
     migrated.exec(nodeSchema);
     assert.deepEqual(schemaSnapshot(migrated),expected,'Node schema must apply cleanly after migrations');
     applyPreparedMigrations(canonical);

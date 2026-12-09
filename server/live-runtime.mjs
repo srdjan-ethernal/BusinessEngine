@@ -1,6 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {createOpenAIClient, OpenAIRequestError} from './openai-client.mjs';
 import {createGeminiClient} from './gemini-client.mjs';
+import {createMunitoClient,DEFAULT_MUNITO_MODEL,MUNITO_EU_BASE_URL,validMunitoModel} from './munito-client.mjs';
 import {createTavilyClient} from './tavily-client.mjs';
 import {createLivePmf, PMF_RESEARCH_AREAS, pmfWorkTotal} from './live-pmf.mjs';
 import {agentDefinitions} from './engine.mjs';
@@ -19,35 +20,35 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   const roster=agents||agentDefinitions,agentIds=roster.map(agent=>agent.id),agentCount=agentIds.length,assessments=agentCount*100,workTotal=pmfWorkTotal(agentCount,documentVersion);
   const dossierStore=createDossierStore({db,now});
   const requested=env.BUSINESS_ENGINE_PMF_PROVIDER===undefined?'simulation':env.BUSINESS_ENGINE_PMF_PROVIDER;
-  const provider=['openai','gemini','simulation'].includes(requested)?requested:'unavailable';
-  const live=provider!=='simulation',supported=provider==='openai'||provider==='gemini';
-  const prefix=provider==='gemini'?'GEMINI':'OPENAI';
-  const displayName=provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':provider==='simulation'?'Simulation':'Unavailable provider';
+  const provider=['openai','gemini','munito','simulation'].includes(requested)?requested:'unavailable';
+  const live=provider!=='simulation',supported=['openai','gemini','munito'].includes(provider),externalSearch=['gemini','munito'].includes(provider);
+  const prefix=provider==='munito'?'MUNITO':provider==='gemini'?'GEMINI':'OPENAI';
+  const displayName=provider==='munito'?'Munito (EU)':provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':provider==='simulation'?'Simulation':'Unavailable provider';
   const keyEnv=supported?prefix+'_API_KEY':null;
-  const requestedSearch=env.GEMINI_SEARCH_PROVIDER===undefined?'tavily':env.GEMINI_SEARCH_PROVIDER;
-  const searchProvider=provider==='gemini'?(requestedSearch==='tavily'?'tavily':'unavailable'):null;
-  const searchKeyEnv=provider==='gemini'?'TAVILY_API_KEY':null;
-  const searchNotice=provider==='gemini'?'Gemini and Tavily have limited free quotas. Your provider account settings determine billing.':null;
-  const defaultModel=provider==='gemini'?'gemini-3.5-flash-lite':'gpt-6.1-terra';
+  const requestedSearch=env[prefix+'_SEARCH_PROVIDER']===undefined?'tavily':env[prefix+'_SEARCH_PROVIDER'];
+  const searchProvider=externalSearch?(requestedSearch==='tavily'?'tavily':'unavailable'):null;
+  const searchKeyEnv=externalSearch?'TAVILY_API_KEY':null;
+  const searchNotice=provider==='munito'?'Munito inference uses the EU endpoint. Public web search uses Tavily separately. Both services have limited free quotas; your account settings determine billing.':provider==='gemini'?'Gemini and Tavily have limited free quotas. Your provider account settings determine billing.':null;
+  const defaultModel=provider==='munito'?DEFAULT_MUNITO_MODEL:provider==='gemini'?'gemini-3.5-flash-lite':'gpt-6.1-terra';
   const model=env[prefix+'_PMF_MODEL']||defaultModel;
   const config={
     provider,model,
     researchModel:env[prefix+'_RESEARCH_MODEL']||model,
     planningModel:env[prefix+'_PLANNING_MODEL']||model,
     evaluationModel:env[prefix+'_EVALUATION_MODEL']||model,
-    concurrency:integer(env[prefix+'_PMF_CONCURRENCY'],provider==='gemini'?1:3,1,4)
+    concurrency:integer(env[prefix+'_PMF_CONCURRENCY'],externalSearch?1:3,1,4)
   };
-  const requestLimit=integer(env[prefix+'_PMF_MAX_REQUESTS'],provider==='gemini'?1000:900,1,10000);
+  const requestLimit=integer(env[prefix+'_PMF_MAX_REQUESTS'],externalSearch?1000:900,1,10000);
   const tokenLimit=integer(env[prefix+'_PMF_MAX_TOKENS'],12000000,1000,100000000);
   config.documentVersion=documentVersion;
   config.maxRequests=requestLimit;
   const models={research:config.researchModel,planning:config.planningModel,evaluation:config.evaluationModel};
-  const validModel=value=>typeof value==='string'&&!/^(?:sk-|AIza|AQ[._-]|tvly-)/i.test(value)&&(provider==='gemini'?/^gemini-[A-Za-z0-9][A-Za-z0-9._-]{1,119}$/:/^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$/).test(value);
+  const validModel=value=>provider==='munito'?validMunitoModel(value):typeof value==='string'&&!/^(?:sk-|AIza|AQ[._-]|tvly-|munitoai_)/i.test(value)&&(provider==='gemini'?/^gemini-[A-Za-z0-9][A-Za-z0-9._-]{1,119}$/:/^[A-Za-z0-9][A-Za-z0-9._:-]{1,100}$/).test(value);
   const modelsValid=[config.model,...Object.values(models)].every(validModel);
   const searchClient=searchProvider==='tavily'?createTavilyClient({apiKey:env.TAVILY_API_KEY}):null;
-  const client=supported?(injectedClient||(provider==='gemini'?createGeminiClient:createOpenAIClient)({apiKey:env[keyEnv],model:config.model,...(provider==='gemini'?{searchClient}:{})})):null;
+  const client=supported?(injectedClient||(provider==='munito'?createMunitoClient:provider==='gemini'?createGeminiClient:createOpenAIClient)({apiKey:env[keyEnv],model:config.model,...(externalSearch?{searchClient}:{})})):null;
   const keyReady=Boolean(client?.ready);
-  const ready=!live||supported&&modelsValid&&keyReady&&(provider!=='gemini'||searchProvider==='tavily'&&searchClient.ready);
+  const ready=!live||supported&&modelsValid&&keyReady&&(!externalSearch||searchProvider==='tavily'&&searchClient.ready);
   const active=new Map();
   let closed=false;
   const statement=(sql,...values)=>db.prepare(sql).bind(...values);
@@ -56,12 +57,12 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   const currentJob='EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=pmf_runs.owner_id AND j.business_id=pmf_runs.business_id AND j.stage=1 AND j.token=pmf_runs.job_token AND j.status=\'running\')';
   const guard=`id=? AND lease_token=? AND lease_expires>? AND status='running' AND ${currentJob}`;
   const pmf=supported&&ready?(injectedPmf||createLivePmf({client,agents:roster,config})):null;
-  const modelSnapshot=JSON.stringify({provider,...models,agentIds,documentVersion,...(provider==='gemini'?{searchProvider}:{})});
+  const modelSnapshot=JSON.stringify({provider,...models,agentIds,documentVersion,...(externalSearch?{searchProvider}:{}),...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL}:{})});
   function savedProvider(run){try{return JSON.parse(run.config_json).provider||'openai';}catch{return 'openai';}}
   function sameRoster(saved){return Array.isArray(saved?.agentIds)&&saved.agentIds.length===agentIds.length&&saved.agentIds.every((id,index)=>id===agentIds[index]);}
-  function sameConfiguration(snapshot){try{const saved=JSON.parse(snapshot);return (saved.provider||'openai')===provider&&Object.entries(models).every(([key,value])=>saved[key]===value)&&(provider!=='gemini'||saved.searchProvider===searchProvider);}catch{return false;}}
+  function sameConfiguration(snapshot){try{const saved=JSON.parse(snapshot);return (saved.provider||'openai')===provider&&Object.entries(models).every(([key,value])=>saved[key]===value)&&(!externalSearch||saved.searchProvider===searchProvider)&&(provider!=='munito'||saved.endpoint===MUNITO_EU_BASE_URL);}catch{return false;}}
 
-  function capabilities(){return {pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:provider==='gemini'&&searchProvider!=='tavily'?'Set GEMINI_SEARCH_PROVIDER to tavily on the server.':provider==='gemini'&&!searchClient.ready?'Configure TAVILY_API_KEY on the server to enable source research with Gemini.':null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,requestLimit,tokenLimit,concurrency:config.concurrency,agentCount,assessments,workTotal,plans:100,documentVersion:live?documentVersion:0,reportPages:live&&documentVersion===DOSSIER_VERSION?DOSSIER_PAGE_COUNT:0,reports:live&&documentVersion===DOSSIER_VERSION?100:0}};}
+  function capabilities(){return {pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, munito, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:externalSearch&&searchProvider!=='tavily'?`Set ${prefix}_SEARCH_PROVIDER to tavily on the server.`:externalSearch&&!searchClient.ready?`Configure TAVILY_API_KEY on the server to enable source research with ${displayName}.`:null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL,region:'EU'}:{}),requestLimit,tokenLimit,concurrency:config.concurrency,agentCount,assessments,workTotal,plans:100,documentVersion:live?documentVersion:0,reportPages:live&&documentVersion===DOSSIER_VERSION?DOSSIER_PAGE_COUNT:0,reports:live&&documentVersion===DOSSIER_VERSION?100:0}};}
   function validateStart(stage){if(live&&stage===1&&!ready){const error=new Error(capabilities().pmf.reason);error.code='configuration';error.status=422;throw error;}}
 
   async function cancel(ownerId,businessId,{invalidate=false,exceptParams,jobToken,staleOnly=false}={}) {
@@ -85,13 +86,13 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
 
   async function enrichBusiness(record,ownerId){
     const phase=record.phases[0],result=record.results?.[1],storedProvider=result?.provider,complete=phase.status==='complete';
-    if(complete&&!['openai','gemini'].includes(storedProvider)){
+    if(complete&&!['openai','gemini','munito'].includes(storedProvider)){
       const savedCount=result?.agentCount||agentCount;
       Object.assign(phase,{live:false,provider:storedProvider||'simulation',agentCount:savedCount,assessments:savedCount*(result?.ideas?.length||100),workTotal:pmfWorkTotal(savedCount),documentVersion:0,rosterChanged:false});return record;
     }
     const run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND brief_hash=? AND status!='superseded' ORDER BY created_at DESC LIMIT 1",ownerId,record.id,briefHash(record.params));
     if(phase.autoResume&&(!live||!run&&phase.status==='paused'))phase.autoResume={...phase.autoResume,enabled:false,nextAttemptAt:null};
-    if(live||run||['openai','gemini'].includes(storedProvider)){
+    if(live||run||['openai','gemini','munito'].includes(storedProvider)){
       const saved=run?JSON.parse(run.config_json):null,savedStats=run?JSON.parse(run.progress_json):{};
       // Snapshots predating roster IDs used the original 24-role team. Only
       // historical metadata uses that count; new work always uses the roster.

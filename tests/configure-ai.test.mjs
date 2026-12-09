@@ -76,7 +76,7 @@ source "$1"
 IFS= read -r -d '' model
 if valid_model_id "$model";then printf 'valid\n';else printf 'invalid\n';fi
 `;
-  for(const [model,valid] of [['gemini-3.5-flash-lite',true],['gpt-6.1-terra',true],[legacy,false],[auth,false],['AQ.synthetic-key-0123456789',false],['aq.synthetic-key-0123456789',false],['tvly-test-only-0123456789',false],['sk-test-only-0123456789',false]]){
+  for(const [model,valid] of [['gemini-3.5-flash-lite',true],['gpt-6.1-terra',true],[legacy,false],[auth,false],['AQ.synthetic-key-0123456789',false],['aq.synthetic-key-0123456789',false],['tvly-test-only-0123456789',false],['sk-test-only-0123456789',false],['munitoai_synthetic-test-only-0123456789',false]]){
     const result=spawnSync(bash,['--noprofile','--norc','-c',command,'model-helper-test',filename],{input:model+'\0',encoding:'utf8',timeout:10000});
     assert.equal(result.error,undefined);
     assert.equal(result.status,0);

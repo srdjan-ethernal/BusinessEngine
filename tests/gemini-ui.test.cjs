@@ -23,7 +23,7 @@ function fixture({provider='gemini',searchProvider='tavily',ready=true,reason=''
   run('window.actualRender=render;showDialog=html=>window.dialog=html;toast=message=>window.lastToast=message;render=()=>{};serverReady=true;route="project";');
   const business=clone(run('window.DEMO_BUSINESSES[2]'));
   business.id='gemini-business';business.revision=7;business.activeStep=1;business.results={};business.created=true;
-  const capability={pmf:{provider,displayName:provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':'Unavailable provider',keyEnv:provider==='gemini'?'GEMINI_API_KEY':'OPENAI_API_KEY',ready,reason,searchProvider:provider==='gemini'?searchProvider:null,searchKeyEnv:provider==='gemini'?'TAVILY_API_KEY':null,searchNotice:'Gemini and Tavily have limited free quotas. Your provider account settings determine billing. <details>',requestLimit:provider==='gemini'?320:300,tokenLimit:8000000,models:{planning:provider+'-configured-model'}}};
+  const capability={pmf:{provider,displayName:({gemini:'Gemini',openai:'OpenAI',munito:'Munito (EU)'})[provider]||'Unavailable provider',keyEnv:({gemini:'GEMINI_API_KEY',munito:'MUNITO_API_KEY',openai:'OPENAI_API_KEY'})[provider],ready,reason,searchProvider:['gemini','munito'].includes(provider)?searchProvider:null,searchKeyEnv:['gemini','munito'].includes(provider)?'TAVILY_API_KEY':null,searchNotice:provider==='munito'?'Munito inference uses its EU endpoint. Tavily is a separate search service. Account settings determine billing. <details>':'Gemini and Tavily have limited free quotas. Your provider account settings determine billing. <details>',requestLimit:provider==='gemini'?320:300,tokenLimit:8000000,models:{planning:provider+'-configured-model'}}};
   const set=record=>run(`state=normalizeRecord(${JSON.stringify(record)});portfolio.businesses=[state];portfolio.activeId=state.id;`);
   set(business);run(`serverCapabilities=${JSON.stringify(capability)};`);
   return {run,node,calls,business,capability,set,json:expression=>JSON.parse(run(`JSON.stringify(${expression})`))};
@@ -112,4 +112,37 @@ test('static GitHub demo keeps local simulation controls without provider setup'
   const app=fixture({staticDemo:true});assert.equal(app.run('serverConfigured'),false);
   assert.equal(app.run('pmfSetupNotice()'),'');assert.match(app.run('phaseView()'),/Start demo stage/);
   assert.equal(app.calls.length,0);
+});
+
+test('Munito starts real research through the existing saved-job API and explains separate Tavily search',async()=>{
+  let saved;
+  const app=fixture({provider:'munito',fetchHandler:async()=>({ok:true,status:200,json:async()=>({business:saved})})});
+  const html=app.run('phaseView()');
+  assert.match(html,/Munito \(EU\) API execution/);assert.match(html,/Munito inference uses its EU endpoint/);
+  assert.match(html,/Tavily is a separate search service/);assert.match(html,/&lt;details&gt;/);
+  assert.doesNotMatch(html,/OpenAI|Gemini|Start demo stage|type="password"|<details>/);
+  assert.equal(app.run('pmfDefaultRequests()'),1000);
+  saved=clone(app.business);saved.revision=8;saved.phases[0]={status:'running',live:true,provider:'munito',progress:0};
+  await app.run('runPhase(0)');
+  assert.equal(app.calls.length,1);assert.equal(app.calls[0].url,'/api/businesses/gemini-business/stages/1/start');
+  assert.equal(app.calls[0].body.expectedRevision,7);
+  const unavailable=fixture({provider:'munito',ready:false});
+  assert.match(unavailable.run('pmfSetupNotice()'),/MUNITO_API_KEY/);
+  await unavailable.run('runPhase(0)');assert.equal(unavailable.calls.length,0);
+});
+
+test('saved Munito plans and agent reasoning retain provider identity after switching configuration',async()=>{
+  const app=fixture({provider:'gemini'}),{idea,record}=complete(app,'munito');
+  assert.match(app.run('resultsTable(1)'),/Saved Munito \(EU\) assessments/);
+  app.run('showIdea(1,1)');assert.match(app.run('window.dialog'),/Munito \(EU\) · munito-saved-model/);
+  assert.equal(app.run('projectDataType()'),'AI RESEARCH');
+  const ratings=app.json('window.AGENTS').map(agent=>({...agent,score:78.5,reasoning:'Saved Munito reasoning <script>',evidence:['Saved evidence'],next:'Validate buyers',provider:'munito',model:'qwen/qwen3.8-27b',sourceIds:['S001','S002']}));
+  const html=app.run(`window.AgentEvaluations.render(${JSON.stringify({business:app.business,idea,stage:1,persisted:true,provider:'munito',ratings,research})})`);
+  assert.match(html,/saved Munito \(EU\) responses/);assert.match(html,/Munito \(EU\) · qwen\/qwen3\.8-27b/);
+  assert.match(html,/Saved Munito reasoning &lt;script&gt;/);assert.match(html,/href="https:\/\/example.org\/robots"/);
+  assert.doesNotMatch(html,/Gemini|href="javascript:|<script>/);
+  record.phases[0]={status:'paused',live:true,provider:'munito',progress:42};app.set(record);
+  assert.match(app.run('phaseView()'),/saved run uses Munito \(EU\)/);
+  assert.match(app.run('phaseView()'),/id="resume-phase" disabled/);
+  await app.run('runPhase(0)');assert.equal(app.calls.length,0);
 });

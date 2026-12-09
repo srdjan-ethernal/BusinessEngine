@@ -18,7 +18,7 @@ export function createDossierStore({db,now=Date.now}={}){
     },
     async save({runId,ownerId,businessId,leaseToken,dossier,pdf,pageCount=dossier?.pageCount}){
       if(!dossier||!ideaId(dossier.ideaId)||dossier.version!==1||typeof dossier.title!=='string'||!dossier.title.trim()||!Number.isInteger(pageCount)||pageCount<20||pageCount>30)fail('A complete 20–30 page business report is required.');
-      if(!['openai','gemini'].includes(dossier.provider)||typeof dossier.model!=='string'||!dossier.model||!Number.isFinite(Date.parse(dossier.generatedAt)))fail('Business report provenance is required.');
+      if(!['openai','gemini','munito'].includes(dossier.provider)||typeof dossier.model!=='string'||!dossier.model||!Number.isFinite(Date.parse(dossier.generatedAt)))fail('Business report provenance is required.');
       if(!(pdf instanceof Uint8Array)||pdf.byteLength<100||new TextDecoder().decode(pdf.subarray(0,5))!=='%PDF-')fail('A generated PDF document is required.');
       const document={...dossier,pageCount},encoded=JSON.stringify(document),jsonSize=new TextEncoder().encode(encoded).byteLength;
       if(jsonSize+pdf.byteLength>MAX_ARTIFACT_BYTES)fail('The business report exceeds its durable storage limit.');

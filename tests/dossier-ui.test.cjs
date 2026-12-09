@@ -46,6 +46,18 @@ test('saved PDFs use computed same-origin download URLs and ignore descriptor UR
   const unsafe=fixture({api:'https://evil.example/api'});assert.throws(()=>unsafe.run('window.BusinessServer.reportUrl("id",1,"pdf")'),/own origin/);
 });
 
+test('saved Munito PDF analyses remain readable after switching to another provider',async()=>{
+  const saved={...report(),provider:'munito',model:'qwen/qwen3.8-27b'};
+  const app=fixture({fetchHandler:async()=>response({report:saved,metadata:{pageCount:24}})});
+  app.run('state.results[1].provider="munito";state.phases[0].provider="munito";state.results[1].ideas[0].provider="munito";state.results[1].ideas[0].plan.provenance.provider="munito"');
+  app.run('showIdea(1,1)');assert.match(app.run('window.dialog'),/Munito \(EU\)/);
+  assert.match(app.run('window.dialog'),/View detailed analysis/);
+  await app.run('showDossier(1)');
+  assert.equal(app.calls.length,1);assert.equal(app.calls[0].method,'GET');
+  assert.match(app.run('window.dialog'),/Munito \(EU\) · qwen\/qwen3\.8-27b/);
+  assert.match(app.run('window.dialog'),/Download saved PDF/);
+});
+
 test('opening a detailed analysis reads saved JSON, displays all sections and safely renders tables and citations',async()=>{
   const app=fixture({fetchHandler:async()=>response({report:report(),metadata:{pageCount:24}})});
   app.run('showIdea(1,1)');await app.node('[data-open-dossier]').onclick();

@@ -8,5 +8,5 @@ test('key setup checks model access without generation or leaked provider errors
   assert.equal(value.ready,true);assert.equal(calls,1);
   await assert.rejects(checkOpenAIKey({apiKey,fetchImpl:async()=>new Response(apiKey,{status:401})}),error=>!error.message.includes(apiKey)&&/rejected/.test(error.message));
   await assert.rejects(checkOpenAIKey({apiKey,model:apiKey,fetchImpl:async()=>{throw new Error('must not call');}}),/model ID/);
-  for(const model of ['AIzaTest_private_key_12345678901234567890','AQ.test_private_credential_1234567890','tvly-test_private_key_12345678901234567890'])await assert.rejects(checkOpenAIKey({apiKey,model,fetchImpl:async()=>{throw new Error('must not call');}}),/model ID/);
+  for(const model of ['AIzaTest_private_key_12345678901234567890','AQ.test_private_credential_1234567890','tvly-test_private_key_12345678901234567890','munitoai_test_private_key_12345678901234567890'])await assert.rejects(checkOpenAIKey({apiKey,model,fetchImpl:async()=>{throw new Error('must not call');}}),/model ID/);
 });

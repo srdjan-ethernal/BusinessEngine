@@ -70,3 +70,11 @@ test('stored artifacts survive a SQLite restart and project deletion cascades th
   f=await fixture(filename);let response=await f.call('/api/businesses/business/plans/1/pdf');assert.equal(response.status,200);assert.deepEqual(new Uint8Array(await response.arrayBuffer()),pdf);
   const project=(await (await f.call('/api/workspace')).json()).businesses[0];response=await f.call('/api/businesses/business',{method:'DELETE',body:{expectedRevision:project.revision}});assert.equal(response.status,200);assert.equal((await f.db.prepare('SELECT COUNT(*) AS count FROM plan_dossiers').first()).count,0);assert.equal((await f.call('/api/businesses/business/plans/1/pdf')).status,404);
 });
+
+test('Munito documents retain their provider and model when persisted and loaded',async t=>{
+  const f=await fixture();t.after(()=>f.close());await f.create();const context=await f.run();
+  const document={...dossier(),provider:'munito',model:'qwen/qwen3.8-27b'};
+  assert.deepEqual(await f.store.save({...context,dossier:document,pdf}),{ideaId:1,pageCount:24,generatedAt:document.generatedAt,provider:'munito',model:document.model});
+  assert.deepEqual(await f.store.load({...context,ideaId:1}),document);
+  assert.deepEqual(new Uint8Array((await f.db.prepare('SELECT pdf_bytes FROM plan_dossiers').first()).pdf_bytes),pdf);
+});

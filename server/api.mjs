@@ -33,7 +33,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
   const capabilities = () => typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}};
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
-  const providerName = () => capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
+  const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
     if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
     if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';
@@ -42,6 +42,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     if(['model_configuration','model_unavailable'].includes(error?.code))return 'Research provider, model or agent team changed, or the model is unavailable. Update the server settings and restart Product Market Fit.';
     if(['search_configuration','search_unavailable'].includes(error?.code))return `${providerName()} source search is unavailable. Check the search provider and API key on the server before resuming.`;
     if(['rate_limit','quota'].includes(error?.code))return `${providerName()} account quota or rate limit was reached. Resume later.`;
+    if(error?.code==='capacity')return `${providerName()} has no available capacity. Completed work is saved; resume later.`;
     if(error?.code==='http'&&[401,403].includes(error?.status))return `${providerName()} API key was rejected. Update it on the server.`;
     return 'The evaluation could not finish. Resume the stage to retry.';
   }

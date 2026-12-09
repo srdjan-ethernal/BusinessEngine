@@ -237,7 +237,7 @@
     }).filter(Boolean).join('');
   }
 
-  const providerName = provider => ({openai: 'OpenAI', gemini: 'Gemini'})[provider] || 'AI provider';
+  const providerName = provider => ({openai: 'OpenAI', gemini: 'Gemini', munito: 'Munito (EU)'})[provider] || 'AI provider';
 
   function card(agent, view) {
     const details = view.persisted ? {reasoning: agent.reasoning || 'No saved reasoning is available.', evidence: Array.isArray(agent.evidence) ? agent.evidence : [], next: agent.next || 'No saved next step is available.'} : assessment(agent, view);
@@ -255,7 +255,7 @@
   }
 
   function render(payload) {
-    const view = {...evaluationContext(payload), persisted: Boolean(payload.persisted), live: ['openai', 'gemini'].includes(payload.provider), provider: payload.provider, research: payload.research};
+    const view = {...evaluationContext(payload), persisted: Boolean(payload.persisted), live: ['openai', 'gemini', 'munito'].includes(payload.provider), provider: payload.provider, research: payload.research};
     const ratings = payload.ratings || scores(view.params, view.idea.id, view.stage);
     const mean = Number.isFinite(Number(payload.average)) ? Number(payload.average) : average(ratings);
     const range = ratings.length ? `${scoreLabel(Math.min(...ratings.map(agent => agent.score)))}–${scoreLabel(Math.max(...ratings.map(agent => agent.score)))}` : '—';

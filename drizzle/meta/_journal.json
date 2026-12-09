@@ -20,6 +20,13 @@
       "breakpoints": true,
       "tag": "0002_plan_dossiers",
       "idx": 2
+    },
+    {
+      "when": 1796860800000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0003_munito_dossiers",
+      "idx": 3
     }
   ],
   "dialect": "sqlite",

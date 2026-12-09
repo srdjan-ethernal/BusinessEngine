@@ -69,8 +69,9 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
   if(![0,DOSSIER_VERSION].includes(documentVersion))throw new OpenAIRequestError('Unsupported business document format.','configuration');
   const concurrency=Math.min(4,Math.max(1,Number(config.concurrency)||3));
   const provider=config.provider||'openai';
-  if(!['openai','gemini'].includes(provider))throw new OpenAIRequestError('A supported research provider is required.','configuration');
-  const model=config.model||(provider==='gemini'?'gemini-3.5-flash-lite':'gpt-6.1-terra');
+  if(!['openai','gemini','munito'].includes(provider))throw new OpenAIRequestError('A supported research provider is required.','configuration');
+  const externalSearch=['gemini','munito'].includes(provider);
+  const model=config.model||(provider==='munito'?'qwen/qwen3.8-27b':provider==='gemini'?'gemini-3.5-flash-lite':'gpt-6.1-terra');
   const models={research:config.researchModel||model,planning:config.planningModel||model,evaluation:config.evaluationModel||model};
   return {models,totalTasks,
     async run(record,context={}) {
@@ -88,7 +89,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
       const usage={inputTokens:0,outputTokens:0,totalTokens:0,webSearchCalls:0,completedRequests:0};
       const completed=new Set(); let researchCompleted=0,plansCompleted=0,evaluationsCompleted=0,reportsCompleted=0,planResearchCompleted=0;
       let attemptedRequests=0;
-      const requestLimit=Math.min(10000,Math.max(1,Number(config.maxRequests)||(provider==='gemini'?1000:900)));
+      const requestLimit=Math.min(10000,Math.max(1,Number(config.maxRequests)||(externalSearch?1000:900)));
       const reserveRequest=async meta=>{
         if(++attemptedRequests>requestLimit)throw new OpenAIRequestError('The configured request budget was reached. Completed work is preserved.','budget');
         return context.reserveRequest(meta);
@@ -110,7 +111,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
           validateSchema(result.data,schema); validate?.(result);
         } else {
           result=await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,
-            ...(provider==='gemini'&&webSearch?{searchQuery,searchCheckpoint:{load:()=>context.load(key+':search'),save:value=>context.save(key+':search',value)}}:{})});
+            ...(externalSearch&&webSearch?{searchQuery,searchCheckpoint:{load:()=>context.load(key+':search'),save:value=>context.save(key+':search',value)}}:{})});
           validateSchema(result.data,schema);validate?.(result);
           result={version:1,...result,provider,generatedAt:new Date().toISOString()};
           throwIfAborted(signal);
@@ -140,7 +141,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
       const researchedAt=new Date(Math.max(...researchTimes)).toISOString();
       const researchStartedAt=new Date(Math.min(...researchTimes)).toISOString();
       const findings=research.flatMap(part=>part.data.findings.map(finding=>({area:part.area,claim:finding.claim,sourceIds:[...new Set(finding.sourceUrls.map(url=>sourceMap.get(safeSourceUrl(url))?.id).filter(Boolean))]}))).filter(finding=>finding.sourceIds.length);
-      const evidence={sources,findings,gaps:research.flatMap(part=>part.data.gaps),coverageLimit:PMF_COVERAGE_LIMIT,...(provider==='gemini'?{searchProvider:'tavily'}:{})};
+      const evidence={sources,findings,gaps:research.flatMap(part=>part.data.gaps),coverageLimit:PMF_COVERAGE_LIMIT,...(externalSearch?{searchProvider:'tavily'}:{})};
       const reviewEvidence=batch=>{
         const wanted=new Set(batch.flatMap(plan=>plan.sourceIds));
         // Retain one evidence source per research area as well as every source

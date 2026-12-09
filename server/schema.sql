@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS plan_dossiers (
   pdf_bytes BLOB NOT NULL,
   page_count INTEGER NOT NULL CHECK (page_count BETWEEN 20 AND 30),
   generated_at TEXT NOT NULL,
-  provider TEXT NOT NULL CHECK (provider IN ('openai', 'gemini')),
+  provider TEXT NOT NULL CHECK (provider IN ('openai', 'gemini', 'munito')),
   model TEXT NOT NULL,
   PRIMARY KEY (run_id, idea_id),
   FOREIGN KEY (owner_id, business_id) REFERENCES businesses(owner_id, id) ON DELETE CASCADE

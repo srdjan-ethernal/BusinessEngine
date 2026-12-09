@@ -97,3 +97,5 @@ For a domain, use `compose.https.yaml` instead. For direct IP HTTPS, use `compos
 For real first-stage research and 22 AI assessments of each of 100 plans, follow [AI setup](AI.md). The installer prepares configuration but does not start paid work. Missing API credentials block real PMF; existing demo results remain labeled. Later-stage metrics and all financial forecasts remain illustrative. No advertising or payment service is activated.
 
 The same deployment supports [Gemini with Tavily research](GEMINI.md) using `configure-ai.sh --provider gemini`. The helper asks privately for both keys. The installer preserves the existing provider configuration and does not activate provider billing.
+
+For [Munito through its EU inference endpoint](MUNITO.md), use `configure-ai.sh --provider munito`. It uses a private Munito key and Tavily search key, validates access without generation or search, and preserves saved provider identity on existing results.

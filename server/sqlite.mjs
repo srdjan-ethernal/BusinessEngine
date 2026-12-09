@@ -5,8 +5,24 @@ import { readFileSync } from 'node:fs';
 // batch() executes synchronously inside one SQLite transaction, just like D1.
 export function openSqliteDatabase(filename = ':memory:') {
   const connection = new DatabaseSync(filename);
-  connection.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
-  connection.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  try {
+    connection.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+    connection.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+    // CREATE IF NOT EXISTS does not update an installed table's CHECK clause.
+    // Serialize upgrades with writers and copy existing PDFs in one transaction.
+    connection.exec('BEGIN IMMEDIATE');
+    try {
+      const {sql} = connection.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='plan_dossiers'").get();
+      if (!sql.includes("'munito'")) connection.exec(readFileSync(new URL('./migrate-munito.sql', import.meta.url), 'utf8'));
+      connection.exec('COMMIT');
+    } catch (error) {
+      connection.exec('ROLLBACK');
+      throw error;
+    }
+  } catch (error) {
+    connection.close();
+    throw error;
+  }
 
   class Statement {
     constructor(sql, values = []) { this.sql = sql; this.values = values; }
