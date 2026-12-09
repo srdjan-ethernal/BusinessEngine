@@ -105,6 +105,15 @@ main() {
   [[ "$concurrency" =~ ^[1-4]$ ]]||{ printf 'Concurrency must be 1..4.\n' >&2;return 1; }
   local -a retained_settings=()
   local role model_override
+  # Preserve operator-selected social connector endpoints when AI settings change.
+  local social_setting social_value
+  for social_setting in POSTIZ_BASE_URL POSTIZ_DASHBOARD_URL;do
+    social_value=$(read_saved "$social_setting")
+    if [[ -n "$social_value" ]];then
+      [[ "$social_value" =~ ^https?://[A-Za-z0-9._:-]+(/[A-Za-z0-9._~/-]*)?$ ]]||{ printf 'Invalid saved Postiz endpoint.\n' >&2;return 1; }
+      retained_settings+=("$social_setting='$social_value'")
+    fi
+  done
   if ((keep));then
     for role in RESEARCH PLANNING EVALUATION;do
       model_override=$(read_saved "${prefix}_${role}_MODEL")

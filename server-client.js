@@ -135,6 +135,7 @@
   }
 
   window.BusinessServer = {
+    marketing(id,path='',body){return request(`/businesses/${encodeURIComponent(id)}/marketing${path?'/'+path:''}`,body===undefined?{}:{method:'POST',body});},
     configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport, aiLogs, aiLog, exportAiLogs,
     save(record) {
       return record.revision === undefined

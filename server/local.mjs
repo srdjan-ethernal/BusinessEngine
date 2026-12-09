@@ -7,6 +7,8 @@ import {pipeline} from 'node:stream/promises';
 import {createApi} from './api.mjs';
 import {openSqliteDatabase} from './sqlite.mjs';
 import * as simulation from './engine.mjs';
+import {createMarketingService} from './marketing-service.mjs';
+import {loadMarketingKey} from './marketing-key.mjs';
 import {createRuntimeEngine} from './live-runtime.mjs';
 import {assets, contentType} from '../scripts/assets.mjs';
 
@@ -14,7 +16,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
 const securityHeaders = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'same-origin', 'Cache-Control':'no-store'};
 
-export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null} = {}) {
+export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
   let canonical = null;
   if (publicOrigin) {
@@ -25,12 +27,13 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   if (database !== ':memory:') await mkdir(dirname(resolve(database)), {recursive:true});
   const db = openSqliteDatabase(database);
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
-  const api = createApi({db, engine, durations});
+  const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{})});
+  const api = createApi({db, engine, marketing, durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;
     ticking = true;
-    try { await api.processDue(undefined,{dispatchLive:true}); } catch (error) { console.error('Background stage failed:', error.message); }
+    try { await api.processDue(undefined,{dispatchLive:true}); await marketing.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
     finally { ticking = false; }
   }, backgroundInterval);
   ticker.unref();
@@ -39,6 +42,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     // Let an already-entered scheduler finish dispatching before aborting the
     // engine. Otherwise it could launch work just after close() saw no tasks.
     while(ticking)await new Promise(resolveTick=>setTimeout(resolveTick,10));
+    await marketing.close();
     await engine.close?.();
     await api.drainBackground();
   }
@@ -62,8 +66,9 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         outgoing.writeHead(200, {...securityHeaders, 'Content-Type':'text/plain; charset=utf-8'});
         outgoing.end(incoming.method === 'HEAD' ? undefined : 'ok\n'); return;
       }
+      const publicSite=url.pathname.startsWith('/sites/');
       let ownerId = 'local-owner';
-      if (authorize) {
+      if (authorize&&!publicSite) {
         const authorization = await authorize(new Request(url, {method:incoming.method, headers:incoming.headers}));
         if (authorization instanceof Response) {
           outgoing.writeHead(authorization.status, {...Object.fromEntries(authorization.headers), ...securityHeaders});
@@ -73,7 +78,10 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         ownerId = authorization;
       }
       let response;
-      if (url.pathname === '/runtime-config.js') {
+      if(publicSite){
+        const chunks=[];let size=0;for await(const chunk of incoming){size+=chunk.length;if(size>12000){outgoing.writeHead(413,securityHeaders);outgoing.end('Request too large');return;}chunks.push(chunk);}
+        response=await marketing.publicFetch(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}),{address:incoming.socket.remoteAddress||'unknown'});
+      } else if (url.pathname === '/runtime-config.js') {
         response = new Response(runtime, {headers:{'Content-Type':'text/javascript; charset=utf-8'}});
       } else if (url.pathname.startsWith('/api/')) {
         const chunks = []; let bytes = 0;

@@ -5,6 +5,9 @@ import {createMunitoClient,DEFAULT_MUNITO_MODEL,MUNITO_EU_BASE_URL,validMunitoMo
 import {createTavilyClient} from './tavily-client.mjs';
 import {createLivePmf, PMF_RESEARCH_AREAS, pmfWorkTotal} from './live-pmf.mjs';
 import {createLiveGtm,gtmCandidates,gtmWorkTotal} from './live-gtm.mjs';
+import {createLiveMarketing} from './live-marketing.mjs';
+import {marketingCandidates,marketingWorkTotal} from './marketing-spec.mjs';
+import {createMarketingStore} from './marketing-store.mjs';
 import {agentDefinitions} from './engine.mjs';
 import {canonicalBrief,projectPlanCount,projectAgentIds} from './project-parameters.mjs';
 import {DOSSIER_VERSION,DOSSIER_PAGE_COUNT} from './dossier-spec.mjs';
@@ -17,15 +20,15 @@ const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) &
 const briefHash = params => createHash('sha256').update(JSON.stringify(canonicalBrief(params))).digest('hex');
 const encode = value => {const result=JSON.stringify(value);if(Buffer.byteLength(result)>1900000)throw new Error('Research checkpoint exceeds its storage limit');return result;};
 
-export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000}={}) {
+export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,liveMarketing:injectedMarketing,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000}={}) {
   if(!db||typeof simulation?.generateStage!=='function')throw new Error('A database and simulation provider are required');
   if(![0,DOSSIER_VERSION].includes(documentVersion))throw new Error('Unsupported business document format');
   const roster=agents||agentDefinitions,agentIds=roster.map(agent=>agent.id),agentCount=agentIds.length,assessments=agentCount*100,workTotal=pmfWorkTotal(agentCount,documentVersion);
-  const dossierStore=createDossierStore({db,now});
+  const dossierStore=createDossierStore({db,now}),marketingStore=createMarketingStore({db,now});
   const communicationLogs=createAiLogStore({db,now,secrets:Object.entries(env).filter(([key,value])=>/(?:API_KEY|PASSWORD|SECRET)(?:$|_)|(?:^|_)TOKEN$/i.test(key)&&typeof value==='string'&&value.length).map(([,value])=>value)});
   const requested=env.BUSINESS_ENGINE_PMF_PROVIDER===undefined?'simulation':env.BUSINESS_ENGINE_PMF_PROVIDER;
   const provider=['openai','gemini','munito','simulation'].includes(requested)?requested:'unavailable';
-  const live=provider!=='simulation',gtmEnabled=env.BUSINESS_ENGINE_GTM_MODE!=='simulation',supported=['openai','gemini','munito'].includes(provider),externalSearch=['gemini','munito'].includes(provider);
+  const live=provider!=='simulation',gtmEnabled=env.BUSINESS_ENGINE_GTM_MODE!=='simulation',marketingEnabled=env.BUSINESS_ENGINE_MARKETING_MODE!=='simulation',supported=['openai','gemini','munito'].includes(provider),externalSearch=['gemini','munito'].includes(provider);
   const prefix=provider==='munito'?'MUNITO':provider==='gemini'?'GEMINI':'OPENAI';
   const displayName=provider==='munito'?'Munito (EU)':provider==='gemini'?'Gemini':provider==='openai'?'OpenAI':provider==='simulation'?'Simulation':'Unavailable provider';
   const keyEnv=supported?prefix+'_API_KEY':null;
@@ -65,8 +68,8 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   function sameRoster(saved,expectedIds=agentIds){return Array.isArray(saved?.agentIds)&&saved.agentIds.length===expectedIds.length&&saved.agentIds.every((id,index)=>id===expectedIds[index]);}
   function sameConfiguration(snapshot){try{const saved=JSON.parse(snapshot);return (saved.provider||'openai')===provider&&Object.entries(models).every(([key,value])=>saved[key]===value)&&(!externalSearch||saved.searchProvider===searchProvider)&&(provider!=='munito'||saved.endpoint===MUNITO_EU_BASE_URL);}catch{return false;}}
 
-  function capabilities(){return {gtm:{provider:live&&gtmEnabled?provider:'simulation',ready,enabled:live&&gtmEnabled,requestLimit,tokenLimit},pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, munito, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:externalSearch&&searchProvider!=='tavily'?`Set ${prefix}_SEARCH_PROVIDER to tavily on the server.`:externalSearch&&!searchClient.ready?`Configure TAVILY_API_KEY on the server to enable source research with ${displayName}.`:null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL,region:'EU'}:{}),requestLimit,tokenLimit,concurrency:config.concurrency,agentCount,assessments,workTotal,plans:100,documentVersion:live?documentVersion:0,reportPages:live&&documentVersion===DOSSIER_VERSION?DOSSIER_PAGE_COUNT:0,reports:live&&documentVersion===DOSSIER_VERSION?100:0}};}
-  function validateStart(stage,{upstreamProvider}={}){if(live&&(stage===1||stage===2&&gtmEnabled&&upstreamProvider!=='simulation')&&!ready){const error=new Error(capabilities().pmf.reason);error.code='configuration';error.status=422;throw error;}}
+  function capabilities(){return {marketing:{provider:live&&marketingEnabled?provider:'simulation',ready,enabled:live&&marketingEnabled,platforms:['linkedin','facebook','instagram','x','tiktok','youtube']},gtm:{provider:live&&gtmEnabled?provider:'simulation',ready,enabled:live&&gtmEnabled,requestLimit,tokenLimit},pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, munito, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:externalSearch&&searchProvider!=='tavily'?`Set ${prefix}_SEARCH_PROVIDER to tavily on the server.`:externalSearch&&!searchClient.ready?`Configure TAVILY_API_KEY on the server to enable source research with ${displayName}.`:null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL,region:'EU'}:{}),requestLimit,tokenLimit,concurrency:config.concurrency,agentCount,assessments,workTotal,plans:100,documentVersion:live?documentVersion:0,reportPages:live&&documentVersion===DOSSIER_VERSION?DOSSIER_PAGE_COUNT:0,reports:live&&documentVersion===DOSSIER_VERSION?100:0}};}
+  function validateStart(stage,{upstreamProvider}={}){if(live&&(stage===1||(stage===2&&gtmEnabled||stage===3&&marketingEnabled)&&upstreamProvider!=='simulation')&&!ready){const error=new Error(capabilities().pmf.reason);error.code='configuration';error.status=422;throw error;}}
 
   async function cancel(ownerId,businessId,{invalidate=false,exceptParams,jobToken,staleOnly=false,fromStage=1}={}) {
     const keep=exceptParams?briefHash(exceptParams):null;
@@ -110,8 +113,8 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     return record;
   }
 
-  function runHash(record,stage){return stage===1?briefHash(record.params):briefHash({params:canonicalBrief(record.params),upstream:{provider:record.results?.[1]?.provider,generatedAt:record.results?.[1]?.generatedAt,plans:gtmCandidates(record)}});}
-  async function enrichBusiness(record,ownerId){
+  function runHash(record,stage){return stage===1?briefHash(record.params):briefHash({params:canonicalBrief(record.params),upstream:{provider:record.results?.[stage-1]?.provider,generatedAt:record.results?.[stage-1]?.generatedAt,plans:stage===2?gtmCandidates(record):marketingCandidates(record)}});}
+  async function enrichGtm(record,ownerId){
     await enrichPmf(record,ownerId);
     const phase=record.phases[1],result=record.results?.[2],real=['openai','gemini','munito'].includes(result?.provider);
     const upstreamReal=['openai','gemini','munito'].includes(record.results?.[1]?.provider);
@@ -126,30 +129,43 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     return record;
   }
 
+  async function enrichBusiness(record,ownerId){
+    await enrichGtm(record,ownerId);
+    const phase=record.phases[2],result=record.results?.[3],upstream=record.results?.[2],real=['openai','gemini','munito'].includes(result?.provider);
+    const eligible=['openai','gemini','munito'].includes(upstream?.provider);
+    let run=null;try{if(eligible)run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=3 AND brief_hash=? AND status!='superseded'",ownerId,record.id,runHash(record,3));}catch{}
+    phase.live=real||!!run||live&&marketingEnabled&&eligible&&phase.status!=='complete';
+    if(!phase.live||result?.marketingPrepared||!live||!marketingEnabled||!run&&phase.status==='paused'){if(phase.autoResume)phase.autoResume={...phase.autoResume,enabled:false,nextAttemptAt:null};}
+    if(!phase.live)return record;
+    const saved=run?JSON.parse(run.config_json):{},stats=run?JSON.parse(run.progress_json):{},count=upstream?.selectedIds?.length||0,ids=projectAgentIds(record.params,roster),agentCount=result?.agentCount||saved.agentIds?.length||ids.length,total=marketingWorkTotal(count,agentCount);
+    Object.assign(phase,{prepared:result?.marketingPrepared===true,provider:result?.provider||saved.provider||provider,agentCount,workTotal:total,progress:result?.marketingPrepared||phase.status==='complete'?100:Math.min(99,Math.floor((stats.completed||0)/total*100)),stats:{plansTotal:count,evaluationsTotal:count*agentCount,...stats},message:stats.phase||'ready',lastFailure:stats.lastFailure||null,runId:run?.id||null,usage:run?{requests:run.requests,tokens:run.tokens,requestLimit:run.request_limit,tokenLimit:run.token_limit}:null});
+    return record;
+  }
+
   async function generateStage(record,stage,generatedAt,context={}){
     if(closed)throw abort();
-    if(stage===2&&!context.imported&&(!live||!gtmEnabled)&&context.ownerId){
-      const saved=await one("SELECT id FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=2 AND status!='superseded'",context.ownerId,context.businessId||record.id);
-      if(saved)throw Object.assign(new OpenAIRequestError('Restore real GTM settings before resuming the saved run.','model_configuration'),{researchStage:2});
+    if([2,3].includes(stage)&&!context.imported&&(!live||!(stage===2?gtmEnabled:marketingEnabled))&&context.ownerId){
+      const saved=await one("SELECT id FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=? AND status!='superseded'",context.ownerId,context.businessId||record.id,stage);
+      if(saved)throw Object.assign(new OpenAIRequestError('Restore real GTM settings before resuming the saved run.','model_configuration'),{researchStage:stage});
     }
-    if(!live||![1,2].includes(stage)||stage===2&&(!gtmEnabled||!['openai','gemini','munito'].includes(record.results?.[1]?.provider))||context.imported)return simulation.generateStage(record,stage,generatedAt);
+    if(!live||![1,2,3].includes(stage)||stage>1&&(!(stage===2?gtmEnabled:marketingEnabled)||!['openai','gemini','munito'].includes(record.results?.[stage-1]?.provider))||context.imported)return simulation.generateStage(record,stage,generatedAt);
     validateStart(stage);
     const {ownerId,businessId=record.id,jobToken}=context;
     if(!ownerId||!jobToken)throw new Error('Live research requires an authoritative job identity');
     const selected=projectRoster(record),agentIds=selected.map(agent=>agent.id),agentCount=selected.length;
-    const pmf=stage===2?(injectedGtm||createLiveGtm({client,agents:selected,config})):(injectedPmf||createLivePmf({client,agents:selected,config}));
+    const pmf=stage===3?(injectedMarketing||createLiveMarketing({client,agents:selected,config})):stage===2?(injectedGtm||createLiveGtm({client,agents:selected,config})):(injectedPmf||createLivePmf({client,agents:selected,config}));
     const selectedDocumentVersion=stage===1?documentVersion:0;
     const modelSnapshot=JSON.stringify({provider,...models,agentIds,documentVersion:selectedDocumentVersion,...(externalSearch?{searchProvider}:{}),...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL}:{})});
-    const planCount=stage===1?projectPlanCount(record.params):gtmCandidates(record).length,runAssessments=agentCount*planCount;
+    const planCount=stage===1?projectPlanCount(record.params):stage===2?gtmCandidates(record).length:marketingCandidates(record).length,runAssessments=agentCount*planCount;
     const hash=runHash(record,stage),timestamp=now(),id=randomUUID(),lease=randomUUID();
-    // One non-superseded run per business prevents two processes starting duplicate paid work.
+    // One non-superseded run per business and stage prevents two processes starting duplicate paid work.
     await statement("UPDATE pmf_runs SET status='superseded',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND brief_hash!=? AND status!='superseded' AND EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running')",timestamp,ownerId,businessId,stage,hash,ownerId,businessId,stage,jobToken).run();
     await statement(`INSERT INTO pmf_runs(id,owner_id,business_id,stage,brief_hash,job_token,status,config_json,request_limit,token_limit,created_at,updated_at) SELECT ?,?,?,?,?,?,'paused',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running') ON CONFLICT DO NOTHING`,id,ownerId,businessId,stage,hash,jobToken,modelSnapshot,requestLimit,tokenLimit,timestamp,timestamp,ownerId,businessId,stage,jobToken).run();
     const run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=? AND brief_hash=? AND status!='superseded'",ownerId,businessId,stage,hash);
     if(!run)throw abort();
     if(!sameRoster(JSON.parse(run.config_json),agentIds))throw Object.assign(new OpenAIRequestError('The agent roster changed. Restart this stage to use the current agent team.','model_configuration'),{researchStage:stage});
     if(!sameConfiguration(run.config_json))throw Object.assign(new OpenAIRequestError('Research provider or model settings changed. Restart this stage to use the new settings.','model_configuration'),{researchStage:stage});
-    const runDocumentVersion=JSON.parse(run.config_json).documentVersion||0,runWorkTotal=stage===1?pmfWorkTotal(agentCount,runDocumentVersion,planCount):gtmWorkTotal(planCount,agentCount);
+    const runDocumentVersion=JSON.parse(run.config_json).documentVersion||0,runWorkTotal=stage===1?pmfWorkTotal(agentCount,runDocumentVersion,planCount):stage===2?gtmWorkTotal(planCount,agentCount):marketingWorkTotal(planCount,agentCount);
     if(![0,DOSSIER_VERSION].includes(runDocumentVersion))throw new OpenAIRequestError('The saved document format is unsupported. Restart Product Market Fit to create current reports.','model_configuration');
     const acquired=await statement("UPDATE pmf_runs SET status='running',job_token=?,lease_token=?,lease_expires=?,request_limit=?,token_limit=?,updated_at=? WHERE id=? AND (lease_expires<=? OR lease_token='') AND EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running')",jobToken,lease,timestamp+leaseMs,requestLimit,tokenLimit,timestamp,run.id,timestamp,ownerId,businessId,stage,jobToken).run();
     if(!acquired.meta?.changes){const error=new Error('Another worker is processing this research run.');error.code='lease_busy';throw error;}
@@ -177,6 +193,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
           if(event.event==='request_started'){if(!recorded.recorded)throw abort();await check();}
           return recorded;
         },
+        async saveMarketingAsset({ideaId,content,catalogue}){await check();return marketingStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,ideaId,content,catalogue});},
         async loadDossier(ideaId){await check();return dossierStore.load({runId:run.id,ownerId,businessId,ideaId});},
         async saveDossier(dossier,pdf){await check();return dossierStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,dossier,pdf});},
         async load(key){await check();const saved=await one('SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key=?',run.id,key);return saved?JSON.parse(saved.value_json):null;},
@@ -226,7 +243,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       const finalized=await statement(`UPDATE pmf_runs SET status='complete',completed=?,updated_at=? WHERE ${guard}`,runWorkTotal,now(),...args()).run();
       if(!finalized.meta?.changes)throw abort();
       const ledger=await one('SELECT * FROM pmf_runs WHERE id=?',run.id);
-      return {...output,...(output.documentVersion===DOSSIER_VERSION?{dossierRunId:run.id}:{}),usage:{...output.usage,inputTokens:ledger.input_tokens,outputTokens:ledger.output_tokens,totalTokens:ledger.tokens,webSearchCalls:ledger.search_calls,requests:ledger.requests,reservedTokens:ledger.reserved_tokens,requestLimit:ledger.request_limit,tokenLimit:ledger.token_limit}};
+      return {...output,...(stage===3?{marketingRunId:run.id}:{}),...(output.documentVersion===DOSSIER_VERSION?{dossierRunId:run.id}:{}),usage:{...output.usage,inputTokens:ledger.input_tokens,outputTokens:ledger.output_tokens,totalTokens:ledger.tokens,webSearchCalls:ledger.search_calls,requests:ledger.requests,reservedTokens:ledger.reserved_tokens,requestLimit:ledger.request_limit,tokenLimit:ledger.token_limit}};
     }catch(error){
       if(error?.name!=='AbortError'&&!controller.signal.aborted){
         const latest=await one(`SELECT progress_json FROM pmf_runs WHERE ${guard}`,...args());
@@ -242,7 +259,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     }
   }
 
-  return {agentDefinitions:roster,generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,describeError:error=>publicResearchError(error,{provider,configurationMessage:capabilities().pmf.reason}),isBackgroundStage:stage=>live&&(stage===1||stage===2&&gtmEnabled),
+  return {agentDefinitions:roster,generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,describeError:error=>publicResearchError(error,{provider,configurationMessage:capabilities().pmf.reason}),isBackgroundStage:stage=>live&&(stage===1||stage===2&&gtmEnabled||stage===3&&marketingEnabled),
     async close(){closed=true;for(const entry of active.values())entry.controller.abort(abort());}
   };
 }

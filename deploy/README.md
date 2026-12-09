@@ -94,7 +94,7 @@ sudo docker compose --project-name businessengine --project-directory /opt/busin
 
 For a domain, use `compose.https.yaml` instead. For direct IP HTTPS, use `compose.ip.yaml`. Request logs for `app` or `caddy`. Avoid posting `.env`, credentials, or database backups in issues.
 
-For real first-stage research and 22 AI assessments of each of 100 plans, follow [AI setup](AI.md). The installer prepares configuration but does not start paid work. Missing API credentials block real PMF; existing demo results remain labeled. Later-stage metrics and all financial forecasts remain illustrative. No advertising or payment service is activated.
+For real first-stage research and 22 AI assessments of each of 100 plans, follow [AI setup](AI.md). The installer prepares configuration but does not start paid work. Missing API credentials block real PMF; existing demo results remain labeled. Real GTM and Marketing preparation use the configured AI connector. Stage 3 supports website publishing, enquiry capture and organic social scheduling through Postiz; see [Marketing setup](MARKETING.md). Sales and financial forecasts remain illustrative. No paid-ad spend or payment service is activated.
 
 The same deployment supports [Gemini with Tavily research](GEMINI.md) using `configure-ai.sh --provider gemini`. The helper asks privately for both keys. The installer preserves the existing provider configuration and does not activate provider billing.
 

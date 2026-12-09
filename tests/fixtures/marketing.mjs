@@ -1,0 +1,17 @@
+import {marketingSchema,SOCIAL_PLATFORMS} from '../../server/marketing-spec.mjs';
+import {schemaValue} from './gtm.mjs';
+export function marketingPackage(){
+ const fit=(value,schema)=>schema.type==='object'?Object.fromEntries(Object.entries(schema.properties).map(([name,child])=>[name,fit(value[name],child)])):schema.type==='array'?value.map(item=>fit(item,schema.items)):schema.type==='string'?value.slice(0,schema.maxLength||10000):value;
+ const result=fit(schemaValue(marketingSchema),marketingSchema);
+ Object.assign(result.website,{brandName:'Robot Pilot',seoTitle:'Robot Pilot | Measured manufacturing automation',seoDescription:'Explore a supervised robotic inspection pilot, compare the offer and request a feasibility conversation with our team.',headline:'Start with a measured robotic inspection pilot',callToAction:'Request a feasibility conversation'});
+ result.posts=SOCIAL_PLATFORMS.flatMap(platform=>[1,7,14].map(day=>({platform,day,title:'A measured robotic inspection pilot',text:'Test robotic inspection on a supervised pilot before committing to a full production installation. Discuss your production requirements with our team.',mediaBrief:'Show a clearly labelled demonstration of a robotic inspection pilot on a sample production line.',videoScript:['tiktok','youtube'].includes(platform)?'Shot 1: show an example inspection task. Shot 2: explain the supervised pilot and its measurement goals. Shot 3: invite viewers to request a feasibility conversation. No claims of established customer results.':''})));
+ return result;
+}
+export function marketingMock({calls=[],fail,mutate}={}){
+ return {ready:true,async request(options){const input=JSON.parse(options.input[1].content);calls.push({kind:options.kind,input,options});if(fail?.(options,input))throw Object.assign(new Error('Temporary capacity failure'),{code:'capacity'});const reservationId=await options.beforeRequest({estimatedInputTokens:100,maxOutputTokens:200});await options.onEvent?.({event:'request_started',callId:'marketing-call-'+calls.length,provider:'openai',model:options.model});await options.onUsage({reservationId,inputTokens:100,outputTokens:200,totalTokens:300});
+   const data=options.kind==='marketing_assets'?marketingPackage():{ratings:input.plans.map(idea=>({ideaId:idea.id,score:Math.min(99,70+idea.id),reasoning:'The website and campaign address the selected customer segment with a concrete pilot offer; actual conversion and buyer interest still need testing.',evidence:['The published catalogue preserves the planned pilot offer.'],sourceIds:[idea.gtm.sourceIds[0]],next:'Publish the landing page and test qualified enquiries.'}))};mutate?.(data,options,input);return {data,model:options.model||'test-model',usage:{inputTokens:100,outputTokens:200,totalTokens:300}};
+ }};
+}
+export function postizMock(){const sent=[],uploads=[];let fail=false;
+ return {sent,uploads,setFail:value=>fail=value,baseUrl:'https://api.postiz.com/public/v1',async accounts(){return SOCIAL_PLATFORMS.map(platform=>({id:'account-'+platform,platform,identifier:platform,name:platform+' demo account',disabled:false}));},async upload(key,url){uploads.push(url);return {id:'media-id',path:url};},async publish(key,payload){sent.push(payload);if(fail)throw new Error('Unknown response with a private token');return {id:'remote-'+sent.length};},async posts(){return sent.map((payload,index)=>({id:'remote-'+(index+1),state:'PUBLISHED',url:'https://example.org/post/'+index,accountId:payload.account.id}));}};
+}

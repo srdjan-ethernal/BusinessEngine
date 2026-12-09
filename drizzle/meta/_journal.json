@@ -41,6 +41,13 @@
       "breakpoints": true,
       "tag": "0005_live_gtm",
       "idx": 5
+    },
+    {
+      "when": 1796875200000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0006_marketing",
+      "idx": 6
     }
   ],
   "dialect": "sqlite",

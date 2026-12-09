@@ -77,8 +77,8 @@ test('GTM evaluation API returns only that candidate’s evidence without duplic
 test('switching to simulation retains paused GTM history and cannot substitute simulated results on resume',async t=>{
   const f=fixture({fail:options=>options.kind==='gtm_agent_review'});t.after(()=>f.close());await f.create();await f.start();await f.api.processDue();await f.runtime.close();
   const runtime=createRuntimeEngine({db:f.db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'simulation'},simulation,documentVersion:0});t.after(()=>runtime.close());
-  const api=createApi({db:f.db,engine:runtime,durations:[1,1,1,1]});
+  let simulationTime=Date.now();const api=createApi({db:f.db,engine:runtime,now:()=>simulationTime,durations:[1,1,1,1]});
   let response=await api.fetch(new Request(origin+'/api/workspace'),'owner'),project=(await response.json()).businesses[0];assert.equal(project.phases[1].live,true);assert.equal(project.phases[1].provider,'openai');assert.equal(project.phases[1].stats.plansCompleted,1);
-  await api.fetch(new Request(origin+'/api/businesses/gtm-project/stages/2/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'}),'owner');await new Promise(resolve=>setTimeout(resolve,5));await api.processDue();
+  await api.fetch(new Request(origin+'/api/businesses/gtm-project/stages/2/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'}),'owner');simulationTime+=1000;await api.processDue();
   response=await api.fetch(new Request(origin+'/api/workspace'),'owner');project=(await response.json()).businesses[0];assert.equal(project.phases[1].status,'paused');assert.equal(project.results[2],undefined);assert.match(project.phases[1].error,/Go-To-Market/);
 });
