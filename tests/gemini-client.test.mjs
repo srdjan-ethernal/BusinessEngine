@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createGeminiClient,GeminiRequestError} from '../server/gemini-client.mjs';
 import {createTavilyClient} from '../server/tavily-client.mjs';
 import {createHash} from 'node:crypto';
+import {researchSchema as fullResearchSchema,conceptsSchema,plansSchema,ratingsSchema} from '../server/live-schemas.mjs';
 
 const secret='AIza-test-only-not-a-real-key-0123456789',searchKey='tvly-test-only-not-a-real-key-0123456789';
 const schema={type:'object',properties:{answer:{type:'string',minLength:2,maxLength:30}},required:['answer'],additionalProperties:false};
@@ -14,6 +15,32 @@ const result=(text='{"answer":"verified"}',extra={})=>({modelVersion:'gemini-3.5
 const searchResult=()=>({query,results:[{url:firstUri,title:'Industry report',content:'Factories need smaller supervised robot pilots.'},{url:secondUri,title:'Buyer study',content:'Buyer willingness to pay remains unvalidated.'}],usage:{credits:1},request_id:'tavily-mock'});
 const json=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
 const researchData=(url=firstUri)=>({findings:[{claim:'Factories need smaller supervised robot pilots.',sourceUrls:[url]}]});
+
+test('all PMF wire schemas avoid state-expanding bounds while strict server validation stays in force',async()=>{
+  for(const original of [fullResearchSchema,conceptsSchema,plansSchema,ratingsSchema]){
+    const before=structuredClone(original);let wire;
+    const client=createGeminiClient({apiKey:secret,fetchImpl:async(_url,options)=>{wire=JSON.parse(options.body).generationConfig.responseFormat.text.schema;return json(result());}});
+    await assert.rejects(client.request({...args,schema:original}),error=>error.code==='validation');
+    assert.doesNotMatch(JSON.stringify(wire),/"(?:minItems|maxItems|minimum|maximum|minLength|maxLength)":/);
+    assert.deepEqual(wire.required,original.required);assert.equal(wire.additionalProperties,false);assert.deepEqual(original,before);
+    const array=Object.values(wire.properties).find(value=>value.type==='array');assert.match(array.description,/Array length:/);
+  }
+});
+
+test('seven long retrieved URLs no longer create an oversized decoding grammar and saved searches remain reusable',async()=>{
+  const sources=Array.from({length:7},(_,index)=>({url:'https://publisher'+index+'.example/'+('long-market-research-path-'.repeat(8))+index,title:'Retrieved market source '+index,content:'A retrieved market source describes a customer need requiring further validation.'}));
+  let searches=0,generations=0,saved;
+  const fetchImpl=async(url,options)=>{
+    if(url==='https://api.tavily.com/search'){searches++;return json({...searchResult(),results:sources});}
+    generations++;const wire=JSON.parse(options.body).generationConfig.responseFormat.text.schema;
+    assert.doesNotMatch(JSON.stringify(wire),/https:\/\/publisher|"minItems":|"maxItems":/);
+    const data={summary:'Retrieved market evidence supports further customer discovery while financial forecasts and willingness to pay remain unverified.',findings:sources.slice(0,2).map(source=>({claim:source.content,sourceUrls:[source.url]})),gaps:['Supplier quotations and customer interviews remain necessary.']};
+    return json(result(JSON.stringify(data)));
+  };
+  const client=createGeminiClient({apiKey:secret,fetchImpl,searchClient:createTavilyClient({apiKey:searchKey,fetchImpl})}),options={...args,schema:fullResearchSchema,webSearch:true,searchQuery:query,searchCheckpoint:{load:()=>saved,save:value=>{saved=structuredClone(value);}}};
+  for(let attempt=0;attempt<2;attempt++){const answer=await client.request(options);assert.equal(answer.sources.length,7);assert.deepEqual(answer.data.findings.map(finding=>finding.sourceUrls[0]),sources.slice(0,2).map(source=>source.url));assert.deepEqual(answer.data.queries,[query]);}
+  assert.equal(searches,1);assert.equal(generations,2);assert.equal(saved.version,3);
+});
 
 test('Gemini uses a fixed endpoint, header key, explicit schema and complete token accounting',async()=>{
   let request;const reservations=[],usages=[];
@@ -46,7 +73,7 @@ test('research uses Tavily snippets then Gemini JSON extraction without built-in
   assert.equal(calls[0].body.search_depth,'basic');assert.equal(calls[0].body.auto_parameters,false);assert.equal(calls[0].body.include_answer,false);assert.equal(calls[1].body.tools,undefined);
   assert.doesNotMatch(JSON.stringify(calls[1].body),/googleSearch|google_search|groundingMetadata|renderedContent/);
   const extraction=JSON.parse(calls[1].body.contents[0].parts[0].text);assert.deepEqual(extraction.citationUriRegistry.map(source=>source.url),[firstUri,secondUri]);assert.match(extraction.retrievedSnippets[0].snippet,/smaller supervised/);assert.deepEqual(extraction.executedQueries,[query]);
-  const outputSchema=calls[1].body.generationConfig.responseFormat.text.schema;assert.deepEqual(outputSchema.properties.findings.items.properties.sourceUrls.items.enum,[firstUri,secondUri]);assert.equal(Object.hasOwn(outputSchema.properties,'queries'),false);assert.equal(outputSchema.required.includes('queries'),false);assert.ok(researchSchema.properties.queries,'The shared schema must remain unchanged');assert.deepEqual(value.data.queries,[query]);
+  const outputSchema=calls[1].body.generationConfig.responseFormat.text.schema;assert.equal(outputSchema.properties.findings.items.properties.sourceUrls.items.enum,undefined);assert.equal(Object.hasOwn(outputSchema.properties,'queries'),false);assert.equal(outputSchema.required.includes('queries'),false);assert.ok(researchSchema.properties.queries,'The shared schema must remain unchanged');assert.deepEqual(value.data.queries,[query]);
   assert.match(calls[1].body.systemInstruction.parts[0].text,/Be concise/);assert.match(calls[1].body.systemInstruction.parts[0].text,/20–60 words/);
   assert.deepEqual(value.sources.map(source=>source.url),[firstUri,secondUri]);assert.equal(value.usage.totalTokens,20);assert.equal(value.usage.webSearchCalls,1);assert.equal(value.usage.searchCredits,1);
   assert.deepEqual(reservations.map(meta=>meta.webSearch),[false,false]);assert.deepEqual(reservations.map(meta=>meta.kind),['web_search','research_extraction']);assert.equal(reservations[0].estimatedInputTokens,0);assert.equal(reservations[0].maxOutputTokens,0);

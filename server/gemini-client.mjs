@@ -42,14 +42,20 @@ function requestContent(input){
   return {...(system.length?{systemInstruction:{parts:system}}:{}),contents};
 }
 function outputSchema(schema){
+  // Gemini expands bounds and URL enums into decoding states. Keep the wire
+  // grammar structural; the original schema and retrieved-source membership
+  // remain mandatory checks on the server after generation.
   const result={};
   for(const [key,value] of Object.entries(schema)){
-    if(key==='minLength'||key==='maxLength')continue;
+    if(['minLength','maxLength','minItems','maxItems','minimum','maximum'].includes(key))continue;
+    if(key==='enum'&&Array.isArray(value)&&value.some(item=>typeof item==='string'&&/^https?:\/\//.test(item)))continue;
     if(key==='properties')result.properties=Object.fromEntries(Object.entries(value).map(([name,child])=>[name,outputSchema(child)]));
     else if(key==='items')result.items=outputSchema(value);
     else result[key]=value;
   }
   if(schema.type==='string'&&(schema.minLength!==undefined||schema.maxLength!==undefined))result.description=[schema.description,`Text length: ${schema.minLength??0} to ${schema.maxLength??'unbounded'} characters.`].filter(Boolean).join(' ');
+  if(schema.type==='array'&&(schema.minItems!==undefined||schema.maxItems!==undefined))result.description=[schema.description,`Array length: ${schema.minItems??0} to ${schema.maxItems??'unbounded'} items.`].filter(Boolean).join(' ');
+  if(['number','integer'].includes(schema.type)&&(schema.minimum!==undefined||schema.maximum!==undefined))result.description=[schema.description,`Value range: ${schema.minimum??'unbounded'} to ${schema.maximum??'unbounded'}.`].filter(Boolean).join(' ');
   return result;
 }
 async function readJson(response,events){
@@ -145,7 +151,7 @@ export function createGeminiClient({apiKey,model=DEFAULT_GEMINI_MODEL,fetchImpl=
           if(communicationLogFailed)throw communicationLogError();
         }
       }
-      const finalContent=search?{systemInstruction:{parts:[{text:RESEARCH_EXTRACTION_INSTRUCTIONS}]},contents:[{role:'user',parts:[{text:JSON.stringify({originalInput:input,citationUriRegistry:search.sources,retrievedSnippets:search.content,executedQueries:search.queries})}]}]}:content;
+      const finalContent=search?{systemInstruction:{parts:[{text:RESEARCH_EXTRACTION_INSTRUCTIONS.replace(' and the schema enum','')}]},contents:[{role:'user',parts:[{text:JSON.stringify({originalInput:input,citationUriRegistry:search.sources,retrievedSnippets:search.content,executedQueries:search.queries})}]}]}:content;
       const {parsed,events}=await generate({chosenModel,body:{...finalContent,generationConfig:{maxOutputTokens,thinkingConfig:{thinkingLevel:'low'},responseFormat:{text:{mimeType:'APPLICATION_JSON',schema:outputSchema(researchExtractionSchema(schema,search))}}}},signal,beforeRequest,onUsage,onEvent,kind:search?kind+'_extraction':kind,maxOutputTokens});
       try{
       const data=structuredData(parsed,schema,search);await events.validated({sourceCount:search?.sources.length||0});
