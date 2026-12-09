@@ -3,7 +3,7 @@
 export function createApi({ db, engine, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
-  const AUTO_RESUME_INTERVAL = 2 * 60 * 60 * 1000;
+  const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
   const blockedKeys = new Set(['__proto__', 'prototype', 'constructor']);
   const activeCompletions = new Set();
   const activeJobs = new Map();
@@ -451,7 +451,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
             if(!latest||latest.token!==job.token||latest.revision!==job.revision||latest.status!=='paused'||!latest.last_error)continue;
           }
           const fence=token(),timestamp=now(),message=error instanceof ApiError?error.message:generationError(error);
-          // Failed readiness checks also wait another two hours. Both the job
+          // Failed readiness checks also wait another 20 minutes. Both the job
           // token and project revision fence a concurrent pause/reset/delete.
           await db.batch([
             statement("UPDATE jobs SET token=?,last_error=?,updated_at=? WHERE owner_id=? AND business_id=? AND stage=1 AND token=? AND status='paused' AND last_error IS NOT NULL AND updated_at=? AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND revision=?)",fence,message,timestamp,job.owner_id,job.business_id,job.token,job.updated_at,job.owner_id,job.business_id,job.revision),

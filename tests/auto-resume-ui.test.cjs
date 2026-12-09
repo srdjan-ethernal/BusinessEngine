@@ -24,7 +24,7 @@ function fixture({staticDemo=false,fetchHandler}={}){
   run('window.actualRender=render;showDialog=html=>window.dialog=html;toast=message=>window.lastToast=message;render=()=>{};serverReady=true;route="project";');
   const record=clone(run('window.DEMO_BUSINESSES[2]'));
   record.id='retry-project';record.revision=7;record.created=true;record.activeStep=1;record.results={};
-  record.phases[0]={status:'paused',live:true,provider:'gemini',documentVersion:1,progress:40,error:'Tavily quota reached <script>',autoResume:{enabled:true,intervalMs:7200000,nextAttemptAt:nextAttempt}};
+  record.phases[0]={status:'paused',live:true,provider:'gemini',documentVersion:1,progress:40,error:'Tavily quota reached <script>',autoResume:{enabled:true,intervalMs:1200000,nextAttemptAt:nextAttempt}};
   const set=record=>run(`state=normalizeRecord(${JSON.stringify(record)});portfolio.businesses=[state];portfolio.activeId=state.id;`);
   set(record);run('serverCapabilities={pmf:{provider:"gemini",displayName:"Gemini",ready:true,documentVersion:1,requestLimit:1000,tokenLimit:12000000}};');
   return {run,node,calls,record,set,intervals,json:expression=>JSON.parse(run(`JSON.stringify(${expression})`))};
@@ -33,7 +33,7 @@ const response=record=>({ok:true,status:200,json:async()=>({business:record})});
 
 test('paused real research shows the authoritative next server attempt and keeps manual resume',()=>{
   const app=fixture(),html=app.run('phaseView()');
-  assert.match(html,/Automatic resume every 2 hours/);assert.match(html,/Next server attempt/);
+  assert.match(html,/Automatic resume every 20 minutes/);assert.match(html,/Next server attempt/);
   assert.match(html,/datetime="2026-12-09T12:30:00\.000Z"/);assert.match(html,/09 Dec 2026/);
   assert.match(html,/browser is closed/);assert.match(html,/Request and token limits stay unchanged/);
   assert.match(html,/id="resume-phase"[^>]*>Resume real research/);assert.match(html,/id="pause-auto-resume"/);
@@ -45,12 +45,12 @@ test('manual resume and pause-automatic-retries buttons invoke existing server a
   let saved;
   const app=fixture({fetchHandler:async()=>response(saved)});
   app.run('window.actualRender()');
-  saved=clone(app.record);saved.revision=8;saved.phases[0]={...saved.phases[0],status:'running',error:undefined,autoResume:{enabled:true,intervalMs:7200000,nextAttemptAt:null}};
+  saved=clone(app.record);saved.revision=8;saved.phases[0]={...saved.phases[0],status:'running',error:undefined,autoResume:{enabled:true,intervalMs:1200000,nextAttemptAt:null}};
   await app.node('#resume-phase').onclick();
   assert.equal(app.calls.length,1);assert.equal(app.calls[0].url,'/api/businesses/retry-project/stages/1/start');
   assert.equal(app.calls[0].method,'POST');assert.equal(app.calls[0].body.expectedRevision,7);
   app.set(app.record);app.run('window.actualRender()');
-  saved=clone(app.record);saved.revision=8;saved.phases[0].autoResume={enabled:false,intervalMs:7200000,nextAttemptAt:null};delete saved.phases[0].error;
+  saved=clone(app.record);saved.revision=8;saved.phases[0].autoResume={enabled:false,intervalMs:1200000,nextAttemptAt:null};delete saved.phases[0].error;
   await app.node('#pause-auto-resume').onclick();
   assert.equal(app.calls.length,2);assert.equal(app.calls[1].url,'/api/businesses/retry-project/stages/1/pause');
   assert.equal(app.calls[1].method,'POST');assert.match(app.run('window.lastToast'),/automatic retries are paused/);
@@ -82,7 +82,7 @@ test('completed, idle, simulated and legacy metadata-free work never claim autom
   }
   app.set(app.record);app.run('delete state.phases[0].autoResume');assert.doesNotMatch(app.run('progressMarkup(0)'),/Automatic resume every|Automatic retries are paused/);
   const demo=fixture({staticDemo:true});assert.doesNotMatch(demo.run('progressMarkup(0)'),/Automatic resume every|Next server attempt/);assert.doesNotMatch(demo.run('phaseActions(0)'),/pause-auto-resume/);
-  app.set(app.record);app.run('state.phases[1]={status:"paused",autoResume:{enabled:true,intervalMs:7200000,nextAttemptAt:1}}');
+  app.set(app.record);app.run('state.phases[1]={status:"paused",autoResume:{enabled:true,intervalMs:1200000,nextAttemptAt:1}}');
   assert.doesNotMatch(app.run('progressMarkup(1)'),/Automatic resume every|Next server attempt/);assert.doesNotMatch(app.run('phaseActions(1)'),/pause-auto-resume/);
 });
 

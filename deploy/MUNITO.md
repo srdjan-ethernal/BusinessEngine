@@ -34,7 +34,7 @@ Munito currently offers free inference after phone verification, subject to avai
 
 Tavily uses its own credits and quotas. The app uses basic search. A clean detailed-document run has 749 model tasks plus 108 Tavily searches, or 857 external requests before retries. Defaults are 1,000 external requests, 12,000,000 accounted/reserved model tokens per run and one concurrent task. These local limits are not a monthly dollar cap and do not establish account billing status. A large run can span multiple quota resets.
 
-Completed tasks, successful searches, document chapters, PDFs and assessments are saved. A failed extraction reuses its saved search results. Quota, capacity and other failures pause research. The server tries to resume failed real research every two hours while running; the manual **Resume real research** button stays available. **Pause research** or **Pause automatic retries** stops automatic attempts until you resume manually. Retries retain limits and the original provider/model.
+Completed tasks, successful searches, document chapters, PDFs and assessments are saved. A failed extraction reuses its saved search results. Quota, capacity and other failures pause research. The server tries to resume failed real research every 20 minutes while running; the manual **Resume real research** button stays available. **Pause research** or **Pause automatic retries** stops automatic attempts until you resume manually. Retries retain limits and the original provider/model.
 
 To change limits while retaining keys and unspecified settings:
 

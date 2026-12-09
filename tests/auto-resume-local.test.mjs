@@ -6,7 +6,7 @@ import * as simulation from '../server/engine.mjs';
 import {createApi} from '../server/api.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
 
-const twoHours=2*60*60*1000;
+const twentyMinutes=20*60*1000;
 const output=()=>({stage:1,provider:'openai',ideas:[{id:1,name:'Saved customer pilot',score:80}],selectedIds:[1],evaluations:{1:[{id:'technical',score:80,reasoning:'Saved pilot assessment'}]}});
 async function until(check){const deadline=Date.now()+5000;while(Date.now()<deadline){if(await check())return;await new Promise(resolve=>setTimeout(resolve,15));}assert.fail('The server background task did not reach its expected state.');}
 async function serverWithPmf(pmf){
@@ -40,7 +40,7 @@ test('the server timer resumes overdue research with no browser requests and reu
   await running.create('background-retry');
   const job=()=>running.db.prepare("SELECT * FROM jobs WHERE business_id='background-retry' AND stage=1").first();
   await until(async()=>(await job()).status==='paused');assert.equal(calls,1);
-  await running.db.prepare("UPDATE jobs SET updated_at=? WHERE business_id='background-retry' AND stage=1").bind(Date.now()-twoHours-1).run();
+  await running.db.prepare("UPDATE jobs SET updated_at=? WHERE business_id='background-retry' AND stage=1").bind(Date.now()-twentyMinutes-1).run();
   // No HTTP requests after this point: the server's own timer must resume it.
   await until(async()=>(await job()).status==='complete');
   assert.equal(calls,2);assert.equal((await running.db.prepare('SELECT requests FROM pmf_runs').first()).requests,1);

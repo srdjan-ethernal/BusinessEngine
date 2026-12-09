@@ -55,7 +55,7 @@ test('Munito EU HTTP publishes 100 stored 24-page PDFs and 2200 ratings with pri
   assert.equal((await f.call('/api/workspace')).body.businesses[0].results[1].provider,'munito');assert.equal((await f.call('/api/businesses/'+record.id+'/plans/100/report')).status,200);assert.equal(http.transport.length,857);
 });
 
-test('Munito quota retries after two hours using the saved search and same request ledger',async t=>{
+test('Munito quota retries after 20 minutes using the saved search and same request ledger',async t=>{
   const http=createMunitoHttpMock(mockOptions);let failed=false,calls=0;
   const fetchImpl=async(url,request)=>{calls++;if(url.startsWith(MUNITO_EU_BASE_URL)&&!failed){failed=true;return new Response('PRIVATE_PROVIDER_DETAILS',{status:429});}return http.fetchImpl(url,request);};
   const client=createMunitoClient({apiKey,fetchImpl,searchClient:createTavilyClient({apiKey:searchApiKey,fetchImpl})}),db=openSqliteDatabase(':memory:'),clock={value:Date.UTC(2026,11,9,12)},f=connect(db,clock,client,{documentVersion:0});
@@ -63,8 +63,8 @@ test('Munito quota retries after two hours using the saved search and same reque
   await f.call('/api/businesses','POST',{record});await f.call('/api/businesses/'+record.id+'/stages/1/start','POST',{});assert.equal((await f.api.processDue()).completed,0);
   const before=await db.prepare('SELECT * FROM pmf_runs').first();assert.equal(before.requests,2);assert.equal(before.search_calls,1);
   const paused=(await f.call('/api/workspace')).body.businesses[0];assert.match(paused.phases[0].error,/Munito.*quota/);assert.equal(paused.phases[0].error.includes('PRIVATE_PROVIDER_DETAILS'),false);
-  assert.equal(paused.phases[0].autoResume.nextAttemptAt,clock.value+7200000);
-  clock.value+=7199999;await f.api.processDue();assert.equal(calls,2);
+  assert.equal(paused.phases[0].autoResume.nextAttemptAt,clock.value+1200000);
+  clock.value+=1199999;await f.api.processDue();assert.equal(calls,2);
   clock.value++;assert.equal((await f.api.processDue()).completed,1);
   const retained=await db.prepare('SELECT * FROM pmf_runs').first();assert.equal(retained.id,before.id);assert.equal(retained.requests,258);assert.equal(retained.search_calls,8);assert.equal(calls,258);assert.equal(http.requests.filter(request=>request.kind==='search').length,8);
   assert.equal((await f.call('/api/workspace')).body.businesses[0].phases[0].status,'complete');
