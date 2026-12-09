@@ -100,8 +100,42 @@
     return result;
   }
 
+  async function exportAiLogs(filters={},options={}) {
+    if (!configured) throw new Error('The server workspace is not configured.');
+    if (!base.startsWith('/') || base.startsWith('//')) throw new Error('The API must use this website’s own origin.');
+    const allowed=['businessId','runId','provider','callId','taskKey'];
+    const query=allowed.filter(key=>filters[key]!==undefined&&filters[key]!==null&&filters[key]!=='').map(key=>encodeURIComponent(key)+'='+encodeURIComponent(String(filters[key]))).join('&');
+    const controller=new AbortController(),cancel=()=>controller.abort();
+    options.signal?.addEventListener('abort',cancel,{once:true});
+    if(options.signal?.aborted)cancel();
+    const timeout=setTimeout(()=>controller.abort(),120000);
+    try {
+      const response=await fetch(base+'/ai-logs/export'+(query?'?'+query:''),{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'},signal:controller.signal});
+      if(!response.ok){
+        let description='';const reader=response.body?.getReader();
+        if(reader){
+          const chunks=[];let size=0;
+          try{while(true){const item=await reader.read();if(item.done)break;size+=item.value.byteLength;if(size>8192){await reader.cancel();break;}chunks.push(item.value);}
+            if(size<=8192){const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}const data=JSON.parse(new TextDecoder().decode(bytes));if(typeof data?.error==='string')description=data.error;}
+          }catch(_){}finally{reader.releaseLock();}
+        }
+        const error=new Error(description||(response.status===401?'Sign in to export logs from this workspace.':'The log export could not be prepared. Try again.'));error.status=response.status;throw error;
+      }
+      if(!/^application\/json(?:\s*;|$)/i.test(response.headers?.get('content-type')||'')){try{await response.body?.cancel();}catch(_){}throw new Error('The server returned an unexpected export format. Refresh the app and try again.');}
+      const disposition=response.headers?.get('content-disposition')||'';
+      const encoded=/filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition),plain=/filename\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(disposition);
+      let filename='';try{filename=encoded?decodeURIComponent(encoded[1]):plain?.[1]||plain?.[2]||'';}catch(_){}
+      if(!/^BusinessEngine-ai-logs-[A-Za-z0-9._-]{1,100}\.json$/.test(filename))filename='BusinessEngine-ai-logs-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
+      return {blob:await response.blob(),filename};
+    }catch(error){
+      if(error.name==='AbortError'&&!options.signal?.aborted)throw new Error('The log export took too long. Try again or select a project to export.');
+      if(error instanceof TypeError)throw new Error('The server is unreachable. Check the connection and try exporting again.');
+      throw error;
+    }finally{clearTimeout(timeout);options.signal?.removeEventListener('abort',cancel);}
+  }
+
   window.BusinessServer = {
-    configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport, aiLogs, aiLog,
+    configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport, aiLogs, aiLog, exportAiLogs,
     save(record) {
       return record.revision === undefined
         ? request('/businesses', {method: 'POST', body: {record}})

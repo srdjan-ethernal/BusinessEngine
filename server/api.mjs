@@ -86,6 +86,80 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
     if(!row)fail(404,'AI communication log not found.');
     return json({log:{...aiLogSummary(row),payload:JSON.parse(row.payload_json)}});
   }
+  async function aiLogExport(ownerId,url){
+    const allowed=new Set(['businessId','runId','provider','callId','taskKey']),filters={};
+    for(const key of url.searchParams.keys())if(!allowed.has(key)||url.searchParams.getAll(key).length!==1)fail(400,'Invalid AI log export filter.');
+    for(const key of allowed){const value=url.searchParams.get(key);if(value!==null&&value!=='')filters[key]=value;}
+    for(const key of ['businessId','runId','callId'])if(filters[key]&&!validId(filters[key]))fail(400,'Invalid AI log export filter.');
+    if(filters.provider&&!['openai','gemini','munito','tavily'].includes(filters.provider))fail(400,'Invalid AI log provider.');
+    if(filters.taskKey&&!/^[A-Za-z0-9_:.-]{1,200}$/.test(filters.taskKey))fail(400,'Invalid AI log task.');
+    if(filters.businessId)await findBusiness(ownerId,filters.businessId);
+    if(filters.runId&&!await first('SELECT id FROM pmf_runs WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'Research run not found.');
+    // Fence the entire download before selecting calls. Later responses and
+    // newly started calls belong to the next export, even during a long read.
+    const snapshotSequence=(await first('SELECT COALESCE(MAX(sequence),0) AS sequence FROM ai_communication_logs WHERE owner_id=?',ownerId)).sequence;
+    const conditions=['l.owner_id=?',"l.event='request_started'",'l.call_id IS NOT NULL','l.sequence<=?'],values=[ownerId,snapshotSequence];
+    for(const [key,column] of [['businessId','business_id'],['runId','run_id'],['provider','provider'],['callId','call_id'],['taskKey','task_key']])if(filters[key]){conditions.push(`l.${column}=?`);values.push(filters[key]);}
+    const selected=await rows(`SELECT * FROM (SELECT l.business_id,l.run_id,l.call_id,l.task_key,l.provider,l.model,l.created_at,l.sequence,ROW_NUMBER() OVER(PARTITION BY l.run_id,l.call_id ORDER BY l.created_at,l.sequence) AS ordinal FROM ai_communication_logs l WHERE ${conditions.join(' AND ')}) WHERE ordinal=1 ORDER BY created_at DESC,sequence DESC LIMIT 100`,...values);
+    const selectedJson=JSON.stringify(selected.map(call=>({runId:call.run_id,callId:call.call_id,taskKey:call.task_key})));
+    const callJoin="JOIN json_each(?) chosen ON l.run_id=json_extract(chosen.value,'$.runId') AND l.call_id=json_extract(chosen.value,'$.callId')";
+    const taskWhere="l.call_id IS NULL AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE l.run_id=json_extract(chosen.value,'$.runId') AND l.task_key=json_extract(chosen.value,'$.taskKey'))";
+    const expectedCallEvents=selected.length?(await first(`SELECT COUNT(*) AS count FROM ai_communication_logs l ${callJoin} WHERE l.owner_id=? AND l.sequence<=?`,selectedJson,ownerId,snapshotSequence)).count:0;
+    const expectedTaskEvents=selected.length?(await first(`SELECT COUNT(*) AS count FROM ai_communication_logs l WHERE ${taskWhere} AND l.owner_id=? AND l.sequence<=?`,selectedJson,ownerId,snapshotSequence)).count:0;
+    const runRows=selected.length?await rows("SELECT r.id,r.business_id,r.status,r.completed,r.progress_json,r.requests,r.tokens,r.reserved_tokens,r.input_tokens,r.output_tokens,r.search_calls,r.request_limit,r.token_limit,r.created_at,r.updated_at FROM pmf_runs r WHERE r.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE r.id=json_extract(chosen.value,'$.runId')) ORDER BY r.created_at,r.id",ownerId,selectedJson):[];
+    if(runRows.length!==new Set(selected.map(call=>call.run_id)).size)fail(409,'AI log history changed during export. Refresh and try again.');
+    const progressFields=['completed','total','researchCompleted','researchTotal','plansCompleted','plansTotal','evaluationsCompleted','evaluationsTotal','reportsCompleted','reportsTotal','planResearchCompleted','planResearchTotal','documentVersion','reportPages','agentCount'];
+    const runs=runRows.map(run=>{
+      const saved=JSON.parse(run.progress_json),progress=Object.fromEntries(progressFields.filter(key=>Number.isFinite(saved[key])&&saved[key]>=0).map(key=>[key,saved[key]]));
+      if(typeof saved.phase==='string'&&/^[a-z_]{1,80}$/.test(saved.phase))progress.phase=saved.phase;
+      return {id:run.id,businessId:run.business_id,status:run.status,completed:run.completed,progress,requests:run.requests,tokens:run.tokens,reservedTokens:run.reserved_tokens,inputTokens:run.input_tokens,outputTokens:run.output_tokens,searchCalls:run.search_calls,requestLimit:run.request_limit,tokenLimit:run.token_limit,createdAt:run.created_at,updatedAt:run.updated_at};
+    });
+    const exportedAt=iso(now()),metadata={format:'businessengine-ai-log-export',version:1,exportedAt,requestedCallLimit:100,callCount:selected.length,filters,snapshotSequence,storedPayloadLimitBytes:256*1024};
+    const fullEvent=row=>({...aiLogSummary(row),payload:JSON.parse(row.payload_json)});
+    async function* callEvents(){
+      if(!selected.length)return;
+      let callOrdinal=-1,sequence=0;
+      while(true){
+        const page=await rows(`SELECT ${aiLogColumns},l.payload_json,json_extract(b.record_json,'$.params.name') AS business_name,CAST(chosen.key AS INTEGER) AS call_ordinal FROM ai_communication_logs l ${callJoin} JOIN businesses b ON b.owner_id=l.owner_id AND b.id=l.business_id WHERE l.owner_id=? AND l.sequence<=? AND (CAST(chosen.key AS INTEGER),l.sequence)>(?,?) ORDER BY CAST(chosen.key AS INTEGER),l.sequence LIMIT 32`,selectedJson,ownerId,snapshotSequence,callOrdinal,sequence);
+        if(!page.length)return;
+        for(const row of page)yield row;
+        const last=page.at(-1);callOrdinal=last.call_ordinal;sequence=last.sequence;
+      }
+    }
+    async function* taskEvents(){
+      if(!selected.length)return;
+      let sequence=0;
+      while(true){
+        const page=await rows(`SELECT ${aiLogColumns},l.payload_json,json_extract(b.record_json,'$.params.name') AS business_name FROM ai_communication_logs l JOIN businesses b ON b.owner_id=l.owner_id AND b.id=l.business_id WHERE ${taskWhere} AND l.owner_id=? AND l.sequence<=? AND l.sequence>? ORDER BY l.sequence LIMIT 64`,selectedJson,ownerId,snapshotSequence,sequence);
+        if(!page.length)return;
+        for(const row of page)yield row;
+        sequence=page.at(-1).sequence;
+      }
+    }
+    async function* chunks(){
+      let eventCount=0,callEventsRead=0,taskEventsRead=0;
+      yield JSON.stringify(metadata).slice(0,-1)+',"calls":[';
+      const iterator=callEvents()[Symbol.asyncIterator]();let current=await iterator.next();
+      for(let index=0;index<selected.length;index++){
+        const call=selected[index],summary={callId:call.call_id,runId:call.run_id,businessId:call.business_id,taskKey:call.task_key,provider:call.provider,model:call.model,startedAt:call.created_at};
+        yield (index?',':'')+JSON.stringify(summary).slice(0,-1)+',"events":[';let separator='',hasRequest=false;
+        while(!current.done&&current.value.call_ordinal===index){hasRequest||=current.value.event==='request_started';yield separator+JSON.stringify(fullEvent(current.value));eventCount++;callEventsRead++;separator=',';current=await iterator.next();}
+        if(!hasRequest)throw new Error('AI log history changed during export.');
+        yield ']}';
+      }
+      yield '],"taskEvents":[';let separator='';
+      for await(const row of taskEvents()){yield separator+JSON.stringify(fullEvent(row));eventCount++;taskEventsRead++;separator=',';}
+      // Without holding a long read transaction, deletion may remove unread
+      // rows. Fail the download instead of producing an apparently complete
+      // JSON file with a silently incomplete selected timeline.
+      if(callEventsRead!==expectedCallEvents||taskEventsRead!==expectedTaskEvents)throw new Error('AI log history changed during export.');
+      yield '],"eventCount":'+eventCount+',"runs":'+JSON.stringify(runs)+'}\n';
+    }
+    const iterator=chunks()[Symbol.asyncIterator](),encoder=new TextEncoder();
+    const stream=new ReadableStream({async pull(controller){try{const part=await iterator.next();if(part.done)controller.close();else controller.enqueue(encoder.encode(part.value));}catch{controller.error(new Error('The AI log export could not be completed. Try again.'));}},async cancel(){await iterator.return?.();}});
+    const stamp=exportedAt.slice(0,10).replaceAll('-','')+'-'+exportedAt.slice(11,19).replaceAll(':','');
+    return new Response(stream,{headers:{'Content-Type':'application/json; charset=utf-8','Content-Disposition':`attachment; filename="BusinessEngine-ai-logs-${stamp}.json"`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+  }
   const dossierDescriptor=(row,id)=>({status:'ready',...dossierMetadata(row),reportUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/report`,pdfUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/pdf`});
   async function validateStart(stage) {
     if(typeof engine?.validateStart !== 'function')return;
@@ -575,6 +649,7 @@ export function createApi({ db, engine, now = Date.now, durations = [18000, 2000
       }
       const path = url.pathname.replace(/\/$/, '');
       if (method === 'GET' && path === '/api/config') return json({ mode: 'server', provider: capabilities().pmf.provider, durations,capabilities:capabilities() });
+      if(method==='GET'&&path==='/api/ai-logs/export')return await aiLogExport(ownerId,url);
       if(method==='GET'&&path==='/api/ai-logs')return await aiLogs(ownerId,url);
       const aiLog=path.match(/^\/api\/ai-logs\/([^/]+)$/);
       if(method==='GET'&&aiLog){let logId;try{logId=decodeURIComponent(aiLog[1]);}catch{fail(400,'Invalid AI log ID.');}return await aiLogDetail(ownerId,logId);}

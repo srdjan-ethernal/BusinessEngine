@@ -497,7 +497,7 @@ function renderEvaluations(app){
 
 function renderAiLogs(app){
  if(!window.AiLogs){app.innerHTML='<div class="empty-state"><h2>The AI log page could not be loaded</h2><p>Refresh this page to load the latest application files.</p></div>';return;}
- if(!aiLogController)aiLogController=window.AiLogs.create({configured:serverConfigured,requestList:filters=>window.BusinessServer.aiLogs(filters),requestDetail:id=>window.BusinessServer.aiLog(id),getBusinesses:()=>portfolio.businesses,isCurrent:()=>route==='ai-logs'&&location.hash.slice(1).split('/')[0]==='ai-logs',showDialog,closeDialog:()=>$('#detail-dialog').close(),dialogIsOpen:()=>$('#detail-dialog').open,getDialogVersion:()=>dossierViewToken,getEpoch:()=>serverWorkspaceEpoch});
+ if(!aiLogController)aiLogController=window.AiLogs.create({configured:serverConfigured,requestList:filters=>window.BusinessServer.aiLogs(filters),requestDetail:id=>window.BusinessServer.aiLog(id),requestExport:(filters,options)=>window.BusinessServer.exportAiLogs(filters,options),getBusinesses:()=>portfolio.businesses,isCurrent:()=>route==='ai-logs'&&location.hash.slice(1).split('/')[0]==='ai-logs',showDialog,closeDialog:()=>$('#detail-dialog').close(),dialogIsOpen:()=>$('#detail-dialog').open,getDialogVersion:()=>dossierViewToken,getEpoch:()=>serverWorkspaceEpoch});
  return aiLogController.mount(app,{businessId:aiLogScope,epoch:serverWorkspaceEpoch});
 }
 

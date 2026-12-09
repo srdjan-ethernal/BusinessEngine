@@ -2,6 +2,8 @@ import {createServer} from 'node:http';
 import {readFile, mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve, dirname} from 'node:path';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import {createApi} from './api.mjs';
 import {openSqliteDatabase} from './sqlite.mjs';
 import * as simulation from './engine.mjs';
@@ -95,9 +97,15 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         else response = new Response(await readFile(resolve(root, file)), {headers:{'Content-Type':contentType(file)}});
       }
       outgoing.writeHead(response.status, {...Object.fromEntries(response.headers), ...securityHeaders});
+      if(incoming.method!=='HEAD'&&url.pathname.replace(/\/$/,'')==='/api/ai-logs/export'&&response.ok&&response.body){
+        // Preserve the export's bounded database reads and network backpressure
+        // instead of buffering every request/response payload in server memory.
+        await pipeline(Readable.fromWeb(response.body),outgoing);return;
+      }
       outgoing.end(incoming.method === 'HEAD' ? undefined : Buffer.from(await response.arrayBuffer()));
     } catch (error) {
       console.error('Request failed:', error.message);
+      if(outgoing.headersSent){outgoing.destroy();return;}
       if (!outgoing.headersSent) outgoing.writeHead(500, {...securityHeaders, 'Content-Type':'application/json'});
       outgoing.end(JSON.stringify({error:'The server could not complete this request'}));
     }
