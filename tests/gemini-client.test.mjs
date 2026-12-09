@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createGeminiClient,GeminiRequestError} from '../server/gemini-client.mjs';
 import {createTavilyClient} from '../server/tavily-client.mjs';
 import {createHash} from 'node:crypto';
+import {schemaIssues} from '../server/schema-issues.mjs';
 import {researchSchema as fullResearchSchema,conceptsSchema,plansSchema,ratingsSchema} from '../server/live-schemas.mjs';
 
 const secret='AIza-test-only-not-a-real-key-0123456789',searchKey='tvly-test-only-not-a-real-key-0123456789';
@@ -23,20 +24,46 @@ function schemaFixture(value){
   if(value.type==='string')return 'Customer evidence requires validation. '.repeat(90).slice(0,Math.max(value.minLength||1,Math.min(60,value.maxLength??60)));
   return value.minimum??1;
 }
-const incompletePlans=()=>{const data=schemaFixture(plansSchema);data.plans.forEach(plan=>{plan.risks=plan.risks.slice(0,2);});return data;};
+const incompletePlans=()=>{const data=schemaFixture(plansSchema);data.plans.forEach(plan=>{plan.risks=plan.risks.slice(0,2);plan.validationExperiments=plan.validationExperiments.slice(0,1);});return data;};
 
-test('Gemini corrects a five-plan answer with only two risks once, with separate accounting and correlated logs',async()=>{
+test('Gemini corrects all five plans with two risks and one experiment together, with separate accounting and logs',async()=>{
   const requests=[],reservations=[],usages=[],events=[];
   const client=createGeminiClient({apiKey:secret,fetchImpl:async(_url,options)=>{requests.push(JSON.parse(options.body));return json(result(JSON.stringify(requests.length===1?incompletePlans():schemaFixture(plansSchema))));}});
   const value=await client.request({...args,kind:'plans',schema:plansSchema,beforeRequest:meta=>{reservations.push(meta);return 'plan-'+reservations.length;},onUsage:usage=>usages.push(usage),onEvent:event=>events.push(event)});
   assert.equal(requests.length,2);assert.deepEqual(value.data.plans.map(plan=>plan.risks.length),[3,3,3,3,3]);
   const correction=JSON.parse(requests[1].contents.at(-1).parts[0].text);assert.match(correction.validationError,/\$\.plans\[0\]\.risks: wrong item count/);assert.match(correction.task,/complete plans JSON/);
+  assert.equal(correction.validationIssues.length,10);
+  for(let index=0;index<5;index++){
+    const risks=correction.validationIssues.find(issue=>issue.path===`$.plans[${index}].risks`),experiments=correction.validationIssues.find(issue=>issue.path===`$.plans[${index}].validationExperiments`);
+    assert.equal(risks.actualItems,2);assert.equal(risks.requirements.minItems,3);assert.equal(experiments.actualItems,1);assert.equal(experiments.requirements.minItems,2);
+  }
   assert.deepEqual(requests[1].contents.slice(0,-2),requests[0].contents);assert.equal(requests[1].contents.at(-2).role,'model');
   assert.deepEqual(reservations.map(meta=>meta.attempt),[1,2]);assert.deepEqual(usages.map(usage=>usage.reservationId),['plan-1','plan-2']);
   assert.equal(value.usage.totalTokens,40);assert.equal(value.usage.inputTokens,24);assert.equal(value.usage.outputTokens,16);
   const starts=events.filter(event=>event.event==='request_started');assert.equal(new Set(starts.map(event=>event.callId)).size,2);
   assert.equal(events.find(event=>event.event==='request_failed').details.retryPlanned,true);assert.equal(events.at(-1).event,'response_validated');
-  assert.doesNotMatch(JSON.stringify(requests[1].generationConfig.responseFormat.text.schema),/"(?:minItems|maxItems)":/);
+  const wire=requests[1].generationConfig.responseFormat.text.schema,properties=wire.properties.plans.items.properties;
+  assert.equal(properties.risks.minItems,3);assert.equal(properties.validationExperiments.minItems,2);
+  assert.equal((JSON.stringify(wire).match(/"minItems":/g)||[]).length,2);assert.doesNotMatch(JSON.stringify(wire),/"(?:maxItems|minimum|maximum|minLength|maxLength)":/);assert.equal(wire.properties.plans.minItems,undefined);
+});
+
+test('schema diagnostics collect independent nested failures without copying private generated values',()=>{
+  const data=incompletePlans();data.plans[1].problem='PRIVATE';data.plans[3].financials.price=-123;
+  const issues=schemaIssues(data,plansSchema);assert.equal(issues.length,12);
+  assert.ok(issues.some(issue=>issue.path==='$.plans[1].problem'&&issue.requirements.minLength===40));
+  assert.ok(issues.some(issue=>issue.path==='$.plans[3].financials.price'&&issue.requirements.minimum===.01));
+  assert.doesNotMatch(JSON.stringify(issues),/PRIVATE|-123/);
+  assert.deepEqual(schemaIssues(schemaFixture(plansSchema),plansSchema),[]);
+  assert.ok(schemaIssues({plans:null},plansSchema).some(issue=>issue.path==='$.plans'));
+  assert.ok(schemaIssues({plans:[{}]},plansSchema).some(issue=>issue.path==='$.plans[0]'));
+  assert.ok(schemaIssues({plans:Array(200).fill({})},plansSchema).length<=40);
+});
+
+test('correcting risks alone cannot save plans that still have only one validation experiment',async()=>{
+  const requests=[],events=[];
+  const client=createGeminiClient({apiKey:secret,fetchImpl:async(_url,options)=>{requests.push(JSON.parse(options.body));const data=incompletePlans();if(requests.length===2)data.plans.forEach(plan=>{plan.risks=schemaFixture(plansSchema).plans[0].risks;});return json(result(JSON.stringify(data)));}});
+  await assert.rejects(client.request({...args,kind:'plans',schema:plansSchema,onEvent:event=>events.push(event)}),error=>error.reason==='invalid_schema'&&error.message.includes('validationExperiments'));
+  assert.equal(requests.length,2);assert.equal(events.at(-1).details.retryPlanned,false);assert.equal(events.some(event=>event.event==='response_validated'),false);
 });
 
 test('plan correction stops after one invalid correction and respects request budgets',async()=>{

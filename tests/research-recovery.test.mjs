@@ -63,7 +63,7 @@ test('public diagnostics allowlist messages and task IDs instead of persisting e
   const repeated=researchFailure({code:'incomplete',reason:'output_limit',researchTaskKey:'research:3'},{provider:'gemini',occurredAt:20,previous:{taskKey:'research:3',code:'incomplete',reason:'output_limit',attempts:2}});assert.equal(repeated.attempts,3);
 });
 
-test('Gemini corrects two-risk plans after resume without repeating saved research or concepts',async()=>{
+test('Gemini resumes 20 saved plans and corrects both risk and experiment counts without repeating completed work',async()=>{
   const apiKey='mock-plan-correction-key',searchApiKey='tvly-mock-plan-correction-key';
   const http=createGeminiHttpMock({apiKey,searchApiKey,industry:'Robotics',region:'Europe',year:2026});
   let planCalls=0,firstPlanFailed=false;
@@ -71,8 +71,8 @@ test('Gemini corrects two-risk plans after resume without repeating saved resear
     const response=await http.fetchImpl(url,options);
     if(url.startsWith('https://generativelanguage.googleapis.com/')&&JSON.parse(options.body).generationConfig.responseFormat.text.schema.properties.plans){
       planCalls++;
-      if(planCalls===1){firstPlanFailed=true;return new Response(JSON.stringify({error:{message:'Temporary overload'}}),{status:503});}
-      if(planCalls===2){const body=await response.json(),data=JSON.parse(body.candidates[0].content.parts[0].text);data.plans.forEach(plan=>{plan.risks=plan.risks.slice(0,2);});body.candidates[0].content.parts[0].text=JSON.stringify(data);return new Response(JSON.stringify(body));}
+      if(planCalls===5){firstPlanFailed=true;return new Response(JSON.stringify({error:{message:'Temporary overload'}}),{status:503});}
+      if(planCalls===6){const body=await response.json(),data=JSON.parse(body.candidates[0].content.parts[0].text);data.plans.forEach(plan=>{plan.risks=plan.risks.slice(0,2);plan.validationExperiments=plan.validationExperiments.slice(0,1);});body.candidates[0].content.parts[0].text=JSON.stringify(data);return new Response(JSON.stringify(body));}
     }
     return response;
   };
@@ -84,17 +84,18 @@ test('Gemini corrects two-risk plans after resume without repeating saved resear
     assert.equal((await call('/api/businesses','POST',{record})).status,201);
     assert.equal((await call('/api/businesses/plan-correction/stages/1/start','POST',{})).status,200);
     assert.equal((await api.processDue()).completed,0);assert.equal(firstPlanFailed,true);
-    const paused=await db.prepare('SELECT * FROM pmf_runs').first();assert.equal(paused.status,'paused');assert.equal(paused.completed,9);
+    const paused=await db.prepare('SELECT * FROM pmf_runs').first();assert.equal(paused.status,'paused');assert.equal(paused.completed,13);assert.equal(JSON.parse(paused.progress_json).plansCompleted,20);
     assert.equal((await call('/api/businesses/plan-correction/stages/1/start','POST',{})).status,200);
     assert.equal((await api.processDue()).completed,1);
     const project=(await call('/api/workspace')).body.businesses[0],run=await db.prepare('SELECT * FROM pmf_runs').first();
     assert.equal(run.id,paused.id);assert.equal(run.status,'complete');assert.ok(paused.reserved_tokens>0);assert.equal(run.reserved_tokens,paused.reserved_tokens,'Unknown usage from the earlier HTTP 503 retains its conservative reservation');assert.equal(run.requests,259);assert.equal(run.tokens,250*150);
-    assert.equal(project.results[1].ideas.length,100);assert.ok(project.results[1].ideas.every(idea=>idea.plan.risks.length>=3));
+    assert.equal(project.results[1].ideas.length,100);assert.ok(project.results[1].ideas.every(idea=>idea.plan.risks.length>=3&&idea.plan.validationExperiments.length>=2));
     assert.equal(http.requests.filter(request=>request.kind==='search').length,8);assert.equal(http.requests.filter(request=>request.kind==='concepts_json').length,1);
     assert.ok(http.requests.filter(request=>request.kind==='plans_json').every(request=>/3–8 distinct risks, each with a specific mitigation/.test(request.prompt.task)));
     assert.equal(planCalls,22);assert.equal((await db.prepare("SELECT count(*) AS count FROM pmf_checkpoints WHERE task_key LIKE 'plans:%'").first()).count,20);
-    const logs=(await db.prepare("SELECT event,call_id,details_json FROM ai_communication_logs WHERE task_key='plans:0' ORDER BY sequence").all()).results;
+    const logs=(await db.prepare("SELECT event,call_id,details_json,payload_json FROM ai_communication_logs WHERE task_key='plans:4' ORDER BY sequence").all()).results;
     const starts=logs.filter(row=>row.event==='request_started');assert.equal(new Set(starts.map(row=>row.call_id)).size,3);assert.deepEqual(starts.map(row=>JSON.parse(row.details_json).attempt),[1,1,2]);
     assert.ok(logs.some(row=>row.event==='request_failed'&&JSON.parse(row.details_json).retryPlanned===true));
+    const correction=JSON.parse(JSON.parse(starts.at(-1).payload_json).contents.at(-1).parts[0].text);assert.equal(correction.validationIssues.length,10);
   }finally{await runtime.close();db.close();}
 });
