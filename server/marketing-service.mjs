@@ -1,11 +1,12 @@
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv,createHash} from 'node:crypto';
+import {createDomainService} from './domain-service.mjs';
 import {SOCIAL_PLATFORMS} from './marketing-spec.mjs';
 import {createPostizClient,MarketingError,publicMediaUrl} from './postiz-client.mjs';
 import {renderMarketingSite,siteResponse} from './marketing-site.mjs';
 
 // Public access is limited to individually published campaign tokens. The
 // workspace, source documents, credentials and draft websites stay authenticated.
-export function createMarketingService({db,key,env={},now=Date.now,client:injectedClient}={}){
+export function createMarketingService({db,key,env={},now=Date.now,client:injectedClient,registrarClient}={}){
  if(!Buffer.isBuffer(key)||key.length!==32)throw new Error('A persistent 32-byte marketing encryption key is required.');
  const client=injectedClient||createPostizClient({baseUrl:env.POSTIZ_BASE_URL||'https://api.postiz.com/public/v1'});
  const statement=(sql,...values)=>db.prepare(sql).bind(...values),one=(sql,...values)=>statement(sql,...values).first(),all=async(sql,...values)=>(await statement(sql,...values).all()).results||[];
@@ -23,9 +24,10 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
  function readyMedia(platform,items){return !['instagram','tiktok','youtube'].includes(platform)||items.length===1&&(!['tiktok','youtube'].includes(platform)||items[0].type==='video');}
  async function verifyRevision(c,body){if(body.expectedRevision!==c.revision)fail('This campaign changed. Refresh before continuing.',409);}
  async function mutate(c,body,assign,values,extra=[]){await verifyRevision(c,body);const result=await db.batch([statement(`UPDATE marketing_campaigns SET ${assign},revision=revision+1,updated_at=?,mutation_token=? WHERE id=? AND revision=? AND EXISTS(SELECT 1 ${visible} AND c.id=?)`,...values,now(),c.operationToken,c.id,c.revision,c.id),...extra]);if(!result[0].meta?.changes)fail('This campaign changed. Refresh before continuing.',409);}
+ const domains=createDomainService({db,key,now,mutate,campaign,...(registrarClient?{client:registrarClient}:{})});
  async function snapshot(owner,business,origin){
    const connection=await getConnection(owner,business),campaigns=await all('SELECT c.* '+visible+' AND c.owner_id=? AND c.business_id=? ORDER BY c.idea_id',owner,business);
-   return {connector:{provider:'postiz',baseUrl:client.baseUrl,connected:!!connection,accounts:connection?JSON.parse(connection.accounts_json):[],verifiedAt:connection?.updated_at||null,dashboardUrl:env.POSTIZ_DASHBOARD_URL||'https://platform.postiz.com'},platforms:SOCIAL_PLATFORMS,campaigns:await Promise.all(campaigns.map(async c=>({id:c.id,ideaId:c.idea_id,revision:c.revision,content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),publishedAt:c.published_at,publicUrl:c.published_at?origin+'/sites/'+c.public_token+'/':null,previewUrl:'/api/businesses/'+encodeURIComponent(business)+'/marketing/campaigns/'+c.id+'/preview',automationEnabled:!!c.automation_enabled,
+   return {registrar:await domains.snapshot(owner,business),connector:{provider:'postiz',baseUrl:client.baseUrl,connected:!!connection,accounts:connection?JSON.parse(connection.accounts_json):[],verifiedAt:connection?.updated_at||null,dashboardUrl:env.POSTIZ_DASHBOARD_URL||'https://platform.postiz.com'},platforms:SOCIAL_PLATFORMS,campaigns:await Promise.all(campaigns.map(async c=>({domain:await domains.settings(c),id:c.id,ideaId:c.idea_id,revision:c.revision,content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),publishedAt:c.published_at,publicUrl:c.published_at?origin+'/sites/'+c.public_token+'/':null,previewUrl:'/api/businesses/'+encodeURIComponent(business)+'/marketing/campaigns/'+c.id+'/preview',automationEnabled:!!c.automation_enabled,
      posts:(await all('SELECT * FROM marketing_posts WHERE campaign_id=? ORDER BY ordinal',c.id)).map(post=>({id:post.id,platform:post.platform,content:JSON.parse(post.content_json),media:JSON.parse(post.media_json),account:JSON.parse(post.account_json),scheduledAt:post.scheduled_at,status:post.status,remoteId:post.remote_id,remoteUrl:post.remote_url,lastError:post.last_error,attempts:post.attempts})),
      metrics:{requests:Number((await one('SELECT SUM(requests) AS n FROM marketing_traffic WHERE campaign_id=?',c.id))?.n)||0,leads:Number((await one('SELECT COUNT(*) AS n FROM marketing_leads WHERE campaign_id=?',c.id))?.n)||0},events:await all('SELECT event,details_json,created_at FROM marketing_events WHERE campaign_id=? ORDER BY created_at DESC LIMIT 30',c.id)
    })))};
@@ -44,8 +46,9 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
        await statement('INSERT INTO marketing_connections(owner_id,business_id,secret_cipher,accounts_json,updated_at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=?) ON CONFLICT(owner_id,business_id) DO UPDATE SET secret_cipher=excluded.secret_cipher,accounts_json=excluded.accounts_json,updated_at=excluded.updated_at',owner,business,encodeSecret(secret,owner,business),JSON.stringify(accounts),now(),owner,business).run();
        return json({connected:true,accounts});
      }
+     if(method==='POST'&&suffix==='marketing/domain-connection')return json(await domains.connect(owner,business,await input(request)));
      if(method==='POST'&&suffix==='marketing/finalize')return await finalize(owner,business,await input(request));
-     const match=suffix.match(/^marketing\/campaigns\/([A-Za-z0-9-]+)(?:\/(preview|download|publish|unpublish|enable|pause|sync|leads|posts\/([A-Za-z0-9-]+)))?$/);
+     const match=suffix.match(/^marketing\/campaigns\/([A-Za-z0-9-]+)(?:\/(preview|download|publish|unpublish|enable|pause|sync|leads|domain-existing|domain-search|domain-purchase|domain-reconcile|posts\/([A-Za-z0-9-]+)))?$/);
      if(!match)fail('Marketing action not found.',404);
      const c=await campaign(owner,business,match[1]);if(!c)fail('This marketing campaign is not available.',404);
      const action=match[2],content=JSON.parse(c.content_json),catalogue=JSON.parse(c.catalogue_json);
@@ -56,11 +59,12 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      if(method==='GET'&&action==='leads')return json({leads:await all('SELECT id,name,email,message,source,created_at FROM marketing_leads WHERE campaign_id=? ORDER BY created_at DESC LIMIT 200',c.id)});
      if(method!=='POST')fail('Marketing action not found.',404);
      const body=await input(request);await verifyRevision(c,body);c.operationToken=randomUUID();
+     if(action?.startsWith('domain-')){return json(await domains.action(c,action,body));}
      if(action==='publish'){await mutate(c,body,'published_at=COALESCE(published_at,?)',[now()]);await event(c.id,null,'website_published');}
      else if(action==='unpublish'||action==='pause'){
        await mutate(c,body,action==='unpublish'?'published_at=NULL,automation_enabled=0':'automation_enabled=0',[],[statement("UPDATE marketing_posts SET status='draft',updated_at=? WHERE campaign_id=? AND status='scheduled' AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",now(),c.id,c.id,c.operationToken)]);await event(c.id,null,action==='unpublish'?'website_unpublished':'automation_paused');
      }else if(action==='enable'){
-       if(!c.published_at)fail('Publish the campaign website before enabling social automation.');
+       if(!c.published_at&&!(await domains.settings(c)).websiteUrl)fail('Publish the generated website or save your existing website before enabling social automation.');
        if(body.approved!==true)fail('Review the posts and approve this campaign before enabling publishing.');
        const start=Date.parse(body.startAt);if(!Number.isFinite(start)||start<now()+30000||start>now()+90*86400000)fail('Choose a start time at least one minute from now and within 90 days.');
        const connection=await getConnection(owner,business);if(!connection)fail('Connect Postiz and your social accounts first.');
@@ -135,22 +139,22 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
    // An expired in-flight POST has an unknown delivery outcome. Never replay it.
    await statement("UPDATE marketing_posts SET status='uncertain',last_error='The worker stopped before delivery was confirmed. Check Postiz before resending.',claim_token='',lease_expires=0 WHERE status='publishing' AND lease_expires<=?",now()).run();
    // Selecting the post separately keeps publication visibility fencing reusable.
-   const eligible=await all('SELECT c.* '+visible+" AND c.automation_enabled=1 AND c.published_at IS NOT NULL AND EXISTS(SELECT 1 FROM marketing_posts p WHERE p.campaign_id=c.id AND p.status='scheduled' AND p.scheduled_at<=?) ORDER BY c.updated_at LIMIT 1",now());
+   const eligible=await all('SELECT c.* '+visible+" AND c.automation_enabled=1 AND (c.published_at IS NOT NULL OR EXISTS(SELECT 1 FROM campaign_domains d WHERE d.campaign_id=c.id AND d.mode='existing' AND d.website_url IS NOT NULL)) AND EXISTS(SELECT 1 FROM marketing_posts p WHERE p.campaign_id=c.id AND p.status='scheduled' AND p.scheduled_at<=?) ORDER BY c.updated_at LIMIT 1",now());
    const pending=await one('SELECT c.* '+visible+" AND c.last_sync_at<=? AND EXISTS(SELECT 1 FROM marketing_posts p WHERE p.campaign_id=c.id AND p.status='submitted') ORDER BY c.last_sync_at LIMIT 1",now()-1200000);
    if(pending){try{await sync(pending);}catch{await statement('UPDATE marketing_campaigns SET last_sync_at=? WHERE id=?',now(),pending.id).run();}}
    const c=eligible[0];if(!c)return;
    const post=await one("SELECT * FROM marketing_posts WHERE campaign_id=? AND status='scheduled' AND scheduled_at<=? ORDER BY scheduled_at,ordinal LIMIT 1",c.id,now());if(!post)return;
-   const claim=randomUUID(),acquired=await statement("UPDATE marketing_posts SET status='publishing',claim_token=?,lease_expires=?,attempts=attempts+1,updated_at=? WHERE id=? AND status='scheduled' AND EXISTS(SELECT 1 "+visible+' AND c.id=? AND c.automation_enabled=1 AND c.published_at IS NOT NULL)',claim,now()+120000,now(),post.id,c.id).run();if(!acquired.meta?.changes)return;
+   const claim=randomUUID(),acquired=await statement("UPDATE marketing_posts SET status='publishing',claim_token=?,lease_expires=?,attempts=attempts+1,updated_at=? WHERE id=? AND status='scheduled' AND EXISTS(SELECT 1 "+visible+" AND c.id=? AND c.automation_enabled=1 AND (c.published_at IS NOT NULL OR EXISTS(SELECT 1 FROM campaign_domains d WHERE d.campaign_id=c.id AND d.mode='existing' AND d.website_url IS NOT NULL)))",claim,now()+120000,now(),post.id,c.id).run();if(!acquired.meta?.changes)return;
    let sending=false;
    try{
      const connection=await getConnection(c.owner_id,c.business_id);if(!connection)fail('Reconnect Postiz before publishing.');
      const secret=decodeSecret(connection),account=JSON.parse(post.account_json),attached=JSON.parse(post.media_json),content=JSON.parse(post.content_json);
      if(!account.id||account.platform!==post.platform||!readyMedia(post.platform,attached))fail('The selected account or media is not ready.');
      const uploaded=[];for(const item of attached)uploaded.push(await client.upload(secret,item.url,controller.signal));
-     if(!await campaign(c.owner_id,c.business_id,c.id)||!await one('SELECT id FROM marketing_campaigns WHERE id=? AND automation_enabled=1 AND published_at IS NOT NULL',c.id))throw new MarketingError('Campaign was paused before dispatch.');
+     if(!await campaign(c.owner_id,c.business_id,c.id)||!await one("SELECT c.id FROM marketing_campaigns c WHERE c.id=? AND c.automation_enabled=1 AND (c.published_at IS NOT NULL OR EXISTS(SELECT 1 FROM campaign_domains d WHERE d.campaign_id=c.id AND d.mode='existing' AND d.website_url IS NOT NULL))",c.id))throw new MarketingError('Campaign was paused before dispatch.');
      const origin=env.PUBLIC_ORIGIN;if(!origin||!/^https:\/\//.test(origin))fail('Configure the public HTTPS website origin before social publishing.');
      sending=true;await event(c.id,post.id,'post_dispatch_started',{platform:post.platform});
-     const result=await client.publish(secret,{account,content,media:uploaded,link:origin.replace(/\/$/,'')+'/sites/'+c.public_token+'/?utm_source='+post.platform,aiGenerated:attached.some(item=>item.aiGenerated)},controller.signal);
+     const result=await client.publish(secret,{account,content,media:uploaded,link:await domains.destination(c,origin.replace(/\/$/,'')+'/sites/'+c.public_token+'/?utm_source='+post.platform),aiGenerated:attached.some(item=>item.aiGenerated)},controller.signal);
      await statement("UPDATE marketing_posts SET status='submitted',remote_id=?,claim_token='',lease_expires=0,last_error=NULL,updated_at=? WHERE id=? AND claim_token=?",result.id,now(),post.id,claim).run();await event(c.id,post.id,'post_submitted',{platform:post.platform,remoteId:result.id});
    }catch(error){
      const rejected=Number.isInteger(error.httpStatus)&&error.httpStatus>=400&&error.httpStatus<500,retry=rejected&&error.httpStatus===429&&post.attempts<3,status=retry?'scheduled':sending&&!rejected?'uncertain':'failed',message=error instanceof MarketingError?error.message:'Publishing could not be confirmed. Check Postiz before retrying.';

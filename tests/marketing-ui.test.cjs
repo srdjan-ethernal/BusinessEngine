@@ -23,3 +23,9 @@ test('prepared Marketing shows 100% preparation without pause diagnostics, while
  assert.equal(vm.runInContext('progress(2)',context),100);assert.equal(vm.runInContext('evaluationRouteValid(3,1)',context),true);assert.equal(vm.runInContext('available(4)',context),false);
  const html=vm.runInContext('phaseView()',context);assert.match(html,/Assets ready/);assert.doesNotMatch(html,/No failure details|Automatic retries are paused|99%/);
 });
+
+test('domain workspace escapes registrar data and requires a fresh budget and explicit purchase review',()=>{
+ const context=vm.createContext({window:{},Date,Intl});vm.runInContext(read('domain-workspace.js'),context);
+ context.data={registrar:{connected:true,account:'<script>key</script>',sandbox:false,orders:[]}};context.business={params:{website:'<img src=x>'}};context.c={domain:{mode:'buy',budgetCents:2000,expiresAt:Date.now()+600000,checkedAt:Date.now(),quotes:[{id:'q',domain:'robot.com',status:'available',premium:false,priceCents:973,years:1,renewalCents:1099,eligible:true},{id:'unknown',domain:'unknown.com',status:'unknown',priceCents:null,years:null,renewalCents:null,eligible:false}]}};
+ const html=vm.runInContext('window.BusinessDomains.render(data,c,business)',context);assert.match(html,/Review purchase/);assert.match(html,/Unknown means/);assert.match(html,/value="" placeholder="Enter your budget for this search"/);assert.match(html,/&lt;script&gt;key&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>key|<img src=x/);assert.match(html,/9\.73/);assert.match(html,/10\.99/);assert.match(html,/required to purchase|Registrar connection/);
+});

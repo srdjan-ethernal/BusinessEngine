@@ -16,7 +16,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
 const securityHeaders = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'same-origin', 'Cache-Control':'no-store'};
 
-export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null} = {}) {
+export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null,registrarClient = null} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
   let canonical = null;
   if (publicOrigin) {
@@ -27,7 +27,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   if (database !== ':memory:') await mkdir(dirname(resolve(database)), {recursive:true});
   const db = openSqliteDatabase(database);
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
-  const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{})});
+  const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
   const api = createApi({db, engine, marketing, durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {

@@ -48,6 +48,13 @@
       "breakpoints": true,
       "tag": "0006_marketing",
       "idx": 6
+    },
+    {
+      "when": 1796890000000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0007_domains",
+      "idx": 7
     }
   ],
   "dialect": "sqlite",

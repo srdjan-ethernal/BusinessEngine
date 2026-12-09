@@ -7,13 +7,14 @@ import {createLiveGtm} from '../server/live-gtm.mjs';
 import {createMarketingService} from '../server/marketing-service.mjs';
 import * as simulation from '../server/engine.mjs';
 import {brief,pmfOutput,mockGtmClient} from './fixtures/gtm.mjs';
+import {registrarMock} from './fixtures/domains.mjs';
 import {marketingMock,postizMock} from './fixtures/marketing.mjs';
 const origin='https://businessengine.test';
-async function fixture({count=1,fail,mutate}={}){
+async function fixture({count=1,fail,mutate,registrar=registrarMock()}={}){
  const db=openSqliteDatabase(':memory:'),calls=[],social=postizMock();let timestamp=Date.UTC(2026,11,9,12);
  const agents=simulation.agentDefinitions.filter(agent=>brief.agentIds.includes(agent.id));
  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:marketingMock({calls,fail,mutate}),livePmf:{run:async()=>pmfOutput(count)},liveGtm:createLiveGtm({client:mockGtmClient(),agents,config:{provider:'openai',model:'test-model'}}),documentVersion:0,now:()=>timestamp});
- const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,now:()=>timestamp}),api=createApi({db,engine:runtime,marketing,now:()=>timestamp,durations:[1,1,1,1]});
+ const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,registrarClient:registrar,now:()=>timestamp}),api=createApi({db,engine:runtime,marketing,now:()=>timestamp,durations:[1,1,1,1]});
  const raw=(path,method='GET',body,owner='owner')=>api.fetch(new Request(origin+path,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})}),owner);
  const call=async(...args)=>{const response=await raw(...args);return {status:response.status,body:await response.json()};};
  const project=async()=>(await call('/api/workspace')).body.businesses[0];
@@ -22,7 +23,7 @@ async function fixture({count=1,fail,mutate}={}){
  const snapshot=async()=>(await call(scope)).body;
  await call('/api/businesses','POST',{record:{id:'marketing-project',created:true,activeStep:3,params:{...brief,planCount:count}}});
  for(const stage of [1,2]){assert.equal((await start(stage)).status,200);assert.equal((await api.processDue()).completed,1);}
- return {db,calls,social,runtime,marketing,api,raw,call,project,start,snapshot,scope,now:()=>timestamp,advance:ms=>timestamp+=ms,async prepare(){await start(3);await api.processDue();},async action(c,action,body={}){return call(scope+'/campaigns/'+c.id+'/'+action,'POST',{expectedRevision:c.revision,...body});},async close(){await marketing.close();await runtime.close();db.close();}};
+ return {db,calls,social,registrar,runtime,marketing,api,raw,call,project,start,snapshot,scope,now:()=>timestamp,advance:ms=>timestamp+=ms,async prepare(){await start(3);await api.processDue();},async action(c,action,body={}){return call(scope+'/campaigns/'+c.id+'/'+action,'POST',{expectedRevision:c.revision,...body});},async close(){await marketing.close();await runtime.close();db.close();}};
 }
 test('stage three prepares real website and 18 six-network drafts, saves chosen reviews and waits for measured finalization',async t=>{
  const f=await fixture();t.after(()=>f.close());await f.start(3);await f.snapshot();assert.equal(f.calls.length,0);await f.api.processDue();
@@ -94,4 +95,47 @@ test('a pause that races activation cannot schedule posts from the stale activat
  f.social.accounts=async(...args)=>{enter();await gate;return accounts(...args);};
  const activation=f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}});await entered;
  assert.equal((await f.action(c,'pause')).status,200);release();assert.equal((await activation).status,409);c=(await f.snapshot()).campaigns[0];assert.equal(c.automationEnabled,false);assert.equal(c.posts.filter(post=>post.status==='scheduled').length,0);
+});
+
+async function domainSetup(f){
+ await f.prepare();let c=(await f.snapshot()).campaigns[0];
+ assert.equal((await f.call(f.scope+'/domain-connection','POST',{apiKey:'pk1_sandbox_mock',secretKey:'sk1_sandbox_mock'})).status,200);
+ assert.equal((await f.action(c,'domain-search',{budgetCents:2000})).status,200);
+ c=(await f.snapshot()).campaigns[0];const quote=c.domain.quotes.find(q=>q.eligible);
+ return {c,quote,body:{quoteId:quote.id,expectedAccount:'test-owner',expectedSandbox:true,confirmed:true,agreeToTerms:true,confirmDomain:quote.domain}};
+}
+test('domain search saves ten genuine check results, budget eligibility and encrypted registrar connection',async t=>{
+ const f=await fixture();t.after(()=>f.close());const {c}=await domainSetup(f);
+ assert.equal(c.domain.quotes.length,10);assert.equal(c.domain.quotes.filter(q=>q.eligible).length,7);assert.equal(c.domain.quotes[2].status,'unknown');
+ const row=await f.db.prepare('SELECT * FROM domain_connections').first();assert.ok(!row.secret_cipher.includes('sk1_sandbox_mock'));assert.ok(!JSON.stringify(await f.snapshot()).includes('sk1_'));assert.equal((await f.call(f.scope,'GET',undefined,'other-owner')).status,404);
+ assert.equal((await f.action(c,'domain-search',{budgetCents:999})).status,200);assert.ok((await f.snapshot()).campaigns[0].domain.quotes.every(q=>!q.eligible));assert.equal(f.registrar.purchases.length,0);
+});
+test('domain registration requires an exact reviewed quote, terms, budget and current preflight',async t=>{
+ const f=await fixture();t.after(()=>f.close());const {c,body}=await domainSetup(f);
+ for(const change of [{confirmed:false},{agreeToTerms:false},{confirmDomain:'other.com'},{quoteId:'invented'}])assert.equal((await f.action(c,'domain-purchase',{...body,...change})).status,422);
+ assert.equal((await f.action(c,'domain-purchase',{...body,expectedAccount:'other'})).status,409);
+ f.registrar.setChanged(true);assert.equal((await f.action(c,'domain-purchase',body)).status,422);assert.equal(f.registrar.purchases.length,0);
+ f.registrar.setChanged(false);f.advance(600001);assert.equal((await f.action(c,'domain-purchase',body)).status,422);assert.equal(f.registrar.purchases.length,0);
+});
+test('concurrent domain orders purchase once, survive a campaign reset and identify sandbox registrations',async t=>{
+ const f=await fixture();t.after(()=>f.close());const {c,body}=await domainSetup(f),results=await Promise.all([f.action(c,'domain-purchase',body),f.action(c,'domain-purchase',body)]);
+ assert.equal(results.filter(r=>r.status===200).length,1);assert.equal(f.registrar.purchases.length,1);
+ let saved=await f.snapshot();assert.equal(saved.registrar.orders[0].status,'sandbox');assert.equal(saved.registrar.orders[0].renewalOff,1);assert.equal(saved.registrar.orders[0].costCents,1000);
+ const fresh=saved.campaigns[0];assert.equal((await f.action(fresh,'domain-purchase',body)).status,409);
+ const project=await f.project();await f.call('/api/businesses/marketing-project/stages/3/restart','POST',{expectedRevision:project.revision});saved=await f.snapshot();assert.equal(saved.campaigns.length,0);assert.equal(saved.registrar.orders.length,1);assert.equal(f.registrar.purchases.length,1);
+});
+test('unconfirmed domain outcomes stay saved and can be reconciled without a second purchase',async t=>{
+ const f=await fixture();t.after(()=>f.close());const {c,body}=await domainSetup(f);f.registrar.setUnknown(true);
+ const failed=await f.action(c,'domain-purchase',body);assert.equal(failed.status,503);assert.ok(!JSON.stringify(failed).includes('Private registrar'));
+ let saved=await f.snapshot(),order=saved.registrar.orders[0];assert.equal(order.status,'uncertain');
+ await f.action(saved.campaigns[0],'domain-purchase',body);assert.equal(f.registrar.purchases.length,1);
+ assert.equal((await f.action(saved.campaigns[0],'domain-reconcile',{orderId:order.id})).status,200);saved=await f.snapshot();assert.equal(saved.registrar.orders[0].status,'sandbox');assert.equal(f.registrar.purchases.length,1);
+});
+test('existing websites become social destinations without altering hosting or requiring generated publication',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];
+ assert.equal((await f.action(c,'domain-existing',{website:'https://myrobots.com/shop'})).status,200);c=(await f.snapshot()).campaigns[0];assert.equal(c.domain.websiteUrl,'https://myrobots.com/shop');assert.equal(c.publishedAt,null);
+ await f.call(f.scope+'/connection','POST',{apiKey:'mock-postiz-key'});
+ assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}})).status,200);
+ f.advance(3600001);await f.marketing.processDue();assert.equal(f.social.sent[0].link,'https://myrobots.com/shop');
+ c=(await f.snapshot()).campaigns[0];assert.equal((await f.action(c,'domain-existing',{website:'https://other.com'})).status,422);
 });
