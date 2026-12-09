@@ -62,3 +62,39 @@ test('public diagnostics allowlist messages and task IDs instead of persisting e
   for(const code of ['rate_limit','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network','http'])assert.equal(publicResearchError({...error,code},{provider:'gemini'}).includes(secret),false);
   const repeated=researchFailure({code:'incomplete',reason:'output_limit',researchTaskKey:'research:3'},{provider:'gemini',occurredAt:20,previous:{taskKey:'research:3',code:'incomplete',reason:'output_limit',attempts:2}});assert.equal(repeated.attempts,3);
 });
+
+test('Gemini corrects two-risk plans after resume without repeating saved research or concepts',async()=>{
+  const apiKey='mock-plan-correction-key',searchApiKey='tvly-mock-plan-correction-key';
+  const http=createGeminiHttpMock({apiKey,searchApiKey,industry:'Robotics',region:'Europe',year:2026});
+  let planCalls=0,firstPlanFailed=false;
+  const fetchImpl=async(url,options)=>{
+    const response=await http.fetchImpl(url,options);
+    if(url.startsWith('https://generativelanguage.googleapis.com/')&&JSON.parse(options.body).generationConfig.responseFormat.text.schema.properties.plans){
+      planCalls++;
+      if(planCalls===1){firstPlanFailed=true;return new Response(JSON.stringify({error:{message:'Temporary overload'}}),{status:503});}
+      if(planCalls===2){const body=await response.json(),data=JSON.parse(body.candidates[0].content.parts[0].text);data.plans.forEach(plan=>{plan.risks=plan.risks.slice(0,2);});body.candidates[0].content.parts[0].text=JSON.stringify(data);return new Response(JSON.stringify(body));}
+    }
+    return response;
+  };
+  const client=createGeminiClient({apiKey,fetchImpl,searchClient:createTavilyClient({apiKey:searchApiKey,fetchImpl})}),db=openSqliteDatabase(':memory:');
+  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'gemini',GEMINI_API_KEY:apiKey,TAVILY_API_KEY:searchApiKey},simulation,client,documentVersion:0,now:()=>Date.UTC(2026,11,9,12)}),api=createApi({db,engine:runtime,now:()=>Date.UTC(2026,11,9,12)});
+  const call=async(path,method='GET',body)=>{const response=await api.fetch(new Request('https://plan-recovery.test'+path,{method,headers:{Origin:'https://plan-recovery.test','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'owner');return {status:response.status,body:await response.json()};};
+  try{
+    const record={id:'plan-correction',created:true,params:{name:'Robotics pilot',industry:'Robotics',region:'Europe',capital:150000,roi:18,advantages:'Experienced engineers',notes:'Pilot testing',linkedin:'',website:''}};
+    assert.equal((await call('/api/businesses','POST',{record})).status,201);
+    assert.equal((await call('/api/businesses/plan-correction/stages/1/start','POST',{})).status,200);
+    assert.equal((await api.processDue()).completed,0);assert.equal(firstPlanFailed,true);
+    const paused=await db.prepare('SELECT * FROM pmf_runs').first();assert.equal(paused.status,'paused');assert.equal(paused.completed,9);
+    assert.equal((await call('/api/businesses/plan-correction/stages/1/start','POST',{})).status,200);
+    assert.equal((await api.processDue()).completed,1);
+    const project=(await call('/api/workspace')).body.businesses[0],run=await db.prepare('SELECT * FROM pmf_runs').first();
+    assert.equal(run.id,paused.id);assert.equal(run.status,'complete');assert.ok(paused.reserved_tokens>0);assert.equal(run.reserved_tokens,paused.reserved_tokens,'Unknown usage from the earlier HTTP 503 retains its conservative reservation');assert.equal(run.requests,259);assert.equal(run.tokens,250*150);
+    assert.equal(project.results[1].ideas.length,100);assert.ok(project.results[1].ideas.every(idea=>idea.plan.risks.length>=3));
+    assert.equal(http.requests.filter(request=>request.kind==='search').length,8);assert.equal(http.requests.filter(request=>request.kind==='concepts_json').length,1);
+    assert.ok(http.requests.filter(request=>request.kind==='plans_json').every(request=>/3–8 distinct risks, each with a specific mitigation/.test(request.prompt.task)));
+    assert.equal(planCalls,22);assert.equal((await db.prepare("SELECT count(*) AS count FROM pmf_checkpoints WHERE task_key LIKE 'plans:%'").first()).count,20);
+    const logs=(await db.prepare("SELECT event,call_id,details_json FROM ai_communication_logs WHERE task_key='plans:0' ORDER BY sequence").all()).results;
+    const starts=logs.filter(row=>row.event==='request_started');assert.equal(new Set(starts.map(row=>row.call_id)).size,3);assert.deepEqual(starts.map(row=>JSON.parse(row.details_json).attempt),[1,1,2]);
+    assert.ok(logs.some(row=>row.event==='request_failed'&&JSON.parse(row.details_json).retryPlanned===true));
+  }finally{await runtime.close();db.close();}
+});

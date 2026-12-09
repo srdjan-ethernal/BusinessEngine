@@ -16,6 +16,61 @@ const searchResult=()=>({query,results:[{url:firstUri,title:'Industry report',co
 const json=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
 const researchData=(url=firstUri)=>({findings:[{claim:'Factories need smaller supervised robot pilots.',sourceUrls:[url]}]});
 
+// Synthetic schema-valid plans; never copy private exported prompts into tests.
+function schemaFixture(value){
+  if(value.type==='object')return Object.fromEntries(Object.entries(value.properties).map(([key,child])=>[key,schemaFixture(child)]));
+  if(value.type==='array')return Array.from({length:value.minItems||1},()=>schemaFixture(value.items));
+  if(value.type==='string')return 'Customer evidence requires validation. '.repeat(90).slice(0,Math.max(value.minLength||1,Math.min(60,value.maxLength??60)));
+  return value.minimum??1;
+}
+const incompletePlans=()=>{const data=schemaFixture(plansSchema);data.plans.forEach(plan=>{plan.risks=plan.risks.slice(0,2);});return data;};
+
+test('Gemini corrects a five-plan answer with only two risks once, with separate accounting and correlated logs',async()=>{
+  const requests=[],reservations=[],usages=[],events=[];
+  const client=createGeminiClient({apiKey:secret,fetchImpl:async(_url,options)=>{requests.push(JSON.parse(options.body));return json(result(JSON.stringify(requests.length===1?incompletePlans():schemaFixture(plansSchema))));}});
+  const value=await client.request({...args,kind:'plans',schema:plansSchema,beforeRequest:meta=>{reservations.push(meta);return 'plan-'+reservations.length;},onUsage:usage=>usages.push(usage),onEvent:event=>events.push(event)});
+  assert.equal(requests.length,2);assert.deepEqual(value.data.plans.map(plan=>plan.risks.length),[3,3,3,3,3]);
+  const correction=JSON.parse(requests[1].contents.at(-1).parts[0].text);assert.match(correction.validationError,/\$\.plans\[0\]\.risks: wrong item count/);assert.match(correction.task,/complete plans JSON/);
+  assert.deepEqual(requests[1].contents.slice(0,-2),requests[0].contents);assert.equal(requests[1].contents.at(-2).role,'model');
+  assert.deepEqual(reservations.map(meta=>meta.attempt),[1,2]);assert.deepEqual(usages.map(usage=>usage.reservationId),['plan-1','plan-2']);
+  assert.equal(value.usage.totalTokens,40);assert.equal(value.usage.inputTokens,24);assert.equal(value.usage.outputTokens,16);
+  const starts=events.filter(event=>event.event==='request_started');assert.equal(new Set(starts.map(event=>event.callId)).size,2);
+  assert.equal(events.find(event=>event.event==='request_failed').details.retryPlanned,true);assert.equal(events.at(-1).event,'response_validated');
+  assert.doesNotMatch(JSON.stringify(requests[1].generationConfig.responseFormat.text.schema),/"(?:minItems|maxItems)":/);
+});
+
+test('plan correction stops after one invalid correction and respects request budgets',async()=>{
+  for(const rejectBudget of [false,true]){
+    let calls=0,reservations=0,accounted=0;const events=[],budget=Object.assign(new Error('Budget reached'),{code:'budget'});
+    const client=createGeminiClient({apiKey:secret,fetchImpl:async()=>{calls++;return json(result(JSON.stringify(incompletePlans())));}});
+    await assert.rejects(client.request({...args,kind:'plans',schema:plansSchema,beforeRequest:()=>{if(++reservations===2&&rejectBudget)throw budget;return 'plan-'+reservations;},onUsage:()=>accounted++,onEvent:event=>events.push(event)}),error=>rejectBudget?error===budget:error.reason==='invalid_schema');
+    assert.equal(calls,rejectBudget?1:2);assert.equal(accounted,calls);assert.equal(reservations,2);
+    if(!rejectBudget)assert.equal(events.at(-1).details.retryPlanned,false);
+  }
+});
+
+test('plan correction does not continue after cancellation or failed response logging',async()=>{
+  for(const failure of ['abort','log']){
+    let calls=0,accounted=0;const controller=new AbortController();
+    const client=createGeminiClient({apiKey:secret,fetchImpl:async()=>{calls++;return json(result(JSON.stringify(incompletePlans())));}});
+    await assert.rejects(client.request({...args,kind:'plans',schema:plansSchema,signal:controller.signal,onUsage:()=>accounted++,onEvent:event=>{
+      if(failure==='abort'&&event.event==='request_failed')controller.abort();
+      if(failure==='log'&&event.event==='response_received')throw new Error('Disk unavailable');
+    }}),error=>failure==='abort'?error.name==='AbortError':error.code==='communication_log');
+    assert.equal(calls,1);assert.equal(accounted,1);
+  }
+});
+
+test('plan correction retains unknown usage and never retries HTTP errors or truncated answers',async()=>{
+  let calls=0,accounted=0;
+  const client=createGeminiClient({apiKey:secret,fetchImpl:async()=>json(result(JSON.stringify(++calls===1?incompletePlans():schemaFixture(plansSchema)),calls===1?{usageMetadata:undefined}:{}))});
+  const value=await client.request({...args,kind:'plans',schema:plansSchema,onUsage:()=>accounted++});assert.equal(calls,2);assert.equal(accounted,1);assert.equal(value.usage.usageKnown,false);assert.equal(value.usage.totalTokens,20);
+  for(const failure of ['http','truncated']){
+    let requests=0;const stopped=createGeminiClient({apiKey:secret,fetchImpl:async()=>{requests++;const body=result();body.candidates[0].finishReason='MAX_TOKENS';return failure==='http'?new Response(JSON.stringify({error:{message:'Busy'}}),{status:503}):json(body);}});
+    await assert.rejects(stopped.request({...args,kind:'plans',schema:plansSchema}),error=>failure==='http'?error.status===503:error.reason==='output_limit');assert.equal(requests,1);
+  }
+});
+
 test('all PMF wire schemas avoid state-expanding bounds while strict server validation stays in force',async()=>{
   for(const original of [fullResearchSchema,conceptsSchema,plansSchema,ratingsSchema]){
     const before=structuredClone(original);let wire;
