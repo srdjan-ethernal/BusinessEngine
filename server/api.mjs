@@ -1,6 +1,6 @@
 // Shared request service for the local SQLite server and the hosted D1 Worker.
 // Authentication is supplied by the host; owner IDs never come from request JSON.
-export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
+export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
   const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
@@ -34,7 +34,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   const businessGuard = 'EXISTS (SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND mutation_token=?)';
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
-  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs}});
+  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales}});
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
   const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
@@ -54,7 +54,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   function invalidateResearch(ownerId,id,timestamp,guardValues,fromStage=1) {
     return liveStage(1)?[statement(`UPDATE pmf_runs SET status='superseded',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND stage>=? AND status!='superseded' AND ${businessGuard}`,timestamp,ownerId,id,fromStage,...guardValues)]:[];
   }
-  const enrich = (record,ownerId) => typeof engine?.enrichBusiness === 'function' ? engine.enrichBusiness(record,ownerId) : record;
+  const enrich = async (record,ownerId) => {const next=typeof engine?.enrichBusiness === 'function' ? await engine.enrichBusiness(record,ownerId) : record;return sales ? sales.enrichBusiness(next,ownerId) : next;};
   // A persisted artifact is private draft work until its exact run is
   // published by the completed first stage. Reset/restart removes that marker.
   const visibleDossiers=`FROM plan_dossiers d JOIN pmf_runs r ON r.id=d.run_id AND r.owner_id=d.owner_id AND r.business_id=d.business_id AND r.status='complete' AND r.stage=1 JOIN stage_metadata m ON m.owner_id=d.owner_id AND m.business_id=d.business_id AND m.stage=1 AND json_extract(m.metadata_json,'$.dossierRunId')=d.run_id JOIN jobs j ON j.owner_id=d.owner_id AND j.business_id=d.business_id AND j.stage=1 AND j.status='complete' JOIN stage_outputs o ON o.owner_id=d.owner_id AND o.business_id=d.business_id AND o.stage=1 AND o.provider=d.provider WHERE d.owner_id=? AND EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=d.idea_id)`;
@@ -166,6 +166,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   }
   const dossierDescriptor=(row,id)=>({status:'ready',...dossierMetadata(row),reportUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/report`,pdfUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/pdf`});
   async function validateStart(stage,ownerId,id) {
+    if(stage===4&&sales&&await sales.isEligible(ownerId,id))fail(409,'Open the Sales workspace to manage recorded opportunities and outcomes.');
     const saved=await findBusiness(ownerId,id),entry=JSON.parse(saved.record_json).params.startStep??2;if(stage<entry-1)fail(409,'This stage uses supplied inputs. Change Start from Step in project parameters to run it.');
     if(typeof engine?.validateStart !== 'function')return;
     try {const previous=stage>1?await first('SELECT provider FROM stage_outputs WHERE owner_id=? AND business_id=? AND stage=?',ownerId,id,stage-1):null;await engine.validateStart(stage,{upstreamProvider:previous?.provider});} catch(error) {fail(error?.status===422?422:409, error?.code==='configuration'?configurationMessage():'This stage is not available.');}
@@ -388,7 +389,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     }));
     if (!record.meta.startedOn && record.phases.every(phase => phase.status === 'complete')) {
       record.meta.status = 'validation';
-      record.meta.nextAction = 'Validation complete. Ready to launch the demo business.';
+      record.meta.nextAction = record.results?.[4]?.provider==='sales'?'Sales validation complete. Review recorded outcomes and launch when ready.':'Validation complete. Ready to launch the demo business.';
     }
     return record;
   }
@@ -620,7 +621,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     if (record.meta.startedOn) return json({ business: record });
     record.meta.startedOn = date(); record.meta.status = 'active';
     record.meta.nextAction = 'Track sales, costs and your first customers.';
-    record.meta.activity.unshift({ date: date(), label: 'Demo business launched', description: 'Validation is complete. Operating revenue starts at €0.' });
+    record.meta.activity.unshift({ date: date(), label: record.results?.[4]?.provider==='sales'?'Business launched':'Demo business launched', description: record.results?.[4]?.provider==='sales'?'Sales outcomes are saved. Continue recording opportunities and receipts in Sales.':'Validation is complete. Operating revenue starts at €0.' });
     delete record.results; delete record.revision; delete record.phases;
     const result = await statement('UPDATE businesses SET record_json=?,revision=revision+1,mutation_token=?,updated_at=? WHERE owner_id=? AND id=? AND revision=?', encoded(record), token(), now(), ownerId, id, row.revision).run();
     if (!result.meta?.changes) fail(409, 'This business changed. Refresh it before launching.');
@@ -685,6 +686,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       const suffix = match[2] || '';
       if(/^pitches(?:\/|$)/.test(suffix)){if(!pitches)fail(422,'Project pitches require the Node/Hetzner server workspace.');return await pitches.handle(request,ownerId,id,suffix);}
       if(startingInputs&&/^starting-(?:documents|point)(?:\/|$)/.test(suffix)){const response=await startingInputs.handle(request,ownerId,id,suffix);if(response)return response;}
+      if(sales&&/^sales(?:\/|$)/.test(suffix))return await sales.handle(request,ownerId,id,suffix);
       if(marketing&&/^marketing(?:\/|$)/.test(suffix)){const response=await marketing.handle(request,ownerId,id,suffix);if(response)return response;}
       if (method === 'DELETE' && !suffix) return await remove(ownerId,id,await body(request));
       if (method === 'PUT' && !suffix) return await update(ownerId, id, await body(request));

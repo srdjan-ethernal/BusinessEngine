@@ -9,6 +9,7 @@ import {openSqliteDatabase} from './sqlite.mjs';
 import * as simulation from './engine.mjs';
 import {createMarketingService} from './marketing-service.mjs';
 import {createStartingInputs} from './starting-inputs.mjs';
+import {createSalesService} from './sales-service.mjs';
 import {createProjectPitches} from './project-pitches.mjs';
 import {loadMarketingKey} from './marketing-key.mjs';
 import {createRuntimeEngine} from './live-runtime.mjs';
@@ -31,7 +32,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
   const pitches=createProjectPitches({db,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
-  const api = createApi({db, engine, marketing,pitches,startingInputs:createStartingInputs({db}), durations});
+  const api = createApi({db, engine, marketing,pitches,sales:createSalesService({db}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;

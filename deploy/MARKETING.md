@@ -60,7 +60,7 @@ Each candidate needs a recorded page request or a confirmed social publication b
 
 The final ranking is **40% saved agent readiness + 60% measured performance**. Performance equally combines relative enquiry volume and enquiry-to-request conversion across candidates, with a zero performance component when there are no enquiries. This does not infer social reach, newsletter subscribers, email replies, payments or revenue. The UI labels the recorded metrics explicitly.
 
-Finalization stops future local scheduled dispatch, retains half the candidates rounded up with a minimum of one, and unlocks Sales. Sales remains simulated. **Prepare Marketing again** resets Marketing/Sales and unpublishes obsolete sites while preserving PMF/GTM. Resetting project parameters or an earlier stage immediately invalidates old public sites and scheduled dispatch. Deleting a project cascades its campaigns, posts, credentials, leads and events.
+Finalization stops future local scheduled dispatch, retains half the candidates rounded up with a minimum of one, and unlocks Sales. The Node edition opens an owner-recorded Sales workspace for the selected candidates; see [Sales workflow](SALES.md). Saved Sales history stays available after upstream resets. **Prepare Marketing again** resets Marketing/Sales and unpublishes obsolete sites while preserving PMF/GTM. Resetting project parameters or an earlier stage immediately invalidates old public sites and scheduled dispatch. Deleting a project cascades its campaigns, posts, credentials, leads and events.
 
 ## Update and verify
 

@@ -140,6 +140,7 @@
     pitch(id,pitchId){return request('/businesses/'+encodeURIComponent(id)+'/pitches/'+encodeURIComponent(pitchId));},
     uploadStartingDocument(id,kind,file,revision){return request('/businesses/'+encodeURIComponent(id)+'/starting-documents?'+new URLSearchParams({kind,filename:file.name,revision}),{method:'POST',raw:file});},
     activateStartingPoint(id,expectedRevision){return request('/businesses/'+encodeURIComponent(id)+'/starting-point',{method:'POST',body:{expectedRevision}});},
+    sales(id,path='',body){return request(`/businesses/${encodeURIComponent(id)}/sales${path?path.startsWith('?')?path:'/'+path:''}`,body===undefined?{}:{method:'POST',body});},
     marketing(id,path='',body){return request(`/businesses/${encodeURIComponent(id)}/marketing${path?'/'+path:''}`,body===undefined?{}:{method:'POST',body});},
     configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport, aiLogs, aiLog, exportAiLogs,
     save(record) {

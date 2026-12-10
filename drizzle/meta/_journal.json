@@ -76,6 +76,13 @@
       "breakpoints": true,
       "tag": "0010_project_pitches",
       "idx": 10
+    },
+    {
+      "when": 1796929200000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0011_sales_workspace",
+      "idx": 11
     }
   ],
   "dialect": "sqlite",

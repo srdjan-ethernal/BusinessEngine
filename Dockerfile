@@ -3,7 +3,7 @@ ENV NODE_ENV=production PORT=4173 BUSINESS_ENGINE_DB=/data/business-engine.sqlit
 WORKDIR /app
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-fund
-COPY --chown=node:node index.html styles.css business.css navigation.css evaluations.css ai-logs.css agents.js business-data.js business.js evaluations.js ai-logs.js app.js runtime-config.js server-client.js marketing.html investment.html project-pages.css marketing-workspace.js marketing-dashboard.js marketing-workspace.css domain-workspace.js starting-workspace.js project-pitches.js project-pitches.css ./
+COPY --chown=node:node index.html styles.css business.css navigation.css evaluations.css ai-logs.css agents.js business-data.js business.js evaluations.js ai-logs.js app.js runtime-config.js server-client.js marketing.html investment.html project-pages.css marketing-workspace.js marketing-dashboard.js marketing-workspace.css domain-workspace.js starting-workspace.js project-pitches.js project-pitches.css sales-workspace.js sales-workspace.css ./
 COPY --chown=node:node server/ ./server/
 COPY --chown=node:node scripts/assets.mjs ./scripts/assets.mjs
 USER node

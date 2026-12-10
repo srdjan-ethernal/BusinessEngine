@@ -101,3 +101,16 @@ test('later stages retain explicit simulation labels and their own saved scores'
   assert.match(app.run('ideaScoreSummary(allIdeas()[0],2)'),/91\/100 · simulation/);
   assert.match(app.run('serverView("body")'),/Sales remains simulated/);
 });
+
+test('recorded Sales opens its workspace and exports the completed snapshot without invented financials',()=>{
+ const app=fixture(),record=clone(app.business);record.activeStep=4;record.phases.forEach(p=>p.status='complete');record.phases[3].status='paused';
+ record.results={1:{provider:'uploaded',provided:true,ideas:[{id:1,name:'Supplied idea'}],selectedIds:[1]},2:{provider:'uploaded',provided:true,ideas:[{id:1,name:'Supplied idea'}],selectedIds:[1]},3:{provider:'uploaded',provided:true,ideas:[{id:1,name:'Supplied idea'}],selectedIds:[1]},4:{provider:'sales',salesWorkspaceId:'workspace',ideas:[{id:1,name:'Sold pilot'}],selectedIds:[]}};app.set(record);app.run('window.BusinessSales={};serverCapabilities.sales={enabled:true};');
+ assert.match(app.run('phaseView()'),/id="sales-root"/);assert.match(app.run('serverView("body")'),/owner-recorded opportunities/);assert.doesNotMatch(app.run('resultsView()'),/Saved Sales validation/);
+ record.phases[3].status='complete';record.results[4].selectedIds=[1];record.results[4].ideas[0].salesMetrics={wonDeals:1,lostDeals:0,acceptedValueCents:500000,receivedCents:200000};app.set(record);const html=app.run('resultsView()');assert.match(html,/Saved Sales validation/);assert.match(html,/€2,000/);assert.doesNotMatch(html,/Demo preorders|NaN|Preorder value/);
+ app.run('download=content=>window.exported=JSON.parse(content);exportProject();');const exported=app.json('window.exported');assert.match(exported.dataType,/OWNER-RECORDED SALES/);const last=exported.results[3];assert.equal(last.provider,'sales');assert.equal(last.ideas[0].salesMetrics.receivedCents,200000);assert.equal(last.ideas[0].financialModel,undefined);
+});
+
+test('business views report Sales receipts and exclude pre-existing sample revenue and profit',()=>{
+ const app=fixture(),record=clone(app.business);record.meta.earned=999999;record.meta.profit=888888;record.salesSummary={source:'owner-recorded',receivedCents:200000,wonDeals:1,workspaces:1};app.set(record);app.run(read('business.js'));
+ const detail=app.run('window.BusinessViews.detail(state)'),home=app.run('window.BusinessViews.home(portfolio)');for(const html of [detail,home]){assert.match(html,/Recorded receipts/);assert.match(html,/€2,000/);assert.match(html,/Won deals/);assert.doesNotMatch(html,/€999,999|€888,888/);}assert.match(detail,/Profit<\/small><strong>Not recorded/);assert.match(detail,/#sales\/live-business/);
+});
