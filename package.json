@@ -3,10 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "start": "node server/local.mjs",
     "build": "node scripts/build.mjs",
     "test": "node tests/portfolio.cjs && node --test tests/*.test.mjs tests/*.test.cjs"
+  },
+  "dependencies": {
+    "mammoth": "1.13.1",
+    "unpdf": "3.0.0"
   }
 }

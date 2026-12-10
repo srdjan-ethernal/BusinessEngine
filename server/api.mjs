@@ -1,6 +1,6 @@
 // Shared request service for the local SQLite server and the hosted D1 Worker.
 // Authentication is supplied by the host; owner IDs never come from request JSON.
-export function createApi({ db, engine, marketing=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
+export function createApi({ db, engine, marketing=null, startingInputs=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
   const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
@@ -34,7 +34,7 @@ export function createApi({ db, engine, marketing=null, now = Date.now, duration
   const businessGuard = 'EXISTS (SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND mutation_token=?)';
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
-  const capabilities = () => typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}};
+  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs}});
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
   const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
@@ -165,6 +165,7 @@ export function createApi({ db, engine, marketing=null, now = Date.now, duration
   }
   const dossierDescriptor=(row,id)=>({status:'ready',...dossierMetadata(row),reportUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/report`,pdfUrl:`/api/businesses/${encodeURIComponent(id)}/plans/${row.idea_id}/pdf`});
   async function validateStart(stage,ownerId,id) {
+    const saved=await findBusiness(ownerId,id),entry=JSON.parse(saved.record_json).params.startStep??2;if(stage<entry-1)fail(409,'This stage uses supplied inputs. Change Start from Step in project parameters to run it.');
     if(typeof engine?.validateStart !== 'function')return;
     try {const previous=stage>1?await first('SELECT provider FROM stage_outputs WHERE owner_id=? AND business_id=? AND stage=?',ownerId,id,stage-1):null;await engine.validateStart(stage,{upstreamProvider:previous?.provider});} catch(error) {fail(error?.status===422?422:409, error?.code==='configuration'?configurationMessage():'This stage is not available.');}
   }
@@ -221,7 +222,7 @@ export function createApi({ db, engine, marketing=null, now = Date.now, duration
 
   const innovationLevels=['standard','incremental','innovative','disruptive','breakthrough','new_category'];
   const ideaDiversities=['concentrated','focused','balanced','broad','wide'];
-  const canonicalParams=value=>{const result={...value};if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;if(result.planCount===undefined||result.planCount===100)delete result.planCount;if(result.agentIds!==undefined){result.agentIds=normalizeAgentIds(result.agentIds);if(result.agentIds.length===availableAgentIds.length)delete result.agentIds;}return result;};
+  const canonicalParams=value=>{const result={...value};if(result.startStep===undefined||result.startStep===2)delete result.startStep;if(!result.businessPlanId)delete result.businessPlanId;if(!result.gtmDocumentId)delete result.gtmDocumentId;if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;if(result.planCount===undefined||result.planCount===100)delete result.planCount;if(result.agentIds!==undefined){result.agentIds=normalizeAgentIds(result.agentIds);if(result.agentIds.length===availableAgentIds.length)delete result.agentIds;}return result;};
   function params(value,existing={}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'Business parameters are required.');
     const capital = value.capital, roi = value.roi;
@@ -238,9 +239,19 @@ export function createApi({ db, engine, marketing=null, now = Date.now, duration
       notes: text(value.notes, 'Notes', 6000),
       innovationLevel:value.innovationLevel===undefined?existing.innovationLevel??'standard':value.innovationLevel,
       ideaDiversity:value.ideaDiversity===undefined?existing.ideaDiversity??'balanced':value.ideaDiversity,
+      startStep:value.startStep===undefined?existing.startStep??2:value.startStep,
+      businessPlanId:text(value.businessPlanId===undefined?existing.businessPlanId:value.businessPlanId,'Business plan attachment',96),
+      gtmDocumentId:text(value.gtmDocumentId===undefined?existing.gtmDocumentId:value.gtmDocumentId,'GTM attachment',96),
       planCount:value.planCount===undefined?existing.planCount??100:value.planCount,
       ...((value.agentIds===undefined?existing.agentIds:value.agentIds)===undefined?{}:{agentIds:normalizeAgentIds(value.agentIds===undefined?existing.agentIds:value.agentIds)})
     };
+    if(!Number.isInteger(result.startStep)||result.startStep<2||result.startStep>5)fail(400,'Choose Start from Step 2, 3, 4 or 5.');
+    if(result.startStep>2)result.planCount=1;
+    // Keep the default entry point implicit so existing paid runs and demo
+    // score seeds retain the original parameter identity.
+    if(result.startStep===2)delete result.startStep;
+    if(!result.businessPlanId)delete result.businessPlanId;
+    if(!result.gtmDocumentId)delete result.gtmDocumentId;
     if(!Number.isInteger(result.planCount)||result.planCount<1||result.planCount>100)fail(400,'Choose a whole number of business plans from 1 to 100.');
     if(!innovationLevels.includes(result.innovationLevel))fail(400,'Choose a valid innovation level.');
     if(!ideaDiversities.includes(result.ideaDiversity))fail(400,'Choose a valid idea diversity.');
@@ -670,6 +681,7 @@ export function createApi({ db, engine, marketing=null, now = Date.now, duration
       try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
       if (!validId(id)) fail(400, 'Invalid business ID.');
       const suffix = match[2] || '';
+      if(startingInputs&&/^starting-(?:documents|point)(?:\/|$)/.test(suffix)){const response=await startingInputs.handle(request,ownerId,id,suffix);if(response)return response;}
       if(marketing&&/^marketing(?:\/|$)/.test(suffix)){const response=await marketing.handle(request,ownerId,id,suffix);if(response)return response;}
       if (method === 'DELETE' && !suffix) return await remove(ownerId,id,await body(request));
       if (method === 'PUT' && !suffix) return await update(ownerId, id, await body(request));

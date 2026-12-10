@@ -10,6 +10,7 @@ function taskLabel(key){
   if(gtm&&Number(gtm[2])<=100)return `GTM ${gtm[1]==='research'?'market research':'strategy'} for proposal ${Number(gtm[2])}`;
   gtm=/^gtm:evaluation:[a-z][a-z0-9_-]{0,63}:([0-9])$/.exec(key||'');
   if(gtm)return `GTM agent assessments, batch ${Number(gtm[1])+1}`;
+  const catalogue=/^marketing:catalogue:([1-9]\d{0,2})$/.exec(key||'');if(catalogue&&Number(catalogue[1])<=100)return `Reading uploaded GTM catalogue for proposal ${Number(catalogue[1])}`;
   let marketing=/^marketing:assets:([1-9]\d{0,2})$/.exec(key||'');if(marketing&&Number(marketing[1])<=100)return `Marketing website and campaign for proposal ${Number(marketing[1])}`;
   marketing=/^marketing:evaluation:[a-z][a-z0-9_-]{0,63}:([0-4])$/.exec(key||'');if(marketing)return `Marketing agent assessments, batch ${Number(marketing[1])+1}`;
   if(key==='concepts')return 'Creating 100 business concepts';

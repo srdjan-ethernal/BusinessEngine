@@ -17,8 +17,8 @@
         method: options.method || 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: options.body === undefined ? {Accept: 'application/json'} : {Accept: 'application/json', 'Content-Type': 'application/json'},
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+        headers: options.raw?{Accept:'application/json','Content-Type':'application/octet-stream'}:options.body === undefined ? {Accept: 'application/json'} : {Accept: 'application/json', 'Content-Type': 'application/json'},
+        body: options.raw|| (options.body === undefined ? undefined : JSON.stringify(options.body)),
         signal: controller.signal
       });
       let data;
@@ -135,6 +135,8 @@
   }
 
   window.BusinessServer = {
+    uploadStartingDocument(id,kind,file,revision){return request('/businesses/'+encodeURIComponent(id)+'/starting-documents?'+new URLSearchParams({kind,filename:file.name,revision}),{method:'POST',raw:file});},
+    activateStartingPoint(id,expectedRevision){return request('/businesses/'+encodeURIComponent(id)+'/starting-point',{method:'POST',body:{expectedRevision}});},
     marketing(id,path='',body){return request(`/businesses/${encodeURIComponent(id)}/marketing${path?'/'+path:''}`,body===undefined?{}:{method:'POST',body});},
     configured, bootstrap, workspace, savedEvaluation, loadEvaluation, reportUrl, loadReport, aiLogs, aiLog, exportAiLogs,
     save(record) {

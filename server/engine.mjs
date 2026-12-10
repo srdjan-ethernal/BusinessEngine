@@ -43,7 +43,7 @@ const AGENTS = [
     return result;
   }
 
-  function simulationParams(params){const copy={...params};if(copy.innovationLevel===undefined||copy.innovationLevel==='standard')delete copy.innovationLevel;if(copy.ideaDiversity===undefined||copy.ideaDiversity==='balanced')delete copy.ideaDiversity;if(copy.planCount===undefined||copy.planCount===100)delete copy.planCount;delete copy.agentIds;return copy;}
+  function simulationParams(params){const copy={...params};if(copy.startStep===undefined||copy.startStep===2)delete copy.startStep;if(!copy.businessPlanId)delete copy.businessPlanId;if(!copy.gtmDocumentId)delete copy.gtmDocumentId;if(copy.innovationLevel===undefined||copy.innovationLevel==='standard')delete copy.innovationLevel;if(copy.ideaDiversity===undefined||copy.ideaDiversity==='balanced')delete copy.ideaDiversity;if(copy.planCount===undefined||copy.planCount===100)delete copy.planCount;delete copy.agentIds;return copy;}
   function simulationProposal(ctx,index,params){
     const novelty=['standard','incremental','innovative','disruptive','breakthrough','new_category'].includes(params.innovationLevel)?params.innovationLevel:'standard';
     const diversity=['concentrated','focused','balanced','broad','wide'].includes(params.ideaDiversity)?params.ideaDiversity:'balanced';

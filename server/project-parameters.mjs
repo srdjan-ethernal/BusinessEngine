@@ -29,6 +29,8 @@ export function projectPlanCount(params={}){
 export const survivingCount=count=>Math.max(1,Math.ceil(count/2));
 export function canonicalBrief(params){
   const result={...params};
+  if(result.startStep===undefined||result.startStep===2)delete result.startStep;
+  if(!result.businessPlanId)delete result.businessPlanId;if(!result.gtmDocumentId)delete result.gtmDocumentId;
   if(result.innovationLevel===undefined||result.innovationLevel==='standard')delete result.innovationLevel;
   if(result.ideaDiversity===undefined||result.ideaDiversity==='balanced')delete result.ideaDiversity;
   if(result.planCount===undefined||result.planCount===DEFAULT_PLAN_COUNT)delete result.planCount;

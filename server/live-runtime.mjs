@@ -117,7 +117,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   async function enrichGtm(record,ownerId){
     await enrichPmf(record,ownerId);
     const phase=record.phases[1],result=record.results?.[2],real=['openai','gemini','munito'].includes(result?.provider);
-    const upstreamReal=['openai','gemini','munito'].includes(record.results?.[1]?.provider);
+    const upstreamReal=(['openai','gemini','munito'].includes(record.results?.[1]?.provider)||record.results?.[1]?.provider==='uploaded'&&record.results?.[1]?.provided===true);
     if(!upstreamReal){phase.live=real;if(phase.autoResume)phase.autoResume={...phase.autoResume,enabled:false,nextAttemptAt:null};return record;}
     let hash;try{hash=runHash(record,2);}catch{return record;}
     const run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=2 AND brief_hash=? AND status!='superseded'",ownerId,record.id,hash);
@@ -132,7 +132,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   async function enrichBusiness(record,ownerId){
     await enrichGtm(record,ownerId);
     const phase=record.phases[2],result=record.results?.[3],upstream=record.results?.[2],real=['openai','gemini','munito'].includes(result?.provider);
-    const eligible=['openai','gemini','munito'].includes(upstream?.provider);
+    const eligible=(['openai','gemini','munito'].includes(upstream?.provider)||upstream?.provider==='uploaded'&&upstream.provided===true);
     let run=null;try{if(eligible)run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=3 AND brief_hash=? AND status!='superseded'",ownerId,record.id,runHash(record,3));}catch{}
     phase.live=real||!!run||live&&marketingEnabled&&eligible&&phase.status!=='complete';
     if(!phase.live||result?.marketingPrepared||!live||!marketingEnabled||!run&&phase.status==='paused'){if(phase.autoResume)phase.autoResume={...phase.autoResume,enabled:false,nextAttemptAt:null};}
@@ -148,7 +148,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       const saved=await one("SELECT id FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=? AND status!='superseded'",context.ownerId,context.businessId||record.id,stage);
       if(saved)throw Object.assign(new OpenAIRequestError('Restore real GTM settings before resuming the saved run.','model_configuration'),{researchStage:stage});
     }
-    if(!live||![1,2,3].includes(stage)||stage>1&&(!(stage===2?gtmEnabled:marketingEnabled)||!['openai','gemini','munito'].includes(record.results?.[stage-1]?.provider))||context.imported)return simulation.generateStage(record,stage,generatedAt);
+    if(!live||![1,2,3].includes(stage)||stage>1&&(!(stage===2?gtmEnabled:marketingEnabled)||!(['openai','gemini','munito'].includes(record.results?.[stage-1]?.provider)||record.results?.[stage-1]?.provider==='uploaded'&&record.results?.[stage-1]?.provided===true))||context.imported)return simulation.generateStage(record,stage,generatedAt);
     validateStart(stage);
     const {ownerId,businessId=record.id,jobToken}=context;
     if(!ownerId||!jobToken)throw new Error('Live research requires an authoritative job identity');

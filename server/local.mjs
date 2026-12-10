@@ -8,6 +8,7 @@ import {createApi} from './api.mjs';
 import {openSqliteDatabase} from './sqlite.mjs';
 import * as simulation from './engine.mjs';
 import {createMarketingService} from './marketing-service.mjs';
+import {createStartingInputs} from './starting-inputs.mjs';
 import {loadMarketingKey} from './marketing-key.mjs';
 import {createRuntimeEngine} from './live-runtime.mjs';
 import {assets, contentType} from '../scripts/assets.mjs';
@@ -28,7 +29,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const db = openSqliteDatabase(database);
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
-  const api = createApi({db, engine, marketing, durations});
+  const api = createApi({db, engine, marketing,startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;
@@ -87,7 +88,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         const chunks = []; let bytes = 0;
         for await (const chunk of incoming) {
           bytes += chunk.length;
-          if (bytes > 2 * 1024 * 1024) {
+          if (bytes > (/^\/api\/businesses\/[^/]+\/starting-documents$/.test(url.pathname)?8:2) * 1024 * 1024) {
             outgoing.writeHead(413, {...securityHeaders, 'Content-Type':'application/json'});
             outgoing.end(JSON.stringify({error:'Request is too large'})); return;
           }

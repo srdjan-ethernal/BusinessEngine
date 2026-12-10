@@ -37,10 +37,11 @@ The [marketing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.
 From this directory, with Node.js 24 or newer:
 
 ```sh
+npm ci --omit=dev --ignore-scripts
 npm start
 ```
 
-No dependency installation or API key is required for the default local simulation. Open the URL printed by the server; the default is [http://127.0.0.1:4173](http://127.0.0.1:4173). To enable real first-stage research locally, set `BUSINESS_ENGINE_PMF_PROVIDER=openai` and `OPENAI_API_KEY` in the server process environment. The server does not load `.env` files itself.
+No API key is required for the default local simulation. Install the pinned document-reading dependencies before starting the server. Open the URL printed by the server; the default is [http://127.0.0.1:4173](http://127.0.0.1:4173). To enable real first-stage research locally, set `BUSINESS_ENGINE_PMF_PROVIDER=openai` and `OPENAI_API_KEY` in the server process environment. The server does not load `.env` files itself.
 
 For Gemini, use `BUSINESS_ENGINE_PMF_PROVIDER=gemini`, `GEMINI_API_KEY` and `TAVILY_API_KEY`. The default model is `gemini-3.5-flash-lite`; Tavily retrieves public evidence and Gemini writes plans and assessments. Both services offer limited free quotas; account billing settings determine any charges. Changing providers or models requires restarting PMF; saved results keep their original provider identity. No provider, model, paid plan or simulation fallback is selected automatically.
 
@@ -100,6 +101,16 @@ The build embeds the static assets and portable simulation API/engine into `dist
 The active team has 22 roles. Robotics expert and Public funding expert are no longer used for new evaluations. Completed server results retain their original stored assessments and counts; partially completed runs from the previous roster require an explicit PMF restart.
 
 AI scores represent different specialist perspectives from the configured model, not independent human reviewers or proof of demand. Research covers discoverable public sources, not every available source. Each plan records citations, gaps and financial assumptions; customer validation and actual execution remain separate work.
+
+## Start from existing work
+
+Project parameters include **Start from Step** (user-facing numbering): **2 — PMF** is the default; **3 — GTM** requires a business plan; **4 — Marketing** requires a business plan and GTM document; **5 — Sales** requires both documents and an existing public HTTPS website or domain. Later starts continue one supplied business. Creating the project opens the selected stage; its normal start button begins processing.
+
+On the Node/Hetzner edition, uploads support readable PDF, DOCX, TXT, Markdown and JSON, up to 8 MB each, with at most 200,000 extracted characters (PDFs: at most 250 pages). Scanned PDFs require OCR first. Original files and extracted text are stored in the owner-scoped `starting_documents` database table, included in the usual database backup. Earlier stages show **Provided input** with private original downloads and text, without invented research or agent scores. Changing the selected inputs resets downstream work while retaining original attachments.
+
+PDF/DOCX extraction runs locally in a bounded worker. Uploaded text is passed to the configured model when the selected real GTM or Marketing stage is started. GTM researches and evaluates the supplied plan. Marketing uses both documents and extracts only offers and EUR prices explicitly present in the GTM document before preparing assets. Uploaded material is evidence, not instructions or independent validation. Sales still uses the existing simulation and displays the supplied website; it does not place real orders or automate real sales.
+
+Deployment installs pinned PDF/DOCX dependencies through `npm ci --omit=dev --ignore-scripts` in Docker. Static/demo and portable Worker hosting do not support starting-document uploads; later start options are disabled there. Existing projects keep their prior run/checkpoint identity when the default PMF entry is retained.
 
 ## Real Go-To-Market (stage 2)
 

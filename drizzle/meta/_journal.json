@@ -62,6 +62,13 @@
       "breakpoints": true,
       "tag": "0008_flexible_dossier_pages",
       "idx": 8
+    },
+    {
+      "when": 1796892000000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0009_starting_documents",
+      "idx": 9
     }
   ],
   "dialect": "sqlite",

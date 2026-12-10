@@ -18,7 +18,7 @@ export function validateMarketing(data){
 }
 export function marketingCandidates(record){
   const result=record.results?.[2],ids=result?.selectedIds;
-  if(!['openai','gemini','munito'].includes(result?.provider)||!Array.isArray(ids)||!ids.length||ids.length>25||new Set(ids).size!==ids.length)throw new OpenAIRequestError('Complete real Go-To-Market before preparing marketing.','validation');
+  if(!(['openai','gemini','munito'].includes(result?.provider)||result?.provider==='uploaded'&&result.provided===true)||!Array.isArray(ids)||!ids.length||ids.length>25||new Set(ids).size!==ids.length)throw new OpenAIRequestError('Complete real Go-To-Market before preparing marketing.','validation');
   const candidates=ids.map(id=>result.ideas.find(idea=>idea.id===id));
   if(candidates.some(idea=>!idea?.gtm||!idea?.plan))throw new OpenAIRequestError('A selected GTM strategy is missing.','validation');
   return candidates;

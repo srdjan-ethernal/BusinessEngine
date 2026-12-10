@@ -220,3 +220,13 @@ CREATE TABLE IF NOT EXISTS domain_orders (
  status TEXT NOT NULL CHECK(status IN ('pending','registered','sandbox','uncertain')),remote_id TEXT,
  renewal_off INTEGER NOT NULL DEFAULT 0,message TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(domain,sandbox)
 );
+
+CREATE TABLE IF NOT EXISTS starting_documents (
+ id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,business_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('business-plan','gtm')),filename TEXT NOT NULL,
+ media_type TEXT NOT NULL,bytes BLOB NOT NULL,text_content TEXT NOT NULL,
+ sha256 TEXT NOT NULL,page_count INTEGER,created_at INTEGER NOT NULL,
+ FOREIGN KEY(owner_id,business_id) REFERENCES businesses(owner_id,id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS starting_documents_business ON starting_documents(owner_id,business_id,created_at);

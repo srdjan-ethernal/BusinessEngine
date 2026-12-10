@@ -19,6 +19,8 @@
 
   function scores(params, ideaId, stage, agents = window.AGENTS || []) {
     const seedParams = {...params};
+    if(seedParams.startStep===undefined||seedParams.startStep===2)delete seedParams.startStep;
+    if(!seedParams.businessPlanId)delete seedParams.businessPlanId;if(!seedParams.gtmDocumentId)delete seedParams.gtmDocumentId;
     if(seedParams.innovationLevel === undefined || seedParams.innovationLevel === 'standard') delete seedParams.innovationLevel;
     if(seedParams.ideaDiversity === undefined || seedParams.ideaDiversity === 'balanced') delete seedParams.ideaDiversity;
     if(seedParams.planCount === undefined || seedParams.planCount === 100) delete seedParams.planCount;
