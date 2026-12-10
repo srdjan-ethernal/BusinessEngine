@@ -139,3 +139,26 @@ test('existing websites become social destinations without altering hosting or r
  f.advance(3600001);await f.marketing.processDue();assert.equal(f.social.sent[0].link,'https://myrobots.com/shop');
  c=(await f.snapshot()).campaigns[0];assert.equal((await f.action(c,'domain-existing',{website:'https://other.com'})).status,422);
 });
+
+
+test('website copy can be edited privately without rerunning AI, changing GTM prices or touching social drafts',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();const c=(await f.snapshot()).campaigns[0],beforeCalls=f.calls.length,website={...c.content.website,headline:'A founder-reviewed robotic inspection pilot'};
+ const response=await f.action(c,'website',{website});assert.equal(response.status,200,JSON.stringify(response.body));const saved=(await f.snapshot()).campaigns[0];assert.equal(saved.revision,c.revision+1);assert.equal(saved.content.website.headline,website.headline);assert.equal(saved.content.websiteEdit.source,'owner');assert.deepEqual(saved.catalogue,c.catalogue);assert.deepEqual(saved.posts,c.posts);assert.equal(f.calls.length,beforeCalls);
+ assert.match(await (await f.raw(saved.previewUrl)).text(),/founder-reviewed robotic inspection pilot/);assert.equal((await f.action(c,'website',{website})).status,409);assert.ok(saved.events.some(event=>event.event==='website_draft_updated'));
+});
+
+test('website edits validate copy, keep prices immutable and require an unpublished paused campaign',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];
+ for(const website of [{...c.content.website,headline:'short'},{...c.content.website,faq:[]},{...c.content.website,injected:'extra'}])assert.equal((await f.action(c,'website',{website})).status,422);
+ assert.equal((await f.action(c,'website',{website:c.content.website,catalogue:[]})).status,422);
+ assert.equal((await f.call(f.scope+'/campaigns/'+c.id+'/website','POST',{expectedRevision:c.revision,website:c.content.website},'other-owner')).status,404);
+ await f.action(c,'publish');c=(await f.snapshot()).campaigns[0];assert.equal((await f.action(c,'website',{website:c.content.website})).status,422);
+ await f.action(c,'unpublish');c=(await f.snapshot()).campaigns[0];const malicious={...c.content.website,headline:'<script>alert(1)</script> A readable headline'};assert.equal((await f.action(c,'website',{website:malicious})).status,200);const html=await (await f.raw(c.previewUrl)).text();assert.match(html,/&lt;script&gt;/);assert.doesNotMatch(html,/<script>/);
+});
+
+
+test('website editing stays blocked while automation runs and after a measured experiment is finalized',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];
+ await f.action(c,'domain-existing',{website:'https://external-business.com'});c=(await f.snapshot()).campaigns[0];await f.call(f.scope+'/connection','POST',{apiKey:'synthetic-postiz-key'});assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}})).status,200);c=(await f.snapshot()).campaigns[0];assert.equal((await f.action(c,'website',{website:c.content.website})).status,422);
+ await f.action(c,'pause');c=(await f.snapshot()).campaigns[0];await f.action(c,'publish');c=(await f.snapshot()).campaigns[0];await f.marketing.publicFetch(new Request(c.publicUrl));const project=await f.project();assert.equal((await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:project.revision})).status,200);c=(await f.snapshot()).campaigns[0];await f.action(c,'unpublish');c=(await f.snapshot()).campaigns[0];const rejected=await f.action(c,'website',{website:c.content.website});assert.equal(rejected.status,422);assert.match(rejected.body.error,/finalized/);
+});

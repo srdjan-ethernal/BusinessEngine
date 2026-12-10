@@ -4,6 +4,8 @@ Stage 3 on the Node/Hetzner edition turns selected **real GTM strategies** into 
 
 ## Generate and review
 
+After preparation, the Marketing workspace has six sections: **Overview**, **Website & domain**, **Social campaigns**, **Enquiries**, **Results** and **Connections**. Overview shows recorded requests, enquiries, enquiry/request rate and confirmed publications, plus the next steps for the selected candidate. Use Results to compare every candidate and see which ones still need a recorded experiment. Social connections are optional for a website-only test.
+
 After real Go-To-Market finishes, open **Marketing → Prepare websites and campaigns**. For each surviving candidate the model prepares:
 
 - Landing-page copy, metadata, benefits, process, FAQ, the saved GTM catalogue/prices and a working enquiry form.
@@ -15,7 +17,11 @@ This preparation is durable and resumable. Failed AI work retries every 20 minut
 
 Review the private website preview, catalogue and copy. **Download HTML draft** exports the preview, with its form disabled. **Publish website** exposes that candidate at `/sites/<random-token>/` on the same server and enables its enquiry form. **Unpublish website** removes anonymous access and stops new local social dispatch. The workspace, previews, API, plans and lead list remain authenticated. Published sites contain no generated JavaScript, payment flow or advertising cookies.
 
+**Website & domain → Edit website copy** edits brand, headline, supporting message, CTA, about copy, SEO fields, benefits, process steps and FAQ. Saving is local to the server and makes no AI call; the canonical GTM catalogue/prices and social drafts remain unchanged. Unpublish the generated website and pause its campaign before editing. Finalized experiments retain their tested website; preparing Marketing again starts new editable assets. Server validation, campaign revisions and ownership protect saves, and `website_draft_updated` records the edit. The workspace labels owner-edited copy so original AI readiness reviews are not presented as reviews of the changes.
+
 The server records page requests and consented enquiry submissions. Requests include bots and repeated loads; they are not unique visitors or verified customers. Enquiries are stored for the business owner and are not automatically emailed. **View saved enquiries** displays up to 200 recent submissions. Forms include a honeypot and a basic submission rate limit.
+
+In **Enquiries**, load the latest 200 submissions and use **Download enquiries CSV** for a private export of name, email, message, source and timestamp. In **Social campaigns**, filter saved posts by network/status and use **Download calendar CSV** to export all saved copy, media briefs, video scripts and scheduling/delivery fields. Downloads do not send messages or invoke AI. Spreadsheet formula prefixes are neutralized, and Unicode/newlines remain readable. Account selections, start time, active section and network/status filters survive a manual workspace refresh; approval must still be explicitly checked before enabling a campaign.
 
 ## Connect the six networks
 

@@ -1,6 +1,7 @@
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv,createHash} from 'node:crypto';
 import {createDomainService} from './domain-service.mjs';
-import {SOCIAL_PLATFORMS} from './marketing-spec.mjs';
+import {SOCIAL_PLATFORMS,marketingSchema} from './marketing-spec.mjs';
+import {validateSchema} from './openai-client.mjs';
 import {createPostizClient,MarketingError,publicMediaUrl} from './postiz-client.mjs';
 import {renderMarketingSite,siteResponse} from './marketing-site.mjs';
 
@@ -48,7 +49,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      }
      if(method==='POST'&&suffix==='marketing/domain-connection')return json(await domains.connect(owner,business,await input(request)));
      if(method==='POST'&&suffix==='marketing/finalize')return await finalize(owner,business,await input(request));
-     const match=suffix.match(/^marketing\/campaigns\/([A-Za-z0-9-]+)(?:\/(preview|download|publish|unpublish|enable|pause|sync|leads|domain-existing|domain-search|domain-purchase|domain-reconcile|posts\/([A-Za-z0-9-]+)))?$/);
+     const match=suffix.match(/^marketing\/campaigns\/([A-Za-z0-9-]+)(?:\/(preview|download|website|publish|unpublish|enable|pause|sync|leads|domain-existing|domain-search|domain-purchase|domain-reconcile|posts\/([A-Za-z0-9-]+)))?$/);
      if(!match)fail('Marketing action not found.',404);
      const c=await campaign(owner,business,match[1]);if(!c)fail('This marketing campaign is not available.',404);
      const action=match[2],content=JSON.parse(c.content_json),catalogue=JSON.parse(c.catalogue_json);
@@ -60,7 +61,16 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      if(method!=='POST')fail('Marketing action not found.',404);
      const body=await input(request);await verifyRevision(c,body);c.operationToken=randomUUID();
      if(action?.startsWith('domain-')){return json(await domains.action(c,action,body));}
-     if(action==='publish'){await mutate(c,body,'published_at=COALESCE(published_at,?)',[now()]);await event(c.id,null,'website_published');}
+     if(action==='website'){
+       if(c.published_at||c.automation_enabled)fail('Unpublish the generated website and pause the campaign before editing its copy.');
+       const job=await one('SELECT status FROM jobs WHERE owner_id=? AND business_id=? AND stage=3',owner,business);
+       if(job?.status!=='paused')fail('Marketing is finalized. Prepare Marketing again before changing its tested website.');
+       if(Object.keys(body).some(key=>!['expectedRevision','website'].includes(key)))fail('Only website copy can be edited here. Catalogue prices come from the saved GTM strategy.');
+       try{validateSchema(body.website,marketingSchema.properties.website);}catch{fail('Check all website fields, text lengths, benefits, process steps and FAQ answers.');}
+       const updated={...content,website:body.website,websiteEdit:{source:'owner',updatedAt:now(),version:(content.websiteEdit?.version||0)+1}};
+       if(Buffer.byteLength(JSON.stringify(updated))>70000)fail('Keep the website copy concise enough to save with the campaign.');
+       await mutate(c,body,'content_json=?',[JSON.stringify(updated)]);await event(c.id,null,'website_draft_updated',{source:'owner',version:updated.websiteEdit.version});
+     }else if(action==='publish'){await mutate(c,body,'published_at=COALESCE(published_at,?)',[now()]);await event(c.id,null,'website_published');}
      else if(action==='unpublish'||action==='pause'){
        await mutate(c,body,action==='unpublish'?'published_at=NULL,automation_enabled=0':'automation_enabled=0',[],[statement("UPDATE marketing_posts SET status='draft',updated_at=? WHERE campaign_id=? AND status='scheduled' AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",now(),c.id,c.id,c.operationToken)]);await event(c.id,null,action==='unpublish'?'website_unpublished':'automation_paused');
      }else if(action==='enable'){

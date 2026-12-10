@@ -136,6 +136,8 @@ Database initialization upgrades existing runs to stage 1 and allows one active 
 
 ## Websites and social campaigns (stage 3)
 
+The project Marketing workspace separates Overview, Website & domain, Social campaigns, Enquiries, Results and Connections. It supports private website-copy editing without another AI request, network/status filters, calendar and enquiry CSV downloads, readiness guidance and comparison of recorded candidate experiments. Original agent reviews remain labelled when the owner edits website copy.
+
 **Marketing → Prepare websites and campaigns** creates a private landing-page preview and 18 post drafts for each selected GTM candidate: three each for LinkedIn, Facebook, Instagram, X, TikTok and YouTube. It also saves media briefs, video production scripts and selected-agent readiness reviews. **Publish website** enables its public URL and enquiry form. Connect Postiz, attach required image/video URLs, choose destination accounts and approve the campaign to enable server-side scheduled posting. Video scripts are generated; video files are supplied by the user.
 
 Marketing stays open after asset preparation. It records first-party page requests and enquiries, confirms social delivery through Postiz and finalizes the half-sized selection only after explicit review of current measurements. Pause, restart and project deletion fence future dispatch; ambiguous provider outcomes do not automatically repost. All credentials are encrypted on the server. See [deployment, account setup, media requirements and recovery](deploy/MARKETING.md).
