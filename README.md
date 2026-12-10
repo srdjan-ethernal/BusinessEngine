@@ -134,6 +134,14 @@ Only the selected PMF candidates enter GTM. Each receives fresh public-source re
 
 Database initialization upgrades existing runs to stage 1 and allows one active run per project per stage. The upgrade preserves existing PDFs, checkpoints and logs. AI log exports identify each run's stage and GTM tasks use a `gtm:` prefix. Marketing now supports real website and social campaign preparation for real GTM results; Sales remains simulated.
 
+### Recovering paused GTM strategies
+
+GTM retains verified source IDs from the same PMF proposal alongside freshly retrieved `G...` sources. Inherited `S...` and proposal-specific `P...` references are accepted only when their public URLs exist in the saved PMF evidence registry or the currently published proposal dossier; inherited sources are labelled as PMF evidence. Source IDs without verified provenance remain invalid. Generated citation fields use the combined allowed-ID registry.
+
+A rejected strategy is saved separately as `gtm:strategy:<id>:draft`. On resume, GTM fully revalidates it and either accepts a now-valid draft without another strategy call, or includes it in a correction request with exact schema/domain diagnostics. Every strategy still needs explicit website, email and social channels, at least three risks, unique catalogue SKUs, reachable-account consistency and budgets within saved capital. An unsuitable channel can be described as a zero-budget validation test rather than omitted. Invalid drafts cannot complete the stage or satisfy accepted checkpoints.
+
+Older paused runs can recover a complete untruncated HTTP-200 strategy response from their own AI logs, scoped to owner, project, run, task, provider and requested model. Refused, truncated, malformed and cross-model responses are excluded. Accepted research, existing PMF PDFs, request limits and prior token accounting are preserved; reading a stored response does not create an API request or clear unknown-outcome reservations. Correction details appear as `response_draft_saved`, `response_correction_prepared` or `response_draft_revalidated` events. Gemini HTTP 503 is reported as temporary capacity rather than a key problem. The existing manual Resume and 20-minute server retry both use this recovery path; no model/provider fallback is selected automatically.
+
 ## Websites and social campaigns (stage 3)
 
 The project Marketing workspace separates Overview, Website & domain, Social campaigns, Enquiries, Results and Connections. It supports private website-copy editing without another AI request, network/status filters, calendar and enquiry CSV downloads, readiness guidance and comparison of recorded candidate experiments. Original agent reviews remain labelled when the owner edits website copy.

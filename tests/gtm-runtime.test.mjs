@@ -5,6 +5,8 @@ import {createRuntimeEngine} from '../server/live-runtime.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
 import * as simulation from '../server/engine.mjs';
 import {brief,pmfOutput,mockGtmClient} from './fixtures/gtm.mjs';
+import {strategy} from './fixtures/gtm.mjs';
+import {createAiLogStore} from '../server/ai-log-store.mjs';
 const origin='https://businessengine.test';
 function fixture({fail,env:overrides={},liveGtm,detailed=false,count=1}={}){
   const db=openSqliteDatabase(':memory:'),calls=[];let timestamp=Date.UTC(2026,11,9,12,0);
@@ -81,4 +83,21 @@ test('switching to simulation retains paused GTM history and cannot substitute s
   let response=await api.fetch(new Request(origin+'/api/workspace'),'owner'),project=(await response.json()).businesses[0];assert.equal(project.phases[1].live,true);assert.equal(project.phases[1].provider,'openai');assert.equal(project.phases[1].stats.plansCompleted,1);
   await api.fetch(new Request(origin+'/api/businesses/gtm-project/stages/2/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'}),'owner');simulationTime+=1000;await api.processDue();
   response=await api.fetch(new Request(origin+'/api/workspace'),'owner');project=(await response.json()).businesses[0];assert.equal(project.phases[1].status,'paused');assert.equal(project.results[2],undefined);assert.match(project.phases[1].error,/Go-To-Market/);
+});
+
+test('a legacy paused GTM run recovers the matching logged response as a correction draft without repeating source research',async t=>{
+ let unavailable=true;const f=fixture({fail:options=>unavailable&&options.kind==='gtm_strategy'});t.after(()=>f.close());await f.create();await f.start();await f.api.processDue();
+ const run=await f.db.prepare('SELECT * FROM pmf_runs WHERE stage=2').first(),config=JSON.parse(run.config_json),draft=strategy();draft.channels=draft.channels.filter(c=>c.channel!=='social');draft.channels.push({...draft.channels[0],channel:'events'});
+ const logs=createAiLogStore({db:f.db});
+ const response=data=>({status:'completed',model:'test-model',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:JSON.stringify(data)}]}]});
+ await logs.record({ownerId:'owner',businessId:'gtm-project',runId:run.id,taskKey:'gtm:strategy:1',provider:'openai',model:config.planning,event:'response_received',httpStatus:200,payload:response(draft)});
+ await logs.record({ownerId:'owner',businessId:'gtm-project',runId:run.id,taskKey:'gtm:strategy:1',provider:'openai',model:'different-model',event:'response_received',httpStatus:200,payload:response({...draft,positioning:'Wrong model response must never become the correction input.'})});
+ unavailable=false;await f.start();await f.api.processDue();const project=await f.project();assert.equal(project.phases[1].status,'complete');assert.equal(f.calls.filter(c=>c.kind==='gtm_research').length,1);const corrected=f.calls.filter(c=>c.kind==='gtm_strategy').at(-1).input;assert.deepEqual(corrected.revisionDraft,draft);assert.deepEqual(corrected.validationIssues.find(issue=>issue.reason==='gtm_channels').missingChannels,['social']);assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM pmf_runs WHERE stage=2').first()).n,1);
+});
+
+test('GTM can inherit proposal-specific PMF references only from its published detailed dossier',async t=>{
+ const f=fixture({detailed:true});t.after(()=>f.close());await f.create();
+ const row=await f.db.prepare('SELECT ideas_json FROM stage_outputs WHERE stage=1').first(),ideas=JSON.parse(row.ideas_json);ideas[0].plan.sourceIds.push('P001S01');await f.db.prepare('UPDATE stage_outputs SET ideas_json=? WHERE stage=1').bind(JSON.stringify(ideas)).run();
+ const doc=await f.db.prepare('SELECT run_id,document_json FROM plan_dossiers WHERE idea_id=1').first(),document=JSON.parse(doc.document_json);document.sources=[{id:'P001S01',url:'https://example.org/proposal-evidence',title:'Proposal-specific evidence'}];await f.db.prepare('UPDATE plan_dossiers SET document_json=? WHERE run_id=? AND idea_id=1').bind(JSON.stringify(document),doc.run_id).run();
+ await f.start();await f.api.processDue();const sent=f.calls.find(c=>c.kind==='gtm_strategy').input.research.sources;assert.ok(sent.some(source=>source.id==='P001S01'&&source.originStage===1));assert.equal((await f.project()).phases[1].status,'complete');
 });

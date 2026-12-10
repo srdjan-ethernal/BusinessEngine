@@ -4,7 +4,7 @@ const names={openai:'OpenAI',gemini:'Gemini',munito:'Munito',simulation:'The mod
 const areas=['Demand and market size','Customers and unmet problems','Competitors and alternatives','Pricing and unit costs','Technology and implementation','Regulation and compliance','Funding and capital requirements','Acquisition and go-to-market'];
 const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network','communication_log']);
 const chapterIds=new Set('executive_summary founder_fit customer_problem customer_segments market_sizing market_dynamics customer_validation competitors positioning offer business_model unit_economics technology operations go_to_market implementation team budget forecast risks scenarios due_diligence'.split(' '));
-const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema','chapter_length']);
+const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema','chapter_length','gtm_sources','gtm_channels','gtm_customers','gtm_catalogue','gtm_budget']);
 function taskLabel(key){
   let gtm=/^gtm:(research|strategy):([1-9]\d{0,2})$/.exec(key||'');
   if(gtm&&Number(gtm[2])<=100)return `GTM ${gtm[1]==='research'?'market research':'strategy'} for proposal ${Number(gtm[2])}`;
@@ -42,6 +42,11 @@ export function publicResearchError(error,{provider='openai',configurationMessag
   if(error?.reason==='invalid_citation')return `${name} cited a source outside the retrieved evidence. The unfinished response was rejected; saved research is preserved.`;
   if(error?.reason==='invalid_json'||error?.code==='invalid_response')return `${name} returned incomplete or invalid JSON. The unfinished response was not saved. Resume to retry this task.`;
   if(error?.reason==='chapter_length')return `${name} previously rejected a chapter for its length. That restriction has been removed. Resume continues from saved work.`;
+  if(error?.reason==='gtm_sources')return 'The GTM draft cites an identifier outside this proposal’s verified PMF/GTM evidence. Saved research is preserved; resume corrects the draft.';
+  if(error?.reason==='gtm_channels')return 'The GTM draft is missing a required website, email or social channel. The draft is saved; resume requests the missing channels.';
+  if(error?.reason==='gtm_customers')return 'The GTM draft estimates more reachable customers than its target market. The draft is saved for correction.';
+  if(error?.reason==='gtm_catalogue')return 'The GTM draft has duplicate product SKUs. The draft is saved for correction.';
+  if(error?.reason==='gtm_budget')return 'The GTM draft exceeds the saved project capital. The draft is saved for correction; the budget constraint remains in force.';
   if(error?.code==='validation')return `${name} returned an answer that did not meet the required format or evidence checks. The unfinished response was not saved. Resume to retry this task.`;
   if(error?.code==='missing_sources')return `${name} returned insufficient usable source evidence. Resume to retry the unfinished research.`;
   if(error?.code==='incomplete')return `${name} did not finish its response. Resume to retry the unfinished task.`;

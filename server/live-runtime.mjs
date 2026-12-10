@@ -14,6 +14,7 @@ import {DOSSIER_VERSION,DOSSIER_PAGE_COUNT} from './dossier-spec.mjs';
 import {createDossierStore} from './dossier-store.mjs';
 import {publicResearchError,researchFailure} from './research-errors.mjs';
 import {createAiLogStore} from './ai-log-store.mjs';
+import {loggedGtmDraft} from './gtm-recovery.mjs';
 
 const abort = () => new DOMException('The research run was paused, replaced, or claimed by another worker.', 'AbortError');
 const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) && Number(value)>=min && Number(value)<=max ? Number(value) : fallback;
@@ -195,6 +196,17 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
         },
         async saveMarketingAsset({ideaId,content,catalogue}){await check();return marketingStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,ideaId,content,catalogue});},
         async loadDossier(ideaId){await check();return dossierStore.load({runId:run.id,ownerId,businessId,ideaId});},
+        async loadPmfSources(ideaId){
+          await check();if(stage!==2)return [];
+          const row=await one("SELECT d.document_json FROM plan_dossiers d JOIN pmf_runs r ON r.id=d.run_id AND r.owner_id=d.owner_id AND r.business_id=d.business_id AND r.stage=1 AND r.status='complete' JOIN stage_metadata m ON m.owner_id=d.owner_id AND m.business_id=d.business_id AND m.stage=1 AND json_extract(m.metadata_json,'$.dossierRunId')=d.run_id WHERE d.owner_id=? AND d.business_id=? AND d.idea_id=?",ownerId,businessId,ideaId);
+          await check();return row?JSON.parse(row.document_json).sources||[]:[];
+        },
+        async loadGtmDraft(key,model){
+          await check();if(stage!==2||!/^gtm:strategy:[1-9]\d{0,2}$/.test(key))return null;
+          const rows=await all("SELECT id,payload_json,created_at FROM ai_communication_logs WHERE owner_id=? AND business_id=? AND run_id=? AND task_key=? AND provider=? AND model=? AND event='response_received' AND http_status=200 AND payload_truncated=0 ORDER BY sequence DESC LIMIT 4",ownerId,businessId,run.id,key,provider,model);
+          for(const row of rows){const draft=loggedGtmDraft(JSON.parse(row.payload_json),{provider,model,createdAt:row.created_at,logId:row.id});if(draft){await check();return draft;}}
+          return null;
+        },
         async saveDossier(dossier,pdf){await check();return dossierStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,dossier,pdf});},
         async load(key){await check();const saved=await one('SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key=?',run.id,key);return saved?JSON.parse(saved.value_json):null;},
         async save(key,value){

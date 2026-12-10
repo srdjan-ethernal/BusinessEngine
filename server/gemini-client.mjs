@@ -128,6 +128,7 @@ export function createGeminiClient({apiKey,model=DEFAULT_GEMINI_MODEL,fetchImpl=
       if(!response.ok){
         await captureErrorResponse(response,events);
         if(response.status===429)fail('The Gemini quota or rate limit was reached. Completed work is saved; resume later.','rate_limit',429);
+        if(response.status===503)fail('The Gemini model is temporarily busy. Completed work is saved; resume later.','capacity',503);
         if(response.status===404||response.status===400)fail('The configured Gemini model or output settings are unavailable. Check server settings.','model_configuration',response.status);
         fail(response.status===401||response.status===403?'The Gemini API key was rejected or lacks access. Update it on the server.':'The Gemini service could not complete this request.','http',response.status);
       }

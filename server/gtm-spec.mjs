@@ -1,4 +1,5 @@
-import {OpenAIRequestError,validateSchema} from './openai-client.mjs';
+import {OpenAIRequestError,safeSourceUrl} from './openai-client.mjs';
+import {schemaIssues} from './schema-issues.mjs';
 const text=(minLength=10,maxLength=1800)=>({type:'string',minLength,maxLength});
 const number=(minimum=0,maximum=1e9)=>({type:'number',minimum,maximum});
 const list=(items,minItems=1,maxItems=8)=>({type:'array',items,minItems,maxItems});
@@ -18,14 +19,35 @@ export const gtmSchema=object({
   risks:list(object({risk:text(15),mitigation:text(25)}),3,8),
   dataGaps:list(text()),sourceIds:list(text(2,20),2,18)
 });
-export function validateGtm(data,sources,capital){
-  validateSchema(data,gtmSchema);
-  const fail=message=>{throw new OpenAIRequestError(message,'validation');};
+export function inheritedPmfSources(record,idea,dossierSources=[]){
+  if(!['openai','gemini','munito'].includes(record.results?.[1]?.provider))return [];
+  const referenced=new Set(idea.plan?.sourceIds||[]),byId=new Map();
+  for(const source of [...(record.results?.[1]?.research?.sources||[]),...dossierSources]){
+    const url=safeSourceUrl(source?.url);if(!referenced.has(source?.id)||! /^(?:S\d{3}|P\d{3}S\d{2})$/.test(source.id)||!url||byId.has(source.id))continue;
+    if(source.id.startsWith('P')&&!source.id.startsWith('P'+String(idea.id??idea.plan?.id).padStart(3,'0')+'S'))continue;
+    byId.set(source.id,{id:source.id,url,title:('PMF evidence · '+String(source.title||url)).slice(0,300),originStage:1,...(source.retrievedAt?{retrievedAt:source.retrievedAt}:{})});
+  }
+  return [...byId.values()];
+}
+export function gtmSchemaFor(sources){
+  const schema=structuredClone(gtmSchema),ids=[...new Set(sources.map(source=>source.id))];
+  for(const list of [schema.properties.sourceIds,schema.properties.customerBase.properties.sourceIds,schema.properties.competition.items.properties.sourceIds])list.items={...list.items,enum:ids};
+  return schema;
+}
+export function gtmValidationIssues(data,sources,capital){
+  const structural=schemaIssues(data,gtmSchema);if(structural.length)return structural.map(issue=>({...issue,reason:'invalid_schema'}));
+  const issues=[];
   const ids=new Set(sources.map(source=>source.id));
-  for(const references of [data.sourceIds,data.customerBase.sourceIds,...data.competition.map(item=>item.sourceIds)])if(references.some(id=>!ids.has(id)))fail('The GTM strategy cites evidence that was not retrieved for this plan.');
-  if(data.customerBase.reachableAccounts>data.customerBase.estimatedAccounts)fail('Reachable customers exceed the estimated target market.');
-  if(new Set(data.catalogue.map(item=>item.sku.toLowerCase())).size!==data.catalogue.length)fail('Product catalogue SKUs must be unique.');
-  if(!['website','email','social'].every(channel=>data.channels.some(item=>item.channel===channel)))fail('The GTM strategy must include website, email and social channels.');
-  for(const items of [data.channels,data.roadmap])if(items.reduce((sum,item)=>sum+item.budgetEur,0)>capital)fail('The GTM acquisition budget exceeds the project capital.');
+  for(const [path,references] of [['$.sourceIds',data.sourceIds],['$.customerBase.sourceIds',data.customerBase.sourceIds],...data.competition.map((item,index)=>['$.competition['+index+'].sourceIds',item.sourceIds])])if(references.some(id=>!ids.has(id)))issues.push({path,reason:'gtm_sources',message:'The GTM strategy cites evidence that was not retrieved for this plan.'});
+  if(data.customerBase.reachableAccounts>data.customerBase.estimatedAccounts)issues.push({path:'$.customerBase',reason:'gtm_customers',message:'Reachable customers exceed the estimated target market.'});
+  if(new Set(data.catalogue.map(item=>item.sku.toLowerCase())).size!==data.catalogue.length)issues.push({path:'$.catalogue',reason:'gtm_catalogue',message:'Product catalogue SKUs must be unique.'});
+  const missingChannels=['website','email','social'].filter(channel=>!data.channels.some(item=>item.channel===channel));
+  if(missingChannels.length)issues.push({path:'$.channels',reason:'gtm_channels',message:'The GTM strategy must include website, email and social channels.',missingChannels});
+  for(const [path,items] of [['$.channels',data.channels],['$.roadmap',data.roadmap]])if(items.reduce((sum,item)=>sum+item.budgetEur,0)>capital)issues.push({path,reason:'gtm_budget',message:'The GTM acquisition budget exceeds the project capital.'});
+  return issues;
+}
+export function validateGtm(data,sources,capital){
+  const issues=gtmValidationIssues(data,sources,capital);
+  if(issues.length){const error=new OpenAIRequestError(issues[0].message,'validation');error.reason=issues[0].reason;error.validationIssues=issues;throw error;}
   return data;
 }

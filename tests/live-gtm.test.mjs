@@ -4,6 +4,7 @@ import {createLiveGtm,gtmWorkTotal} from '../server/live-gtm.mjs';
 import {agentDefinitions} from '../server/engine.mjs';
 import {brief,pmfOutput,mockGtmClient} from './fixtures/gtm.mjs';
 import {researchFailure} from '../server/research-errors.mjs';
+import {strategy} from './fixtures/gtm.mjs';
 
 function fixture({count=1,provider='openai',fail,mutate}={}){
   const calls=[],checkpoints=new Map(),events=[],reports=[];
@@ -53,4 +54,27 @@ test('GTM failure diagnostics retain task identity and increase truncated respon
   try{await f.run();assert.fail('Expected truncation');}catch(error){f.context.previousFailure=researchFailure(error,{provider:'openai',occurredAt:1});}
   assert.equal(f.context.previousFailure.taskKey,'gtm:strategy:1');assert.equal(f.context.previousFailure.taskLabel,'GTM strategy for proposal 1');assert.ok(!JSON.stringify(f.context.previousFailure).includes('private response'));
   await f.run();assert.equal(f.calls.filter(call=>call.kind==='gtm_strategy').at(-1).options.maxOutputTokens,30000);assert.equal(f.calls.filter(call=>call.kind==='gtm_research').length,1);
+});
+
+test('GTM carries verified PMF citations for the same proposal and constrains every output citation list',async()=>{
+ const f=fixture({mutate:(data,options)=>{if(options.kind==='gtm_strategy'){data.sourceIds.push('S001');data.customerBase.sourceIds=['S001'];}}});
+ f.record.results[1].research.sources=[{id:'S001',url:'https://example.org/pmf-research',title:'Saved PMF evidence'},{id:'S999',url:'https://example.org/unrelated',title:'Unrelated evidence'}];
+ const result=await f.run(),saved=result.ideas[0].gtm;assert.ok(saved.sourceIds.includes('S001'));assert.equal(saved.research.sources.find(s=>s.id==='S001').originStage,1);assert.ok(!saved.research.sources.some(s=>s.id==='S999'));
+ const call=f.calls.find(c=>c.kind==='gtm_strategy');for(const schema of [call.options.schema.properties.sourceIds,call.options.schema.properties.customerBase.properties.sourceIds,call.options.schema.properties.competition.items.properties.sourceIds]){assert.ok(schema.items.enum.includes('S001'));assert.ok(!schema.items.enum.includes('S999'));}assert.deepEqual(call.input.requiredChannels,['website','email','social']);assert.equal(call.input.minimumRisks,3);
+});
+
+test('GTM saves a rejected draft and resumes with the missing-channel diagnostic instead of repeating a blind prompt',async()=>{
+ let first=true;const f=fixture({mutate:(data,options)=>{if(options.kind==='gtm_strategy'&&first){first=false;data.channels=data.channels.filter(item=>item.channel!=='social');data.channels.push({...data.channels[0],channel:'events'});}}});
+ await assert.rejects(f.run(),error=>error.reason==='gtm_channels');assert.ok(f.checkpoints.has('gtm:strategy:1:draft'));assert.ok(!f.checkpoints.has('gtm:strategy:1'));
+ const output=await f.run();assert.equal(output.ideas.length,1);assert.equal(f.calls.filter(c=>c.kind==='gtm_research').length,1);const correction=f.calls.filter(c=>c.kind==='gtm_strategy')[1].input;assert.ok(correction.revisionDraft);assert.deepEqual(correction.validationIssues.find(issue=>issue.reason==='gtm_channels').missingChannels,['social']);assert.match(correction.correctionDirective,/complete strategy JSON/);
+ assert.ok(f.events.some(e=>e.event==='response_draft_saved'));assert.ok(f.events.some(e=>e.event==='response_correction_prepared'));
+});
+
+test('a now-valid saved GTM draft is fully revalidated and accepted without another strategy request',async()=>{
+ const f=fixture();f.record.results[1].research.sources=[{id:'S001',url:'https://example.org/pmf',title:'Verified PMF source'}];const data=strategy();data.sourceIds.push('S001');f.checkpoints.set('gtm:strategy:1:draft',{version:1,provider:'openai',model:'test-model',generatedAt:'2026-12-09T11:00:00Z',data,usage:{}});
+ const output=await f.run();assert.ok(output.ideas[0].gtm.sourceIds.includes('S001'));assert.equal(f.calls.filter(c=>c.kind==='gtm_strategy').length,0);assert.ok(f.events.some(e=>e.event==='response_draft_revalidated'));assert.ok(f.checkpoints.has('gtm:strategy:1'));
+});
+
+test('an invalid risk count in a saved draft remains rejected and is sent back with exact count requirements',async()=>{
+ const f=fixture(),data=strategy();data.risks=data.risks.slice(0,2);f.checkpoints.set('gtm:strategy:1:draft',{version:1,provider:'openai',model:'test-model',generatedAt:'2026-12-09T11:00:00Z',data});await f.run();const correction=f.calls.find(c=>c.kind==='gtm_strategy').input;const issue=correction.validationIssues.find(issue=>issue.path==='$.risks');assert.equal(issue.actualItems,2);assert.equal(issue.requirements.minItems,3);assert.equal(f.calls.filter(c=>c.kind==='gtm_research').length,1);
 });

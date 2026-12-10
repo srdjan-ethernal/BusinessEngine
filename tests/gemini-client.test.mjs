@@ -256,3 +256,9 @@ test('budget and usage callback errors propagate, and stalled generation times o
   await assert.rejects(client.request({...args,beforeRequest:()=>{throw budget;}}),error=>error===budget);assert.equal(calls,0);const accounting=new Error('durable usage accounting');await assert.rejects(client.request({...args,onUsage:()=>{throw accounting;}}),error=>error===accounting);assert.equal(calls,1);
   const stalled=createGeminiClient({apiKey:secret,timeoutMs:10,fetchImpl:async(url,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))});await assert.rejects(stalled.request(args),error=>error.code==='timeout');
 });
+
+
+test('Gemini 503 is diagnosed as temporary capacity and never retried inside one request',async()=>{
+ let calls=0;const client=createGeminiClient({apiKey:secret,fetchImpl:async()=>{calls++;return new Response(JSON.stringify({error:{code:503,status:'UNAVAILABLE',message:'High demand with private provider details'}}),{status:503});}});
+ await assert.rejects(client.request(args),error=>error.code==='capacity'&&error.status===503&&!error.message.includes('private provider details'));assert.equal(calls,1);
+});
