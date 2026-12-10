@@ -129,3 +129,10 @@ Registration requires explicit review of the selected name, exact USD registrati
 Registration and hosting are separate. The purchase flow does not configure DNS, custom-domain routing or TLS. After registration, configure registrar URL forwarding to the published `/sites/.../` URL, or deploy the downloadable HTML on hosting that supports the new domain. Existing canonical-host restrictions remain enforced. Domains are owned and renewed through the user's registrar account; deleting a BusinessEngine project does not cancel a domain registration.
 
 API contract: [Porkbun v3 documentation](https://porkbun.com/api/json/v3/documentation). Network and financial paths are covered with deterministic provider mocks; development checks do not register or buy real domains.
+
+
+### Recovering rejected detailed document chapters
+
+Detailed PMF reports retain their 24-page format and 300–430 body-word requirement per chapter. When a batch is rejected for chapter content, citations, formatting or confirmed output truncation, resume switches that part to one chapter per request. Valid chapters from the rejected batch are saved separately; failed drafts cannot satisfy accepted checkpoints or publish a PDF. Already-paused document validation failures from older deployments enter this recovery path on their next resume without restarting research or changing project parameters.
+
+Each accepted recovery chapter is saved before the next request, so a later interruption or request-budget failure reuses it. The four published document-part checkpoints, document version, request/token limits and agent-review requirements are unchanged. The UI shows the number of validated chapters in addition to complete PDFs. Chapter-length failures record the chapter ID, actual body-word count and required range; provider `response_validated` events explicitly identify response-schema validation, which does not establish that the business-document checks passed. Existing 20-minute automatic resume and the manual button use the same saved recovery state.

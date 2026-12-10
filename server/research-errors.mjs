@@ -3,7 +3,8 @@
 const names={openai:'OpenAI',gemini:'Gemini',munito:'Munito',simulation:'The model provider'};
 const areas=['Demand and market size','Customers and unmet problems','Competitors and alternatives','Pricing and unit costs','Technology and implementation','Regulation and compliance','Funding and capital requirements','Acquisition and go-to-market'];
 const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network','communication_log']);
-const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema']);
+const chapterIds=new Set('executive_summary founder_fit customer_problem customer_segments market_sizing market_dynamics customer_validation competitors positioning offer business_model unit_economics technology operations go_to_market implementation team budget forecast risks scenarios due_diligence'.split(' '));
+const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema','chapter_length']);
 function taskLabel(key){
   let gtm=/^gtm:(research|strategy):([1-9]\d{0,2})$/.exec(key||'');
   if(gtm&&Number(gtm[2])<=100)return `GTM ${gtm[1]==='research'?'market research':'strategy'} for proposal ${Number(gtm[2])}`;
@@ -15,6 +16,7 @@ function taskLabel(key){
   let match=/^research:([0-7])$/.exec(key||'');if(match)return `Research area ${Number(match[1])+1}/8: ${areas[Number(match[1])]}`;
   match=/^plans:(\d{1,2})$/.exec(key||'');if(match&&Number(match[1])<20)return `Writing plans ${Number(match[1])*5+1}–${Number(match[1])*5+5}`;
   match=/^plan-research:(\d{1,3})$/.exec(key||'');if(match&&Number(match[1])>=1&&Number(match[1])<=100)return `Market research for proposal ${Number(match[1])}`;
+  const chapter=/^dossier:([1-9]\d{0,2}):([0-3]):chapter:([a-z_]+)$/.exec(key||'');if(chapter&&Number(chapter[1])<=100&&chapterIds.has(chapter[3]))return `Proposal ${Number(chapter[1])}, chapter: ${chapter[3].replaceAll('_',' ')}`;
   match=/^dossier:(\d{1,3}):([0-3])$/.exec(key||'');if(match&&Number(match[1])>=1&&Number(match[1])<=100)return `Proposal ${Number(match[1])}, document part ${Number(match[2])+1}/4`;
   match=/^evaluation:[a-z][a-z0-9_-]{0,63}:([0-9])$/.exec(key||'');if(match)return `Agent assessments for proposals ${Number(match[1])*10+1}–${Number(match[1])*10+10}`;
   return null;
@@ -38,6 +40,7 @@ export function publicResearchError(error,{provider='openai',configurationMessag
   if(error?.reason==='output_limit')return `${name} reached the response length limit before finishing. Resume retries this task with a larger, bounded response allowance; completed tasks stay saved.`;
   if(error?.reason==='invalid_citation')return `${name} cited a source outside the retrieved evidence. The unfinished response was rejected; saved research is preserved.`;
   if(error?.reason==='invalid_json'||error?.code==='invalid_response')return `${name} returned incomplete or invalid JSON. The unfinished response was not saved. Resume to retry this task.`;
+  if(error?.reason==='chapter_length')return `${name} wrote a chapter outside the required 300–430 words. Accepted chapters stay saved. Resume rewrites only unfinished chapters.`;
   if(error?.code==='validation')return `${name} returned an answer that did not meet the required format or evidence checks. The unfinished response was not saved. Resume to retry this task.`;
   if(error?.code==='missing_sources')return `${name} returned insufficient usable source evidence. Resume to retry the unfinished research.`;
   if(error?.code==='incomplete')return `${name} did not finish its response. Resume to retry the unfinished task.`;

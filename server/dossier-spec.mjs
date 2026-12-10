@@ -31,7 +31,7 @@ const str=(minLength,maxLength)=>({type:'string',minLength,maxLength});
 const arr=(items,minItems,maxItems)=>({type:'array',items,minItems,maxItems});
 const obj=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 export const dossierPartSchema=sections=>obj({sections:arr(obj({id:{type:'string',enum:sections.map(section=>section.id)},body:str(1200,6000),sourceIds:arr(str(2,20),1,4),table:obj({columns:arr(str(1,45),0,3),rows:arr(arr(str(1,80),2,3),0,4)})}),sections.length,sections.length)});
-const fail=message=>{throw new OpenAIRequestError(message,'validation');};
+const fail=(message,reason='invalid_schema',validationDetails)=>{throw Object.assign(new OpenAIRequestError(message,'validation'),{reason,...(validationDetails?{validationDetails}:{})});};
 export const wordCount=text=>String(text).trim().split(/\s+/u).filter(Boolean).length;
 export function validateDossierPart(data,sections,registry){
   validateSchema(data,dossierPartSchema(sections));
@@ -39,8 +39,8 @@ export function validateDossierPart(data,sections,registry){
   if(ids.size!==sections.length||sections.some(section=>!ids.has(section.id)))fail('A detailed analysis is missing a required chapter.');
   for(const section of data.sections){
     const words=wordCount(section.body);
-    if(words<300||words>430)fail('Each detailed analysis chapter must contain 300–430 substantive words. Resume to rewrite this part.');
-    if(new Set(section.sourceIds).size!==section.sourceIds.length||section.sourceIds.some(id=>!registry.has(id)))fail('A detailed analysis cites a source not retrieved in this run.');
+    if(words<300||words>430)fail('Chapter '+section.id+' has '+words+' words; expected 300–430 substantive words.','chapter_length',{chapterId:section.id,wordCount:words,minWords:300,maxWords:430});
+    if(new Set(section.sourceIds).size!==section.sourceIds.length||section.sourceIds.some(id=>!registry.has(id)))fail('A detailed analysis cites a source not retrieved in this run.','invalid_citation');
     const {columns,rows}=section.table;
     if((columns.length===0)!==(rows.length===0)||columns.length===1||rows.some(row=>row.length!==columns.length))fail('A detailed analysis table has inconsistent columns.');
     if(['budget','forecast','risks','scenarios'].includes(section.id)&&!rows.length)fail('The detailed financial and risk chapters require substantive tables.');

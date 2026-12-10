@@ -93,8 +93,8 @@ test('older completed plans and simulated plans do not claim to contain detailed
 });
 
 test('new progress includes targeted research and saved PDFs while old paused work keeps its original task view',()=>{
-  const app=fixture();app.run('state.phases[0]={status:"running",live:true,provider:"openai",documentVersion:1,progress:35,message:"writing_analyses",stats:{researchCompleted:8,plansCompleted:100,planResearchCompleted:41,planResearchTotal:100,reportsCompleted:40,reportsTotal:100,evaluationsCompleted:0,evaluationsTotal:2200}}');
-  const html=app.run('phaseView()');assert.match(html,/Proposal-specific market research/);assert.match(html,/41 \/ 100/);assert.match(html,/Detailed analyses and saved PDFs/);assert.match(html,/40 \/ 100/);assert.match(html,/35%/);assert.match(html,/hours or longer/);
+  const app=fixture();app.run('state.phases[0]={status:"running",live:true,provider:"openai",documentVersion:1,progress:35,message:"writing_analyses",stats:{researchCompleted:8,plansCompleted:100,planResearchCompleted:41,planResearchTotal:100,chaptersCompleted:885,chaptersTotal:2200,reportsCompleted:40,reportsTotal:100,evaluationsCompleted:0,evaluationsTotal:2200}}');
+  const html=app.run('phaseView()');assert.match(html,/Proposal-specific market research/);assert.match(html,/41 \/ 100/);assert.match(html,/Detailed analyses and saved PDFs/);assert.match(html,/Detailed chapters validated and saved/);assert.match(html,/885 \/ 2200/);assert.match(html,/40 \/ 100/);assert.match(html,/35%/);assert.match(html,/hours or longer/);
   assert.match(app.run('liveLog(0)'),/40 \/ 100 PDF analyses/);
   app.run('state.phases[0]={status:"paused",live:true,provider:"openai",documentVersion:0,progress:40,workTotal:249,stats:{researchCompleted:8,plansCompleted:100,evaluationsCompleted:1000,reportsCompleted:0,reportsTotal:0,planResearchCompleted:0,planResearchTotal:0,documentVersion:0}}');
   const old=app.run('phaseView()');assert.doesNotMatch(app.run('taskMarkup(0)'),/Detailed analyses|Proposal-specific/);assert.match(old,/original compact-plan format/);assert.match(old,/Start a new real PMF run/);

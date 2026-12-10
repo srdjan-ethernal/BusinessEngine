@@ -20,7 +20,7 @@ export function createCommunicationEvents(onEvent,metadata){
     },
     async received(response,payload,details={}){httpStatus=response.status;await emit('response_received',{payload,details:{contentType:response.headers?.get('content-type')||null,...details}});},
     usage:usage=>emit('usage_recorded',{inputTokens:usage.usageKnown?usage.inputTokens:null,outputTokens:usage.usageKnown?usage.outputTokens:null,totalTokens:usage.usageKnown?usage.totalTokens:null,details:{usageKnown:usage.usageKnown===true,responseId:usage.responseId||null,actualModel:usage.model||null,webSearchCalls:usage.webSearchCalls||0,searchCredits:usage.searchCredits||0}}),
-    validated:details=>emit('response_validated',{details}),
+    validated:details=>emit('response_validated',{details:{...details,validationScope:'provider_response_schema'}}),
     async failed(error,details={}){
       const known=['OpenAIRequestError','GeminiRequestError','MunitoRequestError','TavilyRequestError'].includes(error?.name);
       await emit('request_failed',{details:{errorCode:typeof error?.code==='string'&&/^[a-z_]{1,40}$/.test(error.code)?error.code:error?.name==='AbortError'?'aborted':'unknown',errorReason:typeof error?.reason==='string'&&/^[a-z_]{1,40}$/.test(error.reason)?error.reason:null,errorMessage:known?error.message.slice(0,1000):'The request could not be completed.',...details}});
