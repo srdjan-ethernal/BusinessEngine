@@ -80,3 +80,9 @@ test('an unsupported saved document version stops before another model or report
   const f=fixture(async(_,ctx)=>{await paidCheckpoint(ctx);throw new Error('Interrupted before upgrade');});t.after(()=>f.close());await f.create();await f.start();await f.api.processDue();const run=await f.db.prepare('SELECT * FROM pmf_runs').first(),snapshot=JSON.parse(run.config_json);snapshot.documentVersion=2;await f.db.prepare('UPDATE pmf_runs SET config_json=? WHERE id=?').bind(JSON.stringify(snapshot),run.id).run();
   await f.start();assert.equal((await f.api.processDue()).completed,0);assert.equal(f.calls,1);const project=await f.project();assert.equal(project.phases[0].status,'paused');assert.match(project.phases[0].error,/restart/i);assert.equal((await f.db.prepare('SELECT requests FROM pmf_runs').first()).requests,1);assert.equal((await f.db.prepare('SELECT COUNT(*) AS count FROM plan_dossiers').first()).count,0);assert.equal((await f.db.prepare('SELECT COUNT(*) AS count FROM stage_outputs').first()).count,0);
 });
+
+test('published reports retain their actual page counts outside the former 20-30 page range',async t=>{
+ for(const pageCount of [12,35]){
+  const f=fixture(async(_,ctx)=>{for(let id=1;id<=100;id++)await ctx.saveDossier({...dossier(id),pageCount},pdf);return output();});t.after(()=>f.close());await f.create();await f.start();assert.equal((await f.api.processDue()).completed,1);assert.equal((await f.project()).phases[0].status,'complete');assert.equal((await f.db.prepare('SELECT MIN(page_count) AS n FROM plan_dossiers').first()).n,pageCount);
+ }
+});

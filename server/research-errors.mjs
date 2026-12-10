@@ -40,7 +40,7 @@ export function publicResearchError(error,{provider='openai',configurationMessag
   if(error?.reason==='output_limit')return `${name} reached the response length limit before finishing. Resume retries this task with a larger, bounded response allowance; completed tasks stay saved.`;
   if(error?.reason==='invalid_citation')return `${name} cited a source outside the retrieved evidence. The unfinished response was rejected; saved research is preserved.`;
   if(error?.reason==='invalid_json'||error?.code==='invalid_response')return `${name} returned incomplete or invalid JSON. The unfinished response was not saved. Resume to retry this task.`;
-  if(error?.reason==='chapter_length')return `${name} wrote a chapter outside the required 300–430 words. Accepted chapters stay saved. Resume rewrites only unfinished chapters.`;
+  if(error?.reason==='chapter_length')return `${name} previously rejected a chapter for its length. That restriction has been removed. Resume continues from saved work.`;
   if(error?.code==='validation')return `${name} returned an answer that did not meet the required format or evidence checks. The unfinished response was not saved. Resume to retry this task.`;
   if(error?.code==='missing_sources')return `${name} returned insufficient usable source evidence. Resume to retry the unfinished research.`;
   if(error?.code==='incomplete')return `${name} did not finish its response. Resume to retry the unfinished task.`;

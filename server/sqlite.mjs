@@ -19,6 +19,8 @@ export function openSqliteDatabase(filename = ':memory:') {
       connection.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
       const {sql} = connection.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='plan_dossiers'").get();
       if (!sql.includes("'munito'")) connection.exec(readFileSync(new URL('./migrate-munito.sql', import.meta.url), 'utf8'));
+      const dossierSql=connection.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='plan_dossiers'").get().sql;
+      if(/page_count\s+BETWEEN\s+20\s+AND\s+30/i.test(dossierSql))connection.exec(readFileSync(new URL('./migrate-flexible-dossiers.sql',import.meta.url),'utf8'));
       connection.exec('COMMIT');
     } catch (error) {
       connection.exec('ROLLBACK');

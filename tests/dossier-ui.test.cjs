@@ -110,3 +110,7 @@ test('agent evaluation views resolve targeted citations from their saved respons
   assert.match(html,/href="https:\/\/proposal.example\/competitor-evidence"/);assert.match(html,/Proposal-specific competitor evidence &lt;img&gt;/);assert.doesNotMatch(html,/<img/);
   assert.equal(app.calls.length,1);assert.equal(app.calls[0].method,'GET');
 });
+
+test('saved PDFs with content-driven page counts remain available in the browser',()=>{
+ const app=fixture();app.run('state.results[1].ideas[0].report.pageCount=37');app.run('showIdea(1,1)');assert.match(app.run('window.dialog'),/37 pages · saved PDF/);assert.match(app.run('window.dialog'),/Download PDF/);assert.match(app.run('resultsTable(1)'),/37-page PDF saved/);
+});

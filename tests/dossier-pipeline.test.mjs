@@ -113,9 +113,8 @@ test('pause and resume reuse saved detailed chapters, proposal research and PDFs
   assert.equal(f.calls.length,paidCount);assert.equal(f.renders.length,100,'Saved PDFs must not be rerendered on a fully cached run');
 });
 
-test('short chapters, missing sections and fabricated citations cannot produce a PDF or assessments',async()=>{
+test('missing sections and fabricated citations cannot produce a PDF or assessments',async()=>{
   const mutations=[
-    result=>{result.data.sections[0].body='A short unsupported paragraph.';},
     result=>{result.data.sections.pop();},
     result=>{result.data.sections[0].sourceIds=['S999'];}
   ];
@@ -129,7 +128,7 @@ test('short chapters, missing sections and fabricated citations cannot produce a
 test('a missing plan-specific evidence source or an invalid PDF page count fails before publication',async()=>{
   const evidence=fixture({fault:({options,result})=>{if(options.kind==='plan_research'){result.sources=result.sources.slice(0,1);result.data.findings.forEach(finding=>finding.sourceUrls=[result.sources[0].url]);}}});
   await assert.rejects(evidence.engine.run(record,evidence.context),/two retrieved plan-specific sources/);assert.equal(evidence.reports.size,0);assert.equal(evidence.calls.filter(call=>call.kind==='dossier_chapters').length,0);
-  const pdf=fixture({renderPageCount:19});await assert.rejects(pdf.engine.run(record,pdf.context),/20–30 pages/);assert.equal(pdf.reports.size,0);assert.equal(pdf.calls.filter(call=>call.kind==='agent_review').length,0);
+  const pdf=fixture({renderPageCount:0});await assert.rejects(pdf.engine.run(record,pdf.context),/at least one page/);assert.equal(pdf.reports.size,0);assert.equal(pdf.calls.filter(call=>call.kind==='agent_review').length,0);
 });
 
 test('public proposal search terms exclude copied founder names, notes, URLs and amounts',()=>{
@@ -153,24 +152,24 @@ async function untilFirstReport(f,extra={}){
  const controller=new AbortController();
  await assert.rejects(f.engine.run(record,{...f.context,...extra,signal:controller.signal,report:async value=>{f.progress.push(value);if(value.reportsCompleted===1)controller.abort();}}),error=>error.name==='AbortError');
 }
-test('a short chapter preserves the other five accepted chapters and resume rewrites only the rejected one',async()=>{
+test('an invalid citation preserves the other five accepted chapters and resume rewrites only the rejected one',async()=>{
  let first=true;
- const f=fixture({fault:({options,prompt,result})=>{if(first&&options.kind==='dossier_chapters'&&prompt.plan.id===1){first=false;result.data.sections[0].body=result.data.sections[0].body.split(/\s+/).slice(0,216).join(' ');}}});
- let failure;await assert.rejects(f.engine.run(record,f.context),error=>{failure=error;return error.code==='validation'&&error.reason==='chapter_length';});
- assert.equal(failure.validationDetails.wordCount,216);assert.equal(failure.researchTaskKey,'dossier:1:0');
+ const f=fixture({fault:({options,prompt,result})=>{if(first&&options.kind==='dossier_chapters'&&prompt.plan.id===1){first=false;result.data.sections[0].sourceIds=['S999'];}}});
+ let failure;await assert.rejects(f.engine.run(record,f.context),error=>{failure=error;return error.code==='validation'&&error.reason==='invalid_citation';});
+ assert.equal(failure.researchTaskKey,'dossier:1:0');
  assert.ok(f.checkpoints.has('dossier:1:0:recovery'));assert.ok(!f.checkpoints.has('dossier:1:0'));assert.ok(!f.checkpoints.has('dossier:1:0:chapter:executive_summary'));
  for(const id of ['founder_fit','customer_problem','customer_segments','market_sizing','market_dynamics'])assert.ok(f.checkpoints.has('dossier:1:0:chapter:'+id));
  assert.equal(f.progress.at(-1).chaptersCompleted,5);assert.equal(f.reports.size,0);
- const event=f.events.find(e=>e.event==='task_failed');assert.equal(event.details.validation.wordCount,216);assert.match(event.details.errorMessage,/300–430/);
+ const event=f.events.find(e=>e.event==='task_failed');assert.equal(event.details.errorReason,'invalid_citation');
  await untilFirstReport(f,{previousFailure:{taskKey:failure.researchTaskKey,code:failure.code,reason:failure.reason}});
- const recovered=f.calls.filter(c=>c.kind==='dossier_chapter');assert.equal(recovered.length,1);assert.deepEqual(recovered[0].prompt.requestedSections.map(s=>s.id),['executive_summary']);assert.equal(wordCount(recovered[0].prompt.revisionDraft.body),216);
+ const recovered=f.calls.filter(c=>c.kind==='dossier_chapter');assert.equal(recovered.length,1);assert.deepEqual(recovered[0].prompt.requestedSections.map(s=>s.id),['executive_summary']);assert.deepEqual(recovered[0].prompt.revisionDraft.sourceIds,['S999']);
  assert.equal(f.calls.filter(c=>c.kind==='dossier_chapters'&&c.prompt.requestedSections[0].id==='executive_summary').length,1,'The rejected six-chapter request must not run again');
  assert.equal(f.reports.get(1).report.sections.length,22);assert.equal(f.progress.at(-1).chaptersCompleted,22);assert.ok(f.progress.at(-1).completed<=PMF_TOTAL_TASKS);
 });
 test('an existing repeated batch failure switches immediately to chapter checkpoints and retains them after another interruption',async()=>{
  let rejected=false;
- const f=fixture({fault:({options,prompt,result})=>{if(!rejected&&options.kind==='dossier_chapter'&&prompt.requestedSections[0].id==='customer_problem'){rejected=true;result.data.sections[0].body=result.data.sections[0].body.split(/\s+/).slice(0,210).join(' ');}}});
- let failure;await assert.rejects(f.engine.run(record,{...f.context,previousFailure:{taskKey:'dossier:1:0',code:'validation',attempts:27}}),error=>{failure=error;return error.reason==='chapter_length';});
+ const f=fixture({fault:({options,prompt,result})=>{if(!rejected&&options.kind==='dossier_chapter'&&prompt.requestedSections[0].id==='customer_problem'){rejected=true;result.data.sections[0].sourceIds=['S999'];}}});
+ let failure;await assert.rejects(f.engine.run(record,{...f.context,previousFailure:{taskKey:'dossier:1:0',code:'validation',attempts:27}}),error=>{failure=error;return error.reason==='invalid_citation';});
  assert.equal(f.calls.filter(c=>c.kind==='dossier_chapters').length,0);assert.equal(failure.researchTaskKey,'dossier:1:0:chapter:customer_problem');
  assert.ok(f.checkpoints.has('dossier:1:0:chapter:executive_summary'));assert.ok(f.checkpoints.has('dossier:1:0:chapter:founder_fit'));assert.ok(!f.checkpoints.has(failure.researchTaskKey));
  await untilFirstReport(f,{previousFailure:{taskKey:failure.researchTaskKey,code:failure.code,reason:failure.reason}});
@@ -187,10 +186,16 @@ test('recovery preserves chapters across a request-budget failure and never bypa
  assert.equal(f.reports.size,1);assert.equal(f.reservations.length,f.calls.length);
 });
 
-test('a duplicate recovered chapter stays a draft and can be rewritten without invalidating accepted text',async()=>{
- let firstBody,duplicate=true;
- const f=fixture({fault:({options,prompt,result})=>{if(options.kind==='dossier_chapter'){if(prompt.requestedSections[0].id==='executive_summary')firstBody=result.data.sections[0].body;if(duplicate&&prompt.requestedSections[0].id==='founder_fit'){duplicate=false;result.data.sections[0].body=firstBody;}}}});
- await assert.rejects(f.engine.run(record,{...f.context,previousFailure:{taskKey:'dossier:1:0',code:'validation'}}),/repeats an accepted chapter/);
- assert.ok(f.checkpoints.has('dossier:1:0:chapter:executive_summary'));assert.ok(!f.checkpoints.has('dossier:1:0:chapter:founder_fit'));assert.ok(f.checkpoints.has('dossier:1:0:chapter:founder_fit:draft'));
- await untilFirstReport(f);assert.equal(f.reports.size,1);assert.equal(f.calls.filter(c=>c.kind==='dossier_chapter'&&c.prompt.requestedSections[0].id==='executive_summary').length,1);
+test('short chapters, optional tables and citation-free assumptions complete without length-based repair',async()=>{
+ const f=fixture({renderPageCount:35,fault:({options,result})=>{if(['dossier_chapters','dossier_chapter'].includes(options.kind))for(const section of result.data.sections){section.body=section.body.split(/\s+/).slice(0,177).join(' ');section.sourceIds=[];section.table={columns:[],rows:[]};}}});
+ await untilFirstReport(f);assert.equal(f.reports.size,1);const report=f.reports.get(1).report;
+ assert.equal(report.pageCount,35);assert.ok(report.sections.every(section=>wordCount(section.body)===177));assert.ok(report.sections.every(section=>section.table.rows.length===0&&section.sourceIds.length===0));assert.equal(f.calls.filter(c=>c.kind==='dossier_chapter').length,0);
+});
+
+test('a saved 177-word draft rejected by an older deployment is reused without another model request',async()=>{
+ const f=fixture(),sources=Array.from({length:16},(_,i)=>({id:'S'+String(i+1).padStart(3,'0'),url:'https://public.example/'+i}));
+ const raw=makeDossierPart({requestedSections:[DOSSIER_SECTIONS[0]],plan:{id:1,name:'Existing draft'},research:{sources}}).sections[0];raw.body=raw.body.split(/\s+/).slice(0,177).join(' ');raw.sourceIds=['S001'];
+ f.checkpoints.set('dossier:1:0:recovery',{version:1,provider:'openai'});f.checkpoints.set('dossier:1:0:chapter:executive_summary:draft',{version:1,provider:'openai',section:raw});
+ await untilFirstReport(f,{previousFailure:{taskKey:'dossier:1:0:chapter:executive_summary',code:'validation',reason:'chapter_length'}});
+ assert.equal(f.calls.filter(c=>c.kind==='dossier_chapter'&&c.prompt.requestedSections[0].id==='executive_summary').length,0);assert.equal(f.reports.get(1).report.sections[0].body,raw.body);assert.equal(f.checkpoints.get('dossier:1:0:chapter:executive_summary').recoveredDraft,true);
 });

@@ -1,6 +1,6 @@
 # Gemini with Tavily research
 
-Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes the requested 1–100 business analyses with a saved 24-page PDF per proposal and requests assessments only from the project’s selected review agents (all 22 by default). GitHub Pages and the managed Worker remain simulations.
+Gemini is an alternative provider for real PMF on Node/Hetzner. Tavily retrieves public evidence; Gemini researches that evidence, writes the requested 1–100 business analyses with a saved PDF per proposal and requests assessments only from the project’s selected review agents (all 22 by default). GitHub Pages and the managed Worker remain simulations.
 
 ## Free quotas and account billing
 
@@ -30,7 +30,7 @@ The setup helper supports both legacy `AIza` credentials and longer authorizatio
 
 Open a business and choose **Start real research**, or confirm a new run with **Run real PMF again**. Completed outputs keep their original OpenAI/Gemini/simulation labels. Paused work from a different provider or model must be explicitly restarted to prevent mixing results.
 
-Each new real PMF run automatically prepares a detailed analysis for every one of the 100 proposals: TAM/SAM/SOM, customers, competition, risks and mitigations, budget and scenarios, operations and a work plan. The current document format is 24 pages. **Open plan → View detailed analysis** reads the saved sections; **Download PDF** downloads the stored PDF without another AI request. Older completed plans are kept as originally generated and need a new explicit real PMF run to gain detailed PDFs. Static and simulated editions do not claim to contain researched PDFs.
+Each new real PMF run automatically prepares a detailed analysis for every one of the 100 proposals: TAM/SAM/SOM, customers, competition, risks and mitigations, budget and scenarios, operations and a work plan. PDF pages are generated from the actual content without a fixed page count. **Open plan → View detailed analysis** reads the saved sections; **Download PDF** downloads the stored PDF without another AI request. Older completed plans are kept as originally generated and need a new explicit real PMF run to gain detailed PDFs. Static and simulated editions do not claim to contain researched PDFs.
 
 Writing 100 separate documents can take hours or longer. Document chapters and completed PDF artifacts are durable checkpoints. Opening the browser again, pausing or restarting the server does not repeat successfully saved work. Existing explicit request/token limits are preserved on update and may need to be raised for the larger workflow; hitting a limit pauses rather than discards work.
 

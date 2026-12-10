@@ -102,6 +102,6 @@ test('Gemini resumes 20 saved plans and corrects both risk and experiment counts
 
 test('chapter failures expose safe length diagnostics and an exact chapter label without generated content',()=>{
  const failure=researchFailure({code:'validation',reason:'chapter_length',researchTaskKey:'dossier:1:0:chapter:executive_summary',message:'PRIVATE_DRAFT',validationDetails:{wordCount:216}},{provider:'gemini',occurredAt:20});
- assert.equal(failure.reason,'chapter_length');assert.equal(failure.taskKey,'dossier:1:0:chapter:executive_summary');assert.match(failure.taskLabel,/executive summary/);assert.match(failure.message,/300–430/);assert.match(failure.message,/Accepted chapters stay saved/);assert.ok(!JSON.stringify(failure).includes('PRIVATE_DRAFT'));
+ assert.equal(failure.reason,'chapter_length');assert.equal(failure.taskKey,'dossier:1:0:chapter:executive_summary');assert.match(failure.taskLabel,/executive summary/);assert.match(failure.message,/restriction has been removed/);assert.match(failure.message,/saved work/);assert.ok(!JSON.stringify(failure).includes('PRIVATE_DRAFT'));
  assert.equal(researchFailure({code:'validation',researchTaskKey:'dossier:1:0:chapter:private_api_key'},{provider:'gemini',occurredAt:20}).taskKey,null);
 });

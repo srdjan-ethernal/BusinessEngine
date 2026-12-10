@@ -236,7 +236,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       await check();
       if((output.documentVersion||0)!==runDocumentVersion)throw new OpenAIRequestError('The completed analysis does not match this run’s document format.','validation');
       if(runDocumentVersion===DOSSIER_VERSION){
-        const documents=await all('SELECT idea_id FROM plan_dossiers WHERE run_id=? AND owner_id=? AND business_id=? AND page_count BETWEEN 20 AND 30',run.id,ownerId,businessId);
+        const documents=await all('SELECT idea_id FROM plan_dossiers WHERE run_id=? AND owner_id=? AND business_id=? AND page_count > 0',run.id,ownerId,businessId);
         const ids=new Set(documents.map(document=>document.idea_id));
         if(ids.size!==planCount||output.ideas.length!==planCount||new Set(output.ideas.map(idea=>idea.id)).size!==planCount||output.ideas.some(idea=>!ids.has(idea.id)))throw new OpenAIRequestError('All requested complete business PDFs must be saved before PMF can finish.','validation');
       }

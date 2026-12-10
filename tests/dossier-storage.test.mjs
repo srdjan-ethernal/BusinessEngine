@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createApi} from '../server/api.mjs';
@@ -57,7 +58,7 @@ test('stale run, publication marker, selected output, and reset cannot expose a 
 test('only the current worker lease and job token can save artifacts, and invalid or oversized files fail',async t=>{
   const f=await fixture();t.after(()=>f.close());await f.create();const context=await f.run();
   await assert.rejects(f.store.save({...context,leaseToken:'stale',dossier:dossier(),pdf}),error=>error.name==='AbortError');
-  for(const input of [{dossier:{...dossier(),pageCount:19},pdf},{dossier:{...dossier(),pageCount:31},pdf},{dossier:{...dossier(),ideaId:101},pdf},{dossier:{...dossier(),provider:'simulation'},pdf},{dossier:dossier(),pdf:new TextEncoder().encode('not a PDF')}])await assert.rejects(f.store.save({...context,...input}));
+  for(const input of [{dossier:{...dossier(),pageCount:0},pdf},{dossier:{...dossier(),pageCount:-1},pdf},{dossier:{...dossier(),ideaId:101},pdf},{dossier:{...dossier(),provider:'simulation'},pdf},{dossier:dossier(),pdf:new TextEncoder().encode('not a PDF')}])await assert.rejects(f.store.save({...context,...input}));
   const oversized=new Uint8Array(1900001);oversized.set(new TextEncoder().encode('%PDF-'));await assert.rejects(f.store.save({...context,dossier:dossier(),pdf:oversized}),/storage limit/);
   await f.store.save({...context,dossier:dossier(),pdf});assert.deepEqual(await f.store.load({...context,ideaId:1}),dossier());assert.equal(await f.store.load({...context,ownerId:'other',ideaId:1}),null);
   await f.db.prepare("UPDATE pmf_runs SET lease_expires=500 WHERE id='run'").run();await assert.rejects(f.store.save({...context,dossier:dossier(2),pdf}),error=>error.name==='AbortError');await f.db.prepare("UPDATE pmf_runs SET lease_expires=10000 WHERE id='run'").run();
@@ -77,4 +78,14 @@ test('Munito documents retain their provider and model when persisted and loaded
   assert.deepEqual(await f.store.save({...context,dossier:document,pdf}),{ideaId:1,pageCount:24,generatedAt:document.generatedAt,provider:'munito',model:document.model});
   assert.deepEqual(await f.store.load({...context,ideaId:1}),document);
   assert.deepEqual(new Uint8Array((await f.db.prepare('SELECT pdf_bytes FROM plan_dossiers').first()).pdf_bytes),pdf);
+});
+
+test('installed databases migrate page-count constraints without changing PDFs, JSON or ownership',async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'business-dossier-pages-')),filename=join(directory,'reports.sqlite');let f=await fixture(filename);t.after(async()=>{f.close();await rm(directory,{recursive:true,force:true});});await f.create();const context=await f.run();await f.store.save({...context,dossier:dossier(),pdf});
+ // Recreate the actual old constraint, then reopen through the deployment adapter.
+ await f.db.exec(readFileSync(new URL('../server/migrate-munito.sql',import.meta.url),'utf8'));f.close();f=await fixture(filename);
+ assert.deepEqual(await f.store.load({...context,ideaId:1}),dossier());assert.deepEqual(new Uint8Array((await f.db.prepare('SELECT pdf_bytes FROM plan_dossiers WHERE idea_id=1').first()).pdf_bytes),pdf);
+ await f.store.save({...context,dossier:{...dossier(2),pageCount:37},pdf});await f.store.save({...context,dossier:{...dossier(3),pageCount:12},pdf});
+ assert.equal((await f.store.load({...context,ideaId:2})).pageCount,37);assert.equal((await f.store.load({...context,ideaId:3})).pageCount,12);
+ f.close();f=await fixture(filename);assert.equal((await f.store.load({...context,ideaId:2})).pageCount,37);assert.equal((await f.db.prepare('PRAGMA foreign_key_check').all()).results.length,0);
 });

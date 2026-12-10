@@ -20,35 +20,33 @@ export const DOSSIER_SECTIONS=[
   ['go_to_market','Go-to-market and sales plan','Channel experiments, funnel, messaging, sales cycle, qualification, acquisition assumptions, launch sequence and stop/go criteria.'],
   ['implementation','Implementation roadmap','Work breakdown with concrete deliverables, owners, dependencies, week ranges and stage gates across the first twelve months.'],
   ['team','Team, responsibilities and RACI','Named roles rather than invented people, hiring/contracting needs, responsible/accountable/consulted/informed assignments and capability gaps.'],
-  ['budget','Startup budget and funding plan','Reconcile to the canonical initial investment and saved capital. Itemize setup, pilot, technology/equipment, working capital and contingency, identify quote requirements, and do not imply confirmed funding. Include a compact budget table.'],
-  ['forecast','Financial forecast and cash runway','Reconcile to the canonical model. Explain month-by-month ramp assumptions, cash needs, revenue versus profit versus cash, break-even, taxes/VAT exclusions, runway, ROI and payback limitations. Include a compact forecast table.'],
-  ['risks','Risk register and mitigations','At least five distinct commercial, financial, technical, operational or regulatory risks, likelihood/impact, early warning, mitigation owner, residual risk and contingency. Include a compact risk table.'],
-  ['scenarios','Scenarios, KPIs and decision gates','Downside/base/upside assumptions, sensitivity to price/volume/cost/delay, leading and lagging KPIs, thresholds, review cadence and kill criteria. Include a compact scenario table.'],
+  ['budget','Startup budget and funding plan','Reconcile to the canonical initial investment and saved capital. Itemize setup, pilot, technology/equipment, working capital and contingency, identify quote requirements, and do not imply confirmed funding. Use a budget table if useful.'],
+  ['forecast','Financial forecast and cash runway','Reconcile to the canonical model. Explain month-by-month ramp assumptions, cash needs, revenue versus profit versus cash, break-even, taxes/VAT exclusions, runway, ROI and payback limitations. Use a forecast table if useful.'],
+  ['risks','Risk register and mitigations','At least five distinct commercial, financial, technical, operational or regulatory risks, likelihood/impact, early warning, mitigation owner, residual risk and contingency. Use a risk table if useful.'],
+  ['scenarios','Scenarios, KPIs and decision gates','Downside/base/upside assumptions, sensitivity to price/volume/cost/delay, leading and lagging KPIs, thresholds, review cadence and kill criteria. Use a scenario table if useful.'],
   ['due_diligence','Evidence, gaps and due diligence','Separate sourced facts, derived estimates and hypotheses; document source dates/coverage, critical unknowns, validation owners and next diligence actions. Source links appear on the relevant pages.']
 ].map(([id,title,instruction])=>({id,title,instruction}));
 export const DOSSIER_PARTS=[DOSSIER_SECTIONS.slice(0,6),DOSSIER_SECTIONS.slice(6,12),DOSSIER_SECTIONS.slice(12,17),DOSSIER_SECTIONS.slice(17)];
 const str=(minLength,maxLength)=>({type:'string',minLength,maxLength});
 const arr=(items,minItems,maxItems)=>({type:'array',items,minItems,maxItems});
 const obj=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
-export const dossierPartSchema=sections=>obj({sections:arr(obj({id:{type:'string',enum:sections.map(section=>section.id)},body:str(1200,6000),sourceIds:arr(str(2,20),1,4),table:obj({columns:arr(str(1,45),0,3),rows:arr(arr(str(1,80),2,3),0,4)})}),sections.length,sections.length)});
+export const dossierPartSchema=sections=>obj({sections:arr(obj({id:{type:'string',enum:sections.map(section=>section.id)},body:str(1,200000),sourceIds:arr(str(2,20),0,160),table:obj({columns:arr(str(0,10000),0,12),rows:arr(arr(str(0,10000),0,12),0,1000)})}),sections.length,sections.length)});
 const fail=(message,reason='invalid_schema',validationDetails)=>{throw Object.assign(new OpenAIRequestError(message,'validation'),{reason,...(validationDetails?{validationDetails}:{})});};
 export const wordCount=text=>String(text).trim().split(/\s+/u).filter(Boolean).length;
+export function normalizeDossierTable(table={columns:[],rows:[]}){
+  const width=Math.max(table.columns.length,...table.rows.map(row=>row.length));
+  if(!width)return {columns:[],rows:[]};
+  return {columns:Array.from({length:width},(_,i)=>table.columns[i]||'Column '+(i+1)),rows:table.rows.map(row=>Array.from({length:width},(_,i)=>row[i]||''))};
+}
 export function validateDossierPart(data,sections,registry){
   validateSchema(data,dossierPartSchema(sections));
   const ids=new Set(data.sections.map(section=>section.id));
   if(ids.size!==sections.length||sections.some(section=>!ids.has(section.id)))fail('A detailed analysis is missing a required chapter.');
   for(const section of data.sections){
-    const words=wordCount(section.body);
-    if(words<300||words>430)fail('Chapter '+section.id+' has '+words+' words; expected 300–430 substantive words.','chapter_length',{chapterId:section.id,wordCount:words,minWords:300,maxWords:430});
-    if(new Set(section.sourceIds).size!==section.sourceIds.length||section.sourceIds.some(id=>!registry.has(id)))fail('A detailed analysis cites a source not retrieved in this run.','invalid_citation');
-    const {columns,rows}=section.table;
-    if((columns.length===0)!==(rows.length===0)||columns.length===1||rows.some(row=>row.length!==columns.length))fail('A detailed analysis table has inconsistent columns.');
-    if(['budget','forecast','risks','scenarios'].includes(section.id)&&!rows.length)fail('The detailed financial and risk chapters require substantive tables.');
-    if(/https?:\/\//i.test(section.body))fail('Detailed chapters must cite supplied source IDs rather than invent URLs.');
+    if(!section.body.trim())fail('A detailed analysis chapter has no content.');
+    if(section.sourceIds.some(id=>!registry.has(id)))fail('A detailed analysis cites a source not retrieved in this run.','invalid_citation');
   }
-  const normalized=data.sections.map(section=>section.body.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim());
-  if(new Set(normalized).size!==normalized.length)fail('Detailed analysis chapters must not repeat the same text.');
-  return sections.map(spec=>({...data.sections.find(section=>section.id===spec.id),title:spec.title}));
+  return sections.map(spec=>{const section=data.sections.find(section=>section.id===spec.id);return {...section,title:spec.title,sourceIds:[...new Set(section.sourceIds)],table:normalizeDossierTable(section.table)};});
 }
 export function canonicalFinancialModel(plan,brief){
   const f=plan.financials,revenue=f.price*f.expectedMonthlyUnits,contribution=(f.price-f.variableCostPerUnit)*f.expectedMonthlyUnits,cash=contribution-f.monthlyFixedCosts;

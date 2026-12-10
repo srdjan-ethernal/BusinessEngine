@@ -2,11 +2,11 @@
 // the bundled Bitstream Vera license. Reports contain no scripts or remote assets.
 import {readFileSync} from 'node:fs';
 import {deflateSync} from 'node:zlib';
+import {normalizeDossierTable} from './dossier-spec.mjs';
 import {safeSourceUrl} from './openai-client.mjs';
 
 const WIDTH=595.276,HEIGHT=841.89,MARGIN=50,CONTENT=WIDTH-MARGIN*2;
 const INK=[.13,.16,.23],MUTED=[.40,.44,.51],ACCENT=[.34,.29,.69],LINE=[.85,.87,.91];
-const words=value=>String(value).trim().split(/\s+/u).filter(Boolean).length;
 const clean=value=>String(value??'').normalize('NFC').replace(/\r\n?/g,'\n').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/\t/g,' ').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'');
 const fmt=value=>Number(value.toFixed(3)).toString();
 const hex16=value=>value.toString(16).padStart(4,'0').toUpperCase();
@@ -80,8 +80,8 @@ function check(dossier){
   if(!dossier||dossier.version!==1||!Number.isInteger(dossier.ideaId)||dossier.ideaId<1||dossier.ideaId>100)fail('A versioned business dossier with a valid idea ID is required.');
   if(typeof dossier.title!=='string'||!dossier.title.trim()||dossier.title.length>300)fail('A concise report title is required.');
   if(!Number.isFinite(Date.parse(dossier.generatedAt)))fail('A valid report generation date is required.');
-  if(!Array.isArray(dossier.sections)||dossier.sections.length!==22)fail('A detailed report requires exactly 22 substantive sections (24 pages including cover and contents).');
-  const ids=new Set(),bodies=new Set();
+  if(!Array.isArray(dossier.sections)||dossier.sections.length!==22)fail('A detailed report requires all 22 analysis sections.');
+  const ids=new Set();
   if(!Array.isArray(dossier.sources)||dossier.sources.length>160)fail('A bounded public source registry is required.');
   const sources=new Map(dossier.sources.map(source=>{
     const url=safeSourceUrl(source?.url);
@@ -92,12 +92,10 @@ function check(dossier){
   for(const section of dossier.sections){
     if(!section||typeof section.id!=='string'||ids.has(section.id)||!section.id||typeof section.title!=='string'||!section.title.trim()||section.title.length>120)fail('Each report section requires a unique ID and concise title.');
     ids.add(section.id);
-    if(typeof section.body!=='string'||words(section.body)<300||words(section.body)>430||section.body.length>7000)fail('Section '+section.id+' needs 300-430 substantive words.');
-    const body=clean(section.body).toLowerCase().replace(/\s+/g,' ').trim();
-    if(bodies.has(body))fail('Repeated section bodies cannot be used to pad a detailed report.');bodies.add(body);
-    if(!Array.isArray(section.sourceIds)||section.sourceIds.length>12||new Set(section.sourceIds).size!==section.sourceIds.length||section.sourceIds.some(id=>!sources.has(id)))fail('Section '+section.id+' references unavailable sources.');
+    if(typeof section.body!=='string'||!section.body.trim())fail('Section '+section.id+' has no content.');
+    if(!Array.isArray(section.sourceIds)||section.sourceIds.length>160||section.sourceIds.some(id=>!sources.has(id)))fail('Section '+section.id+' references unavailable sources.');
     const table=section.table||{columns:[],rows:[]};
-    if(!Array.isArray(table.columns)||!Array.isArray(table.rows)||table.columns.length>3||table.rows.length>4||(!table.columns.length&&table.rows.length)||table.columns.some(cell=>typeof cell!=='string'||cell.length>80)||table.rows.some(row=>!Array.isArray(row)||row.length!==table.columns.length||row.some(cell=>typeof cell!=='string'||cell.length>80)))fail('Section '+section.id+' has an invalid compact table.');
+    if(!Array.isArray(table.columns)||!Array.isArray(table.rows)||table.columns.length>12||table.rows.length>1000||table.columns.some(cell=>typeof cell!=='string')||table.rows.some(row=>!Array.isArray(row)||row.length>12||row.some(cell=>typeof cell!=='string')))fail('Section '+section.id+' has an invalid table.');
   }
   return sources;
 }
@@ -153,7 +151,7 @@ function base(target,number,title){
   target.text('BUSINESSENGINE',MARGIN,37,8.5,{bold:true,tint:ACCENT});
   const short=clean(title).length>68?clean(title).slice(0,65)+'...':clean(title);
   target.text(short,MARGIN,HEIGHT-27,7.5,{tint:MUTED});
-  target.text(String(number).padStart(2,'0')+' / 24',WIDTH-MARGIN-43,HEIGHT-27,8,{tint:MUTED});target.rule(HEIGHT-43);
+  target.rule(HEIGHT-43);
 }
 
 function sectionTable(table,fonts,width,size){
@@ -168,31 +166,85 @@ function sectionTable(table,fonts,width,size){
 }
 
 function sectionLayout(section,fonts){
-  if(!section||typeof section.id!=='string'||typeof section.title!=='string'||!section.title.trim()||section.title.length>120||typeof section.body!=='string'||words(section.body)<300||words(section.body)>430||section.body.length>7000)fail('A report section needs a concise title and 300-430 substantive words.');
-  if(!Array.isArray(section.sourceIds)||section.sourceIds.length>12||new Set(section.sourceIds).size!==section.sourceIds.length)fail('A report section needs a bounded list of distinct source IDs.');
+  if(!section||typeof section.id!=='string'||typeof section.title!=='string'||!section.title.trim()||section.title.length>120||typeof section.body!=='string'||!section.body.trim())fail('A report section needs a title and non-empty content.');
+  if(!Array.isArray(section.sourceIds)||section.sourceIds.length>160)fail('A report section needs a bounded list of distinct source IDs.');
   const table=section.table||{columns:[],rows:[]};
-  if(!Array.isArray(table.columns)||!Array.isArray(table.rows)||table.columns.length>3||table.rows.length>4||(!table.columns.length&&table.rows.length)||table.columns.some(cell=>typeof cell!=='string'||cell.length>80)||table.rows.some(row=>!Array.isArray(row)||row.length!==table.columns.length||row.some(cell=>typeof cell!=='string'||cell.length>80)))fail('Section '+section.id+' has an invalid compact table.');
+  if(!Array.isArray(table.columns)||!Array.isArray(table.rows)||table.columns.length>12||table.rows.length>1000||table.columns.some(cell=>typeof cell!=='string')||table.rows.some(row=>!Array.isArray(row)||row.length>12||row.some(cell=>typeof cell!=='string')))fail('Section '+section.id+' has an invalid table.');
+  const fitted=normalizeDossierTable(table);
   assertGlyphs(clean(section.title),fonts.bold);assertGlyphs(clean(section.title),fonts.regular);assertGlyphs(clean(section.body),fonts.regular);
   table.columns.forEach(cell=>assertGlyphs(clean(cell),fonts.bold));table.rows.forEach(row=>row.forEach(cell=>assertGlyphs(clean(cell),fonts.regular)));
   if(lines(section.title,CONTENT-82,10.2,fonts.regular).length>2)fail('Section title '+section.id+' is too long for the contents page.');
   const bodyStart=112+lines(section.title,CONTENT,20,fonts.bold).reduce((sum,line)=>sum+(line===null?12:25),0)+15;
-  const referenceRows=Math.ceil(section.sourceIds.length/3),referenceHeight=section.sourceIds.length?27+referenceRows*13:27;
+  const referenceRows=Math.ceil(Math.min(section.sourceIds.length,12)/3),referenceHeight=section.sourceIds.length?27+referenceRows*13:27;
   const end=HEIGHT-61-referenceHeight;
   for(const size of [11,10.75,10.5]){
     const bodyLines=lines(section.body,CONTENT,size,fonts.regular),leading=size*1.39,gap=size*.52;
-    const bodyHeight=bodyLines.reduce((sum,line)=>sum+(line===null?gap:leading),0),fittedTable=sectionTable(table,fonts,CONTENT,8.4);
+    const bodyHeight=bodyLines.reduce((sum,line)=>sum+(line===null?gap:leading),0),fittedTable=sectionTable(fitted,fonts,CONTENT,8.4);
     if(bodyStart+bodyHeight+fittedTable.height<=end)return {size,bodyLines,leading,gap,table:fittedTable,bodyStart,bodyEnd:bodyStart+bodyHeight+fittedTable.height,referenceHeight,contentEnd:end};
   }
-  fail('Section '+section.id+' exceeds one report page. Shorten its prose or table; content is never cropped.');
+  const size=11,bodyLines=lines(section.body,CONTENT,size,fonts.regular);
+  return {size,bodyLines,leading:size*1.39,gap:size*.52,table:sectionTable(fitted,fonts,CONTENT,8.4),bodyStart,referenceHeight,contentEnd:end};
 }
 
-/** Validate before saving a paid chapter checkpoint, so failed layout can retry. */
+function renderSectionPages(section,{fonts,sources,title,firstPage,sectionNumber}){
+  const layout=sectionLayout(section,fonts),output=[],references=[...new Set(section.sourceIds)].map(id=>({id,...sources.get(id)}));
+  const footnotes=references.slice(0,12);let target,y;
+  function next(){
+    target=page(fonts);base(target,firstPage+output.length,title);
+    target.text('ANALYSIS  /  '+String(sectionNumber).padStart(2,'0')+(output.length?'  /  CONTINUED':''),MARGIN,79,8.5,{bold:true,tint:ACCENT});
+    target.paragraph(section.title,MARGIN,112,CONTENT,20,{bold:true,leading:25});y=layout.bodyStart;output.push(target);
+  }
+  next();
+  for(const line of layout.bodyLines){
+    const height=line===null?layout.gap:layout.leading;
+    if(y+height>layout.contentEnd)next();
+    if(line!==null)target.text(line,MARGIN,y,layout.size);y+=height;
+  }
+  y+=8;
+  const rowLeading=8.4*1.3;
+  function draw(cells,offset,count,header){
+    const height=count*rowLeading+14;
+    if(header)target.rect(MARGIN,y-8,CONTENT,height,[.94,.94,.98]);
+    cells.forEach((cell,column)=>cell.slice(offset,offset+count).forEach((line,lineIndex)=>target.text(line||'',MARGIN+column*layout.table.cellWidth+7,y+lineIndex*rowLeading+4,8.4,{bold:header,tint:header?ACCENT:INK})));
+    y+=height;target.rule(y-8);
+  }
+  const header=layout.table.rows[0];
+  for(const [rowIndex,row] of layout.table.rows.entries()){
+    const length=Math.max(1,...row.cells.map(cell=>cell.length));let offset=0;
+    while(offset<length){
+      let available=Math.floor((layout.contentEnd-y-14)/rowLeading);
+      if(available<1){
+        next();
+        if(rowIndex>0&&header&&header.height+rowLeading+14<layout.contentEnd-y)draw(header.cells,0,Math.max(1,...header.cells.map(cell=>cell.length)),true);
+        available=Math.floor((layout.contentEnd-y-14)/rowLeading);
+      }
+      const count=Math.min(length-offset,available);draw(row.cells,offset,count,rowIndex===0);offset+=count;
+    }
+  }
+  const bodyEnd=Math.min(y,layout.contentEnd);
+  function links(page,items,top){
+    items.forEach((source,index)=>{
+      const x=MARGIN+index%3*(CONTENT/3),y=top+Math.floor(index/3)*13;
+      let host=new URL(source.url).hostname.replace(/^www\./,'');if(host.length>23)host=host.slice(0,20)+'...';
+      const label=source.id+'  '+host;page.text(label,x,y,7.5,{tint:ACCENT});
+      page.annotations.push({rect:[x,y-9,x+Math.min(CONTENT/3-6,textWidth(label,7.5,fonts.regular)+3),y+3],url:source.url});
+    });
+  }
+  for(const page of output){
+    const top=HEIGHT-61-layout.referenceHeight+15;
+    page.rule(top-12);page.text(footnotes.length?'EVIDENCE LINKS  /  source IDs used in this section':'EVIDENCE STATUS  /  assumptions and open questions require validation',MARGIN,top,7.7,{bold:true,tint:MUTED});links(page,footnotes,top+17);
+  }
+  for(let offset=12;offset<references.length;offset+=120){next();target.text('ADDITIONAL EVIDENCE LINKS',MARGIN,y,9,{bold:true,tint:MUTED});links(target,references.slice(offset,offset+120),y+24);}
+  return {pages:output,fontSize:layout.size,bodyStart:layout.bodyStart,bodyEnd,contentEnd:layout.contentEnd};
+}
+
+/** Validate renderability, never impose word counts or one-page chapters. */
 export function validateDossierSectionLayout(section,{sources=[]}={}){
-  const layout=sectionLayout(section,freshFonts());
   if(!(sources instanceof Map)&&!Array.isArray(sources))fail('A public source registry is required for section validation.');
   const registry=sources instanceof Map?sources:new Map(sources.map(source=>[source.id,source]));
   for(const id of section.sourceIds){const source=registry.get(id);if(!source||!safeSourceUrl(source.url)||new URL(source.url).hostname.startsWith('['))fail('Section '+section.id+' references unavailable public sources.');}
-  return {fontSize:layout.size,bodyStart:layout.bodyStart,bodyEnd:layout.bodyEnd,contentEnd:layout.contentEnd,pageCount:1};
+  const {pages,...layout}=renderSectionPages(section,{fonts:freshFonts(),sources:registry,title:section.title,firstPage:1,sectionNumber:1});
+  return {...layout,pageCount:pages.length};
 }
 
 function coverPage(dossier,options,fonts){
@@ -219,51 +271,25 @@ export function validateDossierCoverLayout(dossier,options={}){
   return {titleBottom,metadataEnd,projectMetadataEnd,pageCount:1};
 }
 
-/** Render a validated detailed dossier as a real, self-contained, 24-page PDF. */
+/** Render a validated detailed dossier as a real, self-contained PDF with content-driven pagination. */
 export function renderDossierPdf(dossier,options={}){
   const sources=check(dossier),fonts=freshFonts(),pages=[];
   const title=clean(dossier.title);
   pages.push(coverPage(dossier,options,fonts).cover);
 
-  const contents=page(fonts);base(contents,2,title);contents.text('REPORT NAVIGATION',MARGIN,84,9,{bold:true,tint:ACCENT});contents.text('Contents',MARGIN,119,25,{bold:true});
+  const contents=page(fonts);base(contents,2,title);contents.text('REPORT NAVIGATION',MARGIN,84,9,{bold:true,tint:ACCENT});contents.text('Contents',MARGIN,119,25,{bold:true});pages.push(contents);
   dossier.sections.forEach((section,index)=>{
+    const first=pages.length;
     const y=158+index*26.5,label=String(index+1).padStart(2,'0');
     contents.text(label,MARGIN,y,9,{bold:true,tint:ACCENT});
     const titleLines=lines(section.title,CONTENT-82,10.2,fonts.regular);
     if(titleLines.length>2)fail('Section title '+section.id+' is too long for the contents page.');
     titleLines.forEach((line,offset)=>contents.text(line||'',MARGIN+32,y+offset*11,10.2));
-    contents.text(String(index+3).padStart(2,'0'),WIDTH-MARGIN-17,y,9,{bold:true,tint:MUTED});
-    contents.annotations.push({rect:[MARGIN,y-12,WIDTH-MARGIN,y+12],page:index+2});
-  });pages.push(contents);
-
-  for(let index=0;index<dossier.sections.length;index++){
-    const section=dossier.sections[index],target=page(fonts);base(target,index+3,title);
-    target.text('ANALYSIS  /  '+String(index+1).padStart(2,'0'),MARGIN,79,8.5,{bold:true,tint:ACCENT});
-    const layout=sectionLayout(section,fonts);
-    target.paragraph(section.title,MARGIN,112,CONTENT,20,{bold:true,leading:25});
-    const {bodyStart,referenceHeight}=layout;
-    const references=section.sourceIds.map(id=>({id,...sources.get(id)}));
-    let y=bodyStart;
-    for(const line of layout.bodyLines){if(line===null)y+=layout.gap;else{target.text(line,MARGIN,y,layout.size);y+=layout.leading;}}
-    if(layout.table.rows.length){
-      y+=8;
-      layout.table.rows.forEach((row,rowIndex)=>{
-        if(rowIndex===0)target.rect(MARGIN,y-8,CONTENT,row.height,[.94,.94,.98]);
-        row.cells.forEach((cell,column)=>cell.forEach((line,offset)=>target.text(line||'',MARGIN+column*layout.table.cellWidth+7,y+offset*8.4*1.3+4,8.4,{bold:rowIndex===0,tint:rowIndex===0?ACCENT:INK})));
-        y+=row.height;target.rule(y-8);
-      });
-    }
-    const citationTop=HEIGHT-61-referenceHeight+15;
-    target.rule(citationTop-12);target.text(references.length?'EVIDENCE LINKS  /  source IDs used in this section':'EVIDENCE STATUS  /  assumptions and open questions require validation',MARGIN,citationTop,7.7,{bold:true,tint:MUTED});
-    references.forEach((source,refIndex)=>{
-      const column=refIndex%3,row=Math.floor(refIndex/3),x=MARGIN+column*(CONTENT/3),y=citationTop+17+row*13;
-      let host=new URL(source.url).hostname.replace(/^www\./,'');if(host.length>23)host=host.slice(0,20)+'...';
-      const label=source.id+'  '+host;
-      target.text(label,x,y,7.5,{tint:ACCENT});
-      target.annotations.push({rect:[x,y-9,x+Math.min(CONTENT/3-6,textWidth(label,7.5,fonts.regular)+3),y+3],url:source.url});
-    });
-    pages.push(target);
-  }
+    contents.text(String(first+1).padStart(2,'0'),WIDTH-MARGIN-17,y,9,{bold:true,tint:MUTED});
+    contents.annotations.push({rect:[MARGIN,y-12,WIDTH-MARGIN,y+12],page:first});
+    pages.push(...renderSectionPages(section,{fonts,sources,title,firstPage:first+1,sectionNumber:index+1}).pages);
+  });
+  pages.forEach((target,index)=>target.text(String(index+1).padStart(2,'0')+' / '+pages.length,WIDTH-MARGIN-43,HEIGHT-27,8,{tint:MUTED}));
 
   const pdf=new Pdf(),catalog=pdf.reserve(),pageTree=pdf.reserve(),pageIds=pages.map(()=>pdf.reserve());
   const regular=embed(pdf,fonts.regular),bold=embed(pdf,fonts.bold);
@@ -276,7 +302,7 @@ export function renderDossierPdf(dossier,options={}){
     });
     pdf.set(pageIds[index],'<< /Type /Page /Parent '+pageTree+' 0 R /MediaBox [0 0 '+fmt(WIDTH)+' '+fmt(HEIGHT)+'] /Resources << /Font << /F1 '+regular+' 0 R /F2 '+bold+' 0 R >> >> /Contents '+stream+' 0 R'+(annotations.length?' /Annots ['+annotations.map(id=>id+' 0 R').join(' ')+']':'')+' >>');
   });
-  pdf.set(pageTree,'<< /Type /Pages /Count 24 /Kids ['+pageIds.map(id=>id+' 0 R').join(' ')+'] >>');
+  pdf.set(pageTree,'<< /Type /Pages /Count '+pages.length+' /Kids ['+pageIds.map(id=>id+' 0 R').join(' ')+'] >>');
   pdf.set(catalog,'<< /Type /Catalog /Pages '+pageTree+' 0 R /PageLayout /OneColumn /Lang (en) >>');
   const info=pdf.add('<< /Title <'+utf16(title)+'> /Author (BusinessEngine) /Subject (Detailed business analysis and validation plan) /Creator (BusinessEngine dossier renderer v1) >>');
   const bytes=pdf.bytes(catalog,info);

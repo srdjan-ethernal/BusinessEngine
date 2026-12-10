@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS plan_dossiers (
   idea_id INTEGER NOT NULL CHECK (idea_id BETWEEN 1 AND 100),
   document_json TEXT NOT NULL,
   pdf_bytes BLOB NOT NULL,
-  page_count INTEGER NOT NULL CHECK (page_count BETWEEN 20 AND 30),
+  page_count INTEGER NOT NULL CHECK (page_count > 0),
   generated_at TEXT NOT NULL,
   provider TEXT NOT NULL CHECK (provider IN ('openai', 'gemini', 'munito')),
   model TEXT NOT NULL,

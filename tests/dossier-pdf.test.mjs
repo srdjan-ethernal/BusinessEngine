@@ -45,13 +45,13 @@ test('each report section retains clickable safe evidence links and contents nav
   const planSpecific=sampleDossier();planSpecific.sources[0].id='P007S01';for(const section of planSpecific.sections)section.sourceIds=['P007S01','S002'];assert.ok(pageText(renderDossierPdf(planSpecific).bytes)[2].includes('P007S01'));
 });
 
-test('short, repeated, oversized or unrenderable content fails instead of creating padded or clipped pages',()=>{
-  let dossier=sampleDossier();dossier.sections.pop();assert.throws(()=>renderDossierPdf(dossier),/22 substantive sections/);
-  dossier=sampleDossier();dossier.sections[0].body='Brief summary only.';assert.throws(()=>renderDossierPdf(dossier),/300-430 substantive words/);
-  dossier=sampleDossier();dossier.sections[1].body=dossier.sections[0].body;assert.throws(()=>renderDossierPdf(dossier),/Repeated section bodies/);
-  dossier=sampleDossier();dossier.sections[0].body=Array(320).fill('Longunbreakablewordswouldfillthepagewithsubstantiallymoretext').join(' ');assert.throws(()=>renderDossierPdf(dossier),/300-430 substantive words|exceeds one report page/);
+test('short and repeated prose are retained, long content flows, and unreadable or missing content stays invalid',()=>{
+  let dossier=sampleDossier();dossier.sections.pop();assert.throws(()=>renderDossierPdf(dossier),/22 analysis sections/);
+  dossier=sampleDossier();dossier.sections[0].body='Brief summary only.';assert.ok(pageText(renderDossierPdf(dossier).bytes)[2].includes('Brief summary only.'));
+  dossier=sampleDossier();dossier.sections[1].body=dossier.sections[0].body;assert.equal(renderDossierPdf(dossier).pageCount,24);
+  dossier=sampleDossier();dossier.sections[0].body=Array(320).fill('Longunbreakablewordswouldfillthepagewithsubstantiallymoretext').join(' ');assert.ok(renderDossierPdf(dossier).pageCount>24);
   dossier=sampleDossier();dossier.title='Unsupported \u{1F916}';assert.throws(()=>renderDossierPdf(dossier),/unsupported font character U\+1F916/);
-  dossier=sampleDossier();dossier.sections[0].table={columns:['One','Two'],rows:[['mismatched']]};assert.throws(()=>renderDossierPdf(dossier),/invalid compact table/);
+  dossier=sampleDossier();dossier.sections[0].table={columns:['One','Two'],rows:[['mismatched']]};assert.ok(pageText(renderDossierPdf(dossier).bytes)[2].includes('mismatched'));
 });
 
 test('maximum bounded table and source registry remain readable and within page bounds',()=>{
@@ -61,13 +61,13 @@ test('maximum bounded table and source registry remain readable and within page 
   const page=pageText(result.bytes)[17];assert.ok(page.includes('Cost category'));assert.ok(page.includes('EUR 25,000'));assert.ok(page.includes('S012'));
 });
 
-test('pre-checkpoint layout validation agrees with the final renderer and rejects recoverable chapter overflow',()=>{
+test('pre-checkpoint validation agrees with automatic pagination and retains source and font checks',()=>{
   const dossier=sampleDossier(),registry=new Map(dossier.sources.map(source=>[source.id,source]));
   for(const section of dossier.sections){const layout=validateDossierSectionLayout(section,{sources:registry});assert.equal(layout.pageCount,1);assert.ok(layout.fontSize>=10.5);assert.ok(layout.bodyEnd<=layout.contentEnd);}
   assert.equal(renderDossierPdf(dossier).pageCount,24);
   dossier.sections[0].body=Array(360).fill('extraordinary').join(' ');
-  assert.throws(()=>validateDossierSectionLayout(dossier.sections[0],{sources:dossier.sources}),/exceeds one report page/);
-  assert.throws(()=>renderDossierPdf(dossier),/exceeds one report page/);
+  assert.ok(validateDossierSectionLayout(dossier.sections[0],{sources:dossier.sources}).pageCount>1);
+  assert.ok(renderDossierPdf(dossier).pageCount>24);
   const glyph=sampleDossier();glyph.sections[0].table={columns:['Status','Owner'],rows:[['\u{1F916}','Founder']]};
   assert.throws(()=>validateDossierSectionLayout(glyph.sections[0],{sources:glyph.sources}),/unsupported font character/);
   const missing=sampleDossier();missing.sections[0].sourceIds=['P007S01'];assert.throws(()=>validateDossierSectionLayout(missing.sections[0],{sources:missing.sources}),/unavailable public sources/);
@@ -77,4 +77,10 @@ test('cover preflight validates saved metadata before paid work with the same fi
   const dossier=sampleDossier();assert.equal(validateDossierCoverLayout(dossier).pageCount,1);
   const unsupported={...dossier,brief:{...dossier.brief,industry:'\u{1F916}'}};assert.throws(()=>validateDossierCoverLayout(unsupported),/unsupported font character/);assert.throws(()=>renderDossierPdf(unsupported),/unsupported font character/);
   const overlong={...dossier,brief:{...dossier.brief,name:'Overlong metadata '.repeat(40)}};assert.throws(()=>validateDossierCoverLayout(overlong),/project metadata is too long/);assert.throws(()=>renderDossierPdf(overlong),/project metadata is too long/);
+});
+
+test('long chapters and large tables paginate without losing their final text, rows, links or accurate page totals',()=>{
+ const dossier=sampleDossier();dossier.sections[0].body=Array.from({length:350},(_,i)=>'Expanded business paragraph '+i+' addresses a concrete pilot assumption and its evidence.').join('\n\n')+'\n\nFINAL_LONG_CHAPTER';
+ dossier.sections[0].table={columns:['Decision','Detailed analysis','Owner','Next action'],rows:Array.from({length:45},(_,i)=>['ROW-'+i,('Validate market and implementation assumptions with measured evidence. ').repeat(15),'Founder','TAIL-ROW-'+i])};
+ const rendered=renderDossierPdf(dossier),text=pageText(rendered.bytes),source=rendered.bytes.toString('latin1');assert.ok(rendered.pageCount>30);assert.equal(text.length,rendered.pageCount);assert.match(source,new RegExp('/Count '+rendered.pageCount+'\\b'));assert.ok(text.join('\n').includes('FINAL_LONG_CHAPTER'));assert.ok(text.join('\n').includes('TAIL-ROW-44'));assert.ok(text.at(-1).includes('Evidence, assumptions and next steps'));assert.ok(text.every((page,i)=>page.includes(String(i+1).padStart(2,'0')+' / '+rendered.pageCount)));assert.equal((source.match(/\/Dest \[/g)||[]).length,22);
 });
