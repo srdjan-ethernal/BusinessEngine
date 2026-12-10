@@ -135,6 +135,9 @@
   }
 
   window.BusinessServer = {
+    pitches(id){return request('/businesses/'+encodeURIComponent(id)+'/pitches');},
+    requestPitch(id,kind,body){return request('/businesses/'+encodeURIComponent(id)+'/pitches/'+encodeURIComponent(kind)+'/requests',{method:'POST',body});},
+    pitch(id,pitchId){return request('/businesses/'+encodeURIComponent(id)+'/pitches/'+encodeURIComponent(pitchId));},
     uploadStartingDocument(id,kind,file,revision){return request('/businesses/'+encodeURIComponent(id)+'/starting-documents?'+new URLSearchParams({kind,filename:file.name,revision}),{method:'POST',raw:file});},
     activateStartingPoint(id,expectedRevision){return request('/businesses/'+encodeURIComponent(id)+'/starting-point',{method:'POST',body:{expectedRevision}});},
     marketing(id,path='',body){return request(`/businesses/${encodeURIComponent(id)}/marketing${path?'/'+path:''}`,body===undefined?{}:{method:'POST',body});},

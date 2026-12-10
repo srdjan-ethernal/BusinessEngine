@@ -259,7 +259,9 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     }
   }
 
-  return {agentDefinitions:roster,generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,describeError:error=>publicResearchError(error,{provider,configurationMessage:capabilities().pmf.reason}),isBackgroundStage:stage=>live&&(stage===1||stage===2&&gtmEnabled||stage===3&&marketingEnabled),
+  return {agentDefinitions:roster,generateStage,capabilities,enrichBusiness,validateStart,cancel,cancelDeleted,
+    pitchConfiguration:()=>({client,provider,model:config.planningModel,ready:supported&&modelsValid&&keyReady,tokenLimit,reason:supported&&modelsValid&&keyReady?'':'Configure a supported AI provider and its API key on the server to generate pitches.'}),
+    describeError:error=>publicResearchError(error,{provider,configurationMessage:capabilities().pmf.reason}),isBackgroundStage:stage=>live&&(stage===1||stage===2&&gtmEnabled||stage===3&&marketingEnabled),
     async close(){closed=true;for(const entry of active.values())entry.controller.abort(abort());}
   };
 }

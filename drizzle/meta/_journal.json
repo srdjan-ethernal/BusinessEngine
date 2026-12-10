@@ -69,6 +69,13 @@
       "breakpoints": true,
       "tag": "0009_starting_documents",
       "idx": 9
+    },
+    {
+      "when": 1796904000000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0010_project_pitches",
+      "idx": 10
     }
   ],
   "dialect": "sqlite",

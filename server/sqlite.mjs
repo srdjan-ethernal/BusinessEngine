@@ -16,6 +16,8 @@ export function openSqliteDatabase(filename = ':memory:') {
       if(installed&&!connection.prepare('PRAGMA table_info(pmf_runs)').all().some(column=>column.name==='stage')){
         connection.exec('ALTER TABLE pmf_runs ADD COLUMN stage INTEGER NOT NULL DEFAULT 1 CHECK(stage BETWEEN 1 AND 4); DROP INDEX IF EXISTS pmf_active_business;');
       }
+      const logsInstalled=connection.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='ai_communication_logs'").get();
+      if(logsInstalled&&connection.prepare('PRAGMA foreign_key_list(ai_communication_logs)').all().some(key=>key.table==='pmf_runs'))connection.exec(readFileSync(new URL('./migrate-pitch-logs.sql',import.meta.url),'utf8'));
       connection.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
       const {sql} = connection.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='plan_dossiers'").get();
       if (!sql.includes("'munito'")) connection.exec(readFileSync(new URL('./migrate-munito.sql', import.meta.url), 'utf8'));

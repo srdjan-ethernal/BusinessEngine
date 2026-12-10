@@ -76,11 +76,11 @@ function lines(text,width,size,face){
   if(output.at(-1)===null)output.pop();return output;
 }
 
-function check(dossier){
+function check(dossier,sectionCount=22){
   if(!dossier||dossier.version!==1||!Number.isInteger(dossier.ideaId)||dossier.ideaId<1||dossier.ideaId>100)fail('A versioned business dossier with a valid idea ID is required.');
   if(typeof dossier.title!=='string'||!dossier.title.trim()||dossier.title.length>300)fail('A concise report title is required.');
   if(!Number.isFinite(Date.parse(dossier.generatedAt)))fail('A valid report generation date is required.');
-  if(!Array.isArray(dossier.sections)||dossier.sections.length!==22)fail('A detailed report requires all 22 analysis sections.');
+  if(!Array.isArray(dossier.sections)||dossier.sections.length!==sectionCount)fail(sectionCount===22?'A detailed report requires all 22 analysis sections.':'The pitch requires all '+sectionCount+' sections.');
   const ids=new Set();
   if(!Array.isArray(dossier.sources)||dossier.sources.length>160)fail('A bounded public source registry is required.');
   const sources=new Map(dossier.sources.map(source=>{
@@ -250,10 +250,10 @@ export function validateDossierSectionLayout(section,{sources=[]}={}){
 function coverPage(dossier,options,fonts){
   const title=clean(dossier.title),brief={...dossier.brief,...options};
   const cover=page(fonts);base(cover,1,title);
-  cover.rect(MARGIN,83,42,5,ACCENT);cover.text('DETAILED BUSINESS ANALYSIS',MARGIN,122,10,{bold:true,tint:ACCENT});
+  cover.rect(MARGIN,83,42,5,ACCENT);cover.text(options.pitchType?'PROJECT PITCH / '+options.pitchType.toUpperCase():'DETAILED BUSINESS ANALYSIS',MARGIN,122,10,{bold:true,tint:ACCENT});
   const titleBottom=cover.paragraph(title,MARGIN,183,CONTENT,30,{bold:true,leading:38});
   if(titleBottom>440)fail('The report title is too long to fit the cover.');
-  cover.text('IDEA '+String(dossier.ideaId).padStart(3,'0')+'  /  PRODUCT MARKET FIT',MARGIN,475,10,{bold:true,tint:ACCENT});
+  cover.text(options.pitchType?'SAVED PROJECT SNAPSHOT':'IDEA '+String(dossier.ideaId).padStart(3,'0')+'  /  PRODUCT MARKET FIT',MARGIN,475,10,{bold:true,tint:ACCENT});
   let coverY=cover.paragraph(clean(brief.name||options.projectName||'Business proposal'),MARGIN,509,CONTENT,14,{bold:true,leading:19});
   coverY=cover.paragraph([brief.industry,brief.region].filter(Boolean).join('  /  '),MARGIN,coverY+12,CONTENT,11,{tint:MUTED,leading:16});
   if(coverY>616)fail('The project metadata is too long to fit the report cover.');
@@ -273,7 +273,16 @@ export function validateDossierCoverLayout(dossier,options={}){
 
 /** Render a validated detailed dossier as a real, self-contained PDF with content-driven pagination. */
 export function renderDossierPdf(dossier,options={}){
-  const sources=check(dossier),fonts=freshFonts(),pages=[];
+  return renderReportPdf(dossier,options,22);
+}
+
+export function renderPitchPdf(pitch){
+  if(!['marketing','sales','investor'].includes(pitch.kind)||!Array.isArray(pitch.sections)||pitch.sections.length!==6)fail('A pitch requires its six sections and audience.');
+  return renderReportPdf({...pitch,version:1,ideaId:1,sources:[],sections:pitch.sections.map((section,index)=>({id:'pitch_'+index,title:section.title,body:section.body,sourceIds:[]}))},{pitchType:pitch.kind},6);
+}
+
+function renderReportPdf(dossier,options,sectionCount){
+  const sources=check(dossier,sectionCount),fonts=freshFonts(),pages=[];
   const title=clean(dossier.title);
   pages.push(coverPage(dossier,options,fonts).cover);
 
@@ -304,7 +313,7 @@ export function renderDossierPdf(dossier,options={}){
   });
   pdf.set(pageTree,'<< /Type /Pages /Count '+pages.length+' /Kids ['+pageIds.map(id=>id+' 0 R').join(' ')+'] >>');
   pdf.set(catalog,'<< /Type /Catalog /Pages '+pageTree+' 0 R /PageLayout /OneColumn /Lang (en) >>');
-  const info=pdf.add('<< /Title <'+utf16(title)+'> /Author (BusinessEngine) /Subject (Detailed business analysis and validation plan) /Creator (BusinessEngine dossier renderer v1) >>');
+  const info=pdf.add('<< /Title <'+utf16(title)+'> /Author (BusinessEngine) /Subject ('+(options.pitchType?'Project pitch':'Detailed business analysis and validation plan')+') /Creator (BusinessEngine dossier renderer v1) >>');
   const bytes=pdf.bytes(catalog,info);
   const fileName='business-plan-'+String(dossier.ideaId).padStart(3,'0')+'-'+title.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70).toLowerCase()+'.pdf';
   return {bytes,pageCount:pages.length,fileName};

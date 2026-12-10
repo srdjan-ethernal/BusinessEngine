@@ -112,6 +112,18 @@ PDF/DOCX extraction runs locally in a bounded worker. Uploaded text is passed to
 
 Deployment installs pinned PDF/DOCX dependencies through `npm ci --omit=dev --ignore-scripts` in Docker. Static/demo and portable Worker hosting do not support starting-document uploads; later start options are disabled there. Existing projects keep their prior run/checkpoint identity when the default PMF entry is retained.
 
+## On-demand project pitches
+
+Open **Project pitches** in the sidebar or a project's detail page. **Marketing**, **Sales** and **Investor** each have their own **Generate** button, optional audience/focus, saved text preview, **Download PDF** and **Generate again**. They are available for every saved project, including drafts before PMF and projects starting at later steps. Unsaved projects must first save their parameters. Every explicit new request creates a numbered version; older PDFs and input snapshots remain downloadable. Opening the page, reading or downloading a version never calls an AI model.
+
+Generation uses the configured OpenAI, Gemini or Munito planning model and normal provider billing. It does not require a completed stage or web-search credentials. Input consists of the current saved brief, supplied-document excerpts, up to three selected candidates per stage in saved selection order, and the primary candidate's current detailed analysis when available. Excerpts are labelled; simulations, financial assumptions and missing traction must remain explicit. A changed project revision marks older pitches as earlier snapshots. The six audience-specific sections include a spoken elevator pitch and concrete next steps. Outputs are private English PDF documents and JSON, not automatically published messages or presentation slide files.
+
+Requests are queued durably in `project_pitches`; `pitch_model_requests` records token reservations and known usage. A server worker handles up to two pitch requests concurrently while the browser is closed. Duplicate clicks and transport retries reuse the existing request. Queued requests survive restart; interrupted in-flight work is marked failed after its lease expires and requires an explicit new request, avoiding silent repeat calls. Failed regeneration preserves previously completed versions. Generation uses a separate ledger with the configured per-run token ceiling, up to three provider attempts, and conservative reservations for unknown outcomes. Stage scores, selections and progress are not changed by requesting pitches.
+
+All provider communication is recorded in the existing **AI logs** and last-100-call JSON export, identified by `pitch:marketing`, `pitch:sales` or `pitch:investor`. Migration `0010_project_pitches` preserves existing log IDs, sequence numbers, payloads, checkpoints and PDFs while allowing pitch calls alongside research runs. Project deletion removes pitch files, usage records and logs and aborts pending requests. The Node/Hetzner server supports generation; static and portable Worker editions show an explanation without making AI calls.
+
+API: `GET /api/businesses/:id/pitches`, `POST /api/businesses/:id/pitches/:kind/requests` with `requestId`, `expectedRevision` and optional `instructions`; `GET /api/businesses/:id/pitches/:pitchId` for saved text, and `/pdf` or `/json` for private downloads.
+
 ## Real Go-To-Market (stage 2)
 
 On the Node/Hetzner edition, completed real PMF plans can continue to **Start GTM research** using the same configured OpenAI, Gemini or Munito connector. No additional key is required. Saved simulation results keep their simulation label; imported demo projects continue in simulation. Reading a project or an evaluation never starts AI work.

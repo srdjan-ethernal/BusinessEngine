@@ -106,6 +106,7 @@ try {
 } catch(e){storageOK=false;}
 let state=portfolio.businesses.find(b=>b.id===portfolio.activeId)||portfolio.draft||freshState();
 let evaluationSelection={stage:1,id:null,origin:'project'},resultStagePreference=0;
+let pitchController=null;
 let route='',agentCategory='All agents',agentSearch='',showAll=false,showEliminated=false,toastTimer;
 let aiLogController=null,aiLogScope='';
 function persist(){state.savedAt=Date.now();if(!portfolio.businesses.some(b=>b.id===state.id))portfolio.draft=state;try{localStorage.setItem(STORAGE,JSON.stringify(portfolio));storageOK=true;}catch(e){storageOK=false;}}
@@ -378,10 +379,12 @@ function help(){showDialog(`<div class="dialog-kicker">BUSINESS ENGINE / GUIDE</
 function render(){
  if(serverConfigured&&!serverReady){renderServerOpening();return;}
  if(route!=='ai-logs')aiLogController?.close();
+ if(route!=='pitches')pitchController?.close();
  sidebar();
- $('#breadcrumb-page').textContent=route==='ai-logs'?'AI communication log':route==='businesses'?'My business':route==='business'?state.params.name:route==='agents'?'Agent team':route==='evaluations'?'Agent scores · '+state.params.name:route==='results'?'Results · '+state.params.name:state.params.name||'New business';
+ $('#breadcrumb-page').textContent=route==='pitches'?'Project pitches · '+state.params.name:route==='ai-logs'?'AI communication log':route==='businesses'?'My business':route==='business'?state.params.name:route==='agents'?'Agent team':route==='evaluations'?'Agent scores · '+state.params.name:route==='results'?'Results · '+state.params.name:state.params.name||'New business';
  const app=$('#app');
  if(route==='ai-logs'){renderAiLogs(app);return;}
+ if(route==='pitches'){if(!pitchController)pitchController=window.ProjectPitches.create({root:app,server:window.BusinessServer,getBusiness:()=>state,isCurrent:id=>route==='pitches'&&state.id===id,configured:serverConfigured,toast});pitchController.open();return;}
  if(route==='businesses'){app.innerHTML=serverView(window.BusinessViews.home(portfolio));window.BusinessViews.bindHome(portfolio,businessHandlers());return;}
  if(route==='business'){app.innerHTML=serverView(window.BusinessViews.detail(state));window.BusinessViews.bindDetail(state,businessHandlers());return;}
  if(route==='evaluations'){renderEvaluations(app);return;}
@@ -397,9 +400,9 @@ function render(){
 function changeRoute(){
  if(serverConfigured&&!serverReady){renderServerOpening();return;}
  const parts=location.hash.slice(1).split('/');
- let desired=['businesses','business','project','agents','results','evaluations','ai-logs'].includes(parts[0])?parts[0]:'businesses';
+ let desired=['businesses','business','project','agents','results','evaluations','ai-logs','pitches'].includes(parts[0])?parts[0]:'businesses';
  if(desired==='ai-logs'){try{aiLogScope=parts[1]?decodeURIComponent(parts[1]):'';}catch(_){aiLogScope='';toast('The log project link could not be read.');}}
- if(['business','project','results','evaluations'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast(serverConfigured?'This business was not found in your server workspace.':'This business was not found in this browser.');}}
+ if(['business','project','results','evaluations','pitches'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast(serverConfigured?'This business was not found in your server workspace.':'This business was not found in this browser.');}}
  if(desired==='business'&&!portfolio.activeId)desired='businesses';
  resultStagePreference=desired==='results'?Number(parts[2])||0:0;
  if(desired==='evaluations'){
