@@ -47,3 +47,52 @@ test('separate workers share leases and owner stop cancels all pending messages'
 test('recipient opt-out and complaints cannot be reversed by stale delivery events',async t=>{
  const e=await emailFixture(t);await e.configure();let d=await e.run();const o=d.messages[0];await e.webhook({type:'email.complained',data:{email_id:o.provider_id}});await e.webhook({type:'email.delivered',data:{email_id:o.provider_id}});await e.refresh();d=e.f.snapshot.workspace.emailDelivery;assert.equal(d.messages[0].status,'complained');assert.equal(d.sequences[0].status,'stopped');assert.equal((await e.f.db.prepare('SELECT COUNT(*) n FROM sales_email_suppressions').first()).n,1);
 });
+
+for(const timing of ['selection','claim'])test(`pausing after scheduler ${timing} preserves the queue for an explicit resume`,async t=>{
+ const e=await emailFixture(t);await e.configure();let paused=false;
+ const pause=async()=>{paused=true;await e.refresh();assert.equal((await e.configure({enabled:false})).status,200);};
+ const db={...e.f.db,async batch(statements){const result=await e.f.db.batch(statements);
+  if(!paused&&timing==='claim'&&statements[0].sql.startsWith("UPDATE sales_email_outbox SET status='sending'"))await pause();
+  return result;
+ },prepare(sql){
+  const wrap=statement=>new Proxy(statement,{get(target,key){
+   if(key==='bind')return(...args)=>wrap(target.bind(...args));
+   if(key==='all')return async()=>{const result=await target.all();
+    if(!paused&&timing==='selection'&&sql.startsWith('SELECT o.* FROM sales_email_outbox o JOIN sales_email_sequences')&&result.results.length){
+     await pause();
+    }
+    return result;
+   };
+   const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+  }});
+  return wrap(e.f.db.prepare(sql));
+ }};
+ const worker=createSalesEmail({db,client:e.client,now:()=>e.clock.time});t.after(()=>worker.close());
+ await worker.processDue();await worker.drain();await e.refresh();
+ assert.equal(paused,true);assert.equal(e.client.sent.length,0);
+ assert.equal(e.f.snapshot.workspace.emailDelivery.sequences[0].status,'active','Pause must preserve the saved delivery sequence');
+ assert.equal(e.f.snapshot.workspace.emailDelivery.messages.filter(m=>m.status==='scheduled').length,4);
+ assert.equal(e.f.snapshot.workspace.emailDelivery.messages[0].attempts,0,'An unsent paused message must not consume a delivery attempt');
+ assert.equal(e.f.snapshot.workspace.emailDelivery.messages[0].first_attempt_at,null);
+ await e.configure();await worker.processDue();await worker.drain();await e.refresh();
+ assert.equal(e.client.sent.length,1);assert.equal(e.f.snapshot.workspace.emailDelivery.messages[0].status,'accepted');
+});
+
+test('a paused retry preserves earlier uncertainty and the original provider deduplication window',async t=>{
+ const e=await emailFixture(t,{send:()=>{throw new EmailDeliveryError('Unknown provider outcome',{uncertain:true,retryable:true});}});
+ await e.configure();const first=(await e.run()).messages[0];e.clock.time+=1200000;let paused=false;
+ const db={...e.f.db,async batch(statements){const result=await e.f.db.batch(statements);
+  if(!paused&&statements[0].sql.startsWith("UPDATE sales_email_outbox SET status='sending'")){
+   paused=true;await e.refresh();assert.equal((await e.configure({enabled:false})).status,200);
+  }
+  return result;
+ }};
+ const worker=createSalesEmail({db,client:e.client,now:()=>e.clock.time});t.after(()=>worker.close());
+ await worker.processDue();await worker.drain();await e.refresh();
+ const pending=e.f.snapshot.workspace.emailDelivery.messages[0];
+ assert.equal(pending.status,'uncertain');assert.equal(pending.uncertain_since,first.uncertain_since);
+ assert.equal(pending.first_attempt_at,first.first_attempt_at);assert.equal(pending.attempts,1);
+ assert.equal(pending.last_error,first.last_error);assert.equal(e.client.sent.length,1);
+ e.clock.time+=24*3600000;await e.configure();await worker.processDue();await worker.drain();await e.refresh();
+ assert.equal(e.client.sent.length,1);assert.equal(e.f.snapshot.workspace.emailDelivery.messages[0].due_at,null);
+});

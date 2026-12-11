@@ -136,7 +136,7 @@ window.BusinessViews = (() => {
       <div class="portfolio-toolbar"><div class="portfolio-filters filter-tabs" aria-label="Filter businesses"><button class="filter-tab active" data-business-filter="all" aria-pressed="true">All businesses <span>${records.length}</span></button><button class="filter-tab" data-business-filter="active" aria-pressed="false">Operating <span>${active}</span></button><button class="filter-tab" data-business-filter="planning" aria-pressed="false">In preparation <span>${records.length - active}</span></button></div><label class="portfolio-search search-box">${ico('search')}<input id="business-search" aria-label="Search my businesses" placeholder="Find a business…" autocomplete="off"></label></div>
       <div class="portfolio-list" id="business-list">${records.map(card).join('')}</div>
       <div class="portfolio-empty empty-state" id="business-empty" ${records.length ? 'hidden' : ''}>${ico('search')}<h2>No businesses match this view.</h2><p>Change the filter or create a new business.</p><button class="button secondary" id="empty-new-business">New business ${ico('arrow')}</button></div>
-      <div class="business-note">${ico('circle')}<p>Demo portfolio · Revenue and profit are illustrative. Each new business starts with input parameters and four preparation phases.</p></div>
+      <div class="business-note">${ico('circle')}<p>${hasSales?'Sales records · Receipts and buyer decisions are entered by the owner. Sample business figures are excluded from the totals above.':'Demo portfolio · Revenue and profit are illustrative. Each new business starts with input parameters and four preparation phases.'}</p></div>
     </div>`;
   }
 

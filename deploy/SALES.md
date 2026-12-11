@@ -27,7 +27,7 @@ Record at least one won or lost outcome for every candidate. A lost opportunity 
 
 Changing upstream inputs invalidates the previous Sales workspace for writing. Its records and exports remain available through **Sales workspace → Workspace history** on the business detail page. Once the new Marketing or supplied inputs are complete, open Sales for the current inputs. Historical enquiries are not silently moved or copied; importing a later run may represent the same customer again, so review them. Receipt references remain unique across project histories. Deleting the project deletes all of its Sales workspaces and records.
 
-Changes use workspace revision checks to reject stale or concurrent writes. Access is restricted to the authenticated project owner and application origin. Credentials and message delivery are handled by existing deployment integrations; Sales introduces no new external communication.
+Changes use workspace revision checks to reject stale or concurrent writes. Access is restricted to the authenticated project owner and application origin. Resend delivery uses private server credentials and requires separate project activation; AI draft preparation has its own control.
 
 ## Automatic AI proposal and follow-up preparation
 

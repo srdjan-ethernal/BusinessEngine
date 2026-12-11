@@ -122,7 +122,14 @@ export function createSalesEmail({db,env={},client=createResendClient({env}),now
   return new Response('Not found',{status:404});
  }
  async function dispatch(o){
-  const g=await guard(o);if(!g){await stop(o.sequence_id,'Inputs changed, recipient stopped or email delivery is unavailable.');return;}
+  const g=await guard(o);if(!g){
+   const sequence=await one('SELECT workspace_id,status FROM sales_email_sequences WHERE id=?',o.sequence_id);
+   if(!sequence||sequence.status!=='active')return;
+   // A pause can happen after the scheduler selected its due rows. Keep the
+   // existing sequence and payloads so explicitly resuming can continue them.
+   if(await current(sequence.workspace_id)&&!(await settings(sequence.workspace_id)).enabled)return;
+   await stop(o.sequence_id,'Inputs changed, recipient stopped or email delivery is unavailable.');return;
+  }
   if(o.uncertain_since&&now()-o.first_attempt_at>=WINDOW){await st('UPDATE sales_email_outbox SET due_at=NULL,last_error=? WHERE id=?','Unknown delivery outside the deduplication window. Check Resend before any resend.',o.id).run();return;}
   const lease=randomUUID(),at=now(),day=Math.floor(at/DAY)*DAY,claimed=await db.batch([
    st("UPDATE sales_email_outbox SET status='sending',lease_token=?,lease_expires=?,attempts=attempts+1,first_attempt_at=COALESCE(first_attempt_at,?),updated_at=? WHERE id=? AND status IN ('scheduled','failed','uncertain') AND due_at<=? AND (SELECT COUNT(*) FROM sales_email_attempts a JOIN sales_email_outbox b ON b.id=a.outbox_id JOIN sales_email_sequences s ON s.id=b.sequence_id WHERE s.workspace_id=? AND a.created_at>=?)<?",lease,at+120000,at,at,o.id,at,g.w.id,day,g.settings.daily_limit),
@@ -130,12 +137,21 @@ export function createSalesEmail({db,env={},client=createResendClient({env}),now
   ]);if(!claimed[0].meta?.changes)return;
   const controller=new AbortController(),entry={controller,sequence:o.sequence_id,workspace:g.w.id,owner:g.w.owner_id,business:g.w.business_id,promise:null};active.set(o.id,entry);
   entry.promise=(async()=>{
+   let dispatched=false;
    try{
     const fresh=await guard(o);if(!fresh||!await one("SELECT id FROM sales_email_outbox WHERE id=? AND status='sending' AND lease_token=? AND EXISTS(SELECT 1 FROM sales_email_sequences s WHERE s.id=sales_email_outbox.sequence_id AND s.status='active') AND EXISTS(SELECT 1 FROM sales_workspaces WHERE id=? AND revision=? AND "+ACTIVE_SALES_SQL+" AND EXISTS(SELECT 1 FROM sales_email_settings WHERE workspace_id=sales_workspaces.id AND enabled=1))",o.id,lease,fresh.w.id,fresh.w.revision))throw new EmailDeliveryError('Sales changed before sending. The message was not dispatched.',{retryable:true});
-    const response=await client.send(JSON.parse(o.payload_json),{idempotencyKey:'businessengine/'+o.id,signal:controller.signal});
+    dispatched=true;const response=await client.send(JSON.parse(o.payload_json),{idempotencyKey:'businessengine/'+o.id,signal:controller.signal});
     if(!await one('SELECT id FROM sales_email_outbox WHERE id=?',o.id))return;
     await accept(o,response.id);await st("UPDATE sales_email_attempts SET outcome='accepted',updated_at=? WHERE id=?",now(),lease).run();await activity(g.w,'email_accepted_by_resend',{messageId:o.id,providerId:response.id,recipient:g.sequence.recipient},g.sequence.opportunity_id);await applyEvents();
    }catch(error){
+    if(!dispatched&&await current(g.w.id)&&!(await settings(g.w.id)).enabled){
+     // Nothing reached the provider. Release this claim instead of recording a
+     // failed/uncertain send or delaying a deliberate resume for twenty minutes.
+     await db.batch([
+      st("UPDATE sales_email_outbox SET status=CASE WHEN EXISTS(SELECT 1 FROM sales_email_sequences WHERE id=sequence_id AND status='active') THEN ? ELSE 'cancelled' END,due_at=CASE WHEN EXISTS(SELECT 1 FROM sales_email_sequences WHERE id=sequence_id AND status='active') THEN due_at ELSE NULL END,attempts=MAX(0,attempts-1),first_attempt_at=CASE WHEN attempts=1 THEN NULL ELSE first_attempt_at END,last_error=?,lease_token='',lease_expires=0,updated_at=? WHERE id=? AND status='sending' AND lease_token=?",o.status,o.last_error??null,now(),o.id,lease),
+      st('DELETE FROM sales_email_attempts WHERE id=?',lease)
+     ]);return;
+    }
     const uncertain=error.uncertain===true||!(error instanceof EmailDeliveryError),retry=error.retryable===true||uncertain;
     await st("UPDATE sales_email_outbox SET status=?,due_at=?,uncertain_since=CASE WHEN ? THEN COALESCE(uncertain_since,?) ELSE uncertain_since END,last_error=?,lease_token='',lease_expires=0,updated_at=? WHERE id=? AND status='sending' AND lease_token=?",uncertain?'uncertain':'failed',retry?now()+RETRY:null,uncertain?1:0,now(),error instanceof EmailDeliveryError?error.message:'Email delivery outcome is unknown. Check Resend before resending.',now(),o.id,lease).run();await st('UPDATE sales_email_attempts SET outcome=?,updated_at=? WHERE id=?',uncertain?'uncertain':'failed',now(),lease).run();
    }

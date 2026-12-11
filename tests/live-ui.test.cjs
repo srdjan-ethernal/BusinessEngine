@@ -113,4 +113,5 @@ test('recorded Sales opens its workspace and exports the completed snapshot with
 test('business views report Sales receipts and exclude pre-existing sample revenue and profit',()=>{
  const app=fixture(),record=clone(app.business);record.meta.earned=999999;record.meta.profit=888888;record.salesSummary={source:'owner-recorded',receivedCents:200000,wonDeals:1,workspaces:1};app.set(record);app.run(read('business.js'));
  const detail=app.run('window.BusinessViews.detail(state)'),home=app.run('window.BusinessViews.home(portfolio)');for(const html of [detail,home]){assert.match(html,/Recorded receipts/);assert.match(html,/€2,000/);assert.match(html,/Won deals/);assert.doesNotMatch(html,/€999,999|€888,888/);}assert.match(detail,/Profit<\/small><strong>Not recorded/);assert.match(detail,/#sales\/live-business/);
+ assert.match(home,/Sales records · Receipts and buyer decisions are entered by the owner/);assert.doesNotMatch(home,/Demo portfolio/);
 });
