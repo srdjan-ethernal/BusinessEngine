@@ -61,7 +61,7 @@ export function createProjectPitches({db,configuration,now=Date.now,env={},rende
   return json({pitch:metadata(await one('SELECT * FROM project_pitches WHERE id=?',body.requestId))},202);
  }
  async function run(row,settings,controller){
-  const guard="id=? AND status='running' AND lease_expires>?";
+  const guard="id=? AND status='running' AND lease_expires>? AND EXISTS(SELECT 1 FROM businesses b WHERE b.owner_id=project_pitches.owner_id AND b.id=project_pitches.business_id AND COALESCE(json_extract(b.record_json,'$.archivedAt'),0)=0)";
   const check=async()=>{if(controller.signal.aborted||!await one('SELECT id FROM project_pitches WHERE '+guard,row.id,now()))throw new DOMException('Pitch generation stopped.','AbortError');};
   const emit=async event=>{if(event.event==='request_started')await check();const result=await logs.record({...event,ownerId:row.owner_id,businessId:row.business_id,runId:row.id,taskKey:'pitch:'+row.kind,provider:row.provider,model:row.model,details:{operation:'pitch',pitchType:row.kind,...event.details}});if(!result.recorded)throw new DOMException('Project deleted.','AbortError');return result;};
   try{
@@ -89,7 +89,7 @@ export function createProjectPitches({db,configuration,now=Date.now,env={},rende
   if(closed)return;
   await st("UPDATE project_pitches SET status='failed',error='Generation was interrupted before its outcome was saved. A provider call may have been billed. Request a new version when ready.',updated_at=? WHERE status='running' AND lease_expires<=?",now(),now()).run();
   const settings=config();if(!settings.ready||!settings.client?.ready||active.size>=2)return;
-  const queued=await all("SELECT * FROM project_pitches WHERE status='queued' ORDER BY created_at,id LIMIT ?",2-active.size);
+  const queued=await all("SELECT * FROM project_pitches WHERE status='queued' AND EXISTS(SELECT 1 FROM businesses b WHERE b.owner_id=project_pitches.owner_id AND b.id=project_pitches.business_id AND COALESCE(json_extract(b.record_json,'$.archivedAt'),0)=0) ORDER BY created_at,id LIMIT ?",2-active.size);
   for(const row of queued){
    if(row.provider!==settings.provider||row.model!==settings.model){await st("UPDATE project_pitches SET status='failed',error='AI settings changed. Request a new version using the current model.',updated_at=? WHERE id=? AND status='queued'",now(),row.id).run();continue;}
    const claimed=await st("UPDATE project_pitches SET status='running',lease_expires=?,updated_at=? WHERE id=? AND status='queued'",now()+15*60*1000,now(),row.id).run();if(!claimed.meta?.changes)continue;

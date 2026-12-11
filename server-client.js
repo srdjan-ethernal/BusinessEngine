@@ -149,6 +149,7 @@
         : request(`/businesses/${encodeURIComponent(record.id)}`, {method: 'PUT', body: {record, expectedRevision: record.revision}});
     },
     stage(id, stage, action, expectedRevision) { return request(`/businesses/${encodeURIComponent(id)}/stages/${stage}/${action}`, {method: 'POST', body: expectedRevision === undefined ? {} : {expectedRevision}}); },
+    archiveProject(id,archived,expectedRevision) { return request(`/businesses/${encodeURIComponent(id)}/archive`,{method:'POST',body:{archived,expectedRevision}}); },
     async deleteProject(id, expectedRevision) {
       const result = await request(`/businesses/${encodeURIComponent(id)}`, {method:'DELETE',body:{expectedRevision}});
       if (result?.deletedId !== id) throw new Error('The server did not confirm which project was deleted. Refresh your workspace before trying again.');

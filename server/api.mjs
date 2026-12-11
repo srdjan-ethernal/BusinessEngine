@@ -32,6 +32,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   });
   const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
   const businessGuard = 'EXISTS (SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND mutation_token=?)';
+  const notArchived = "COALESCE(json_extract(record_json,'$.archivedAt'),0)=0";
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
   const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales}});
@@ -320,7 +321,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       meta.status = meta.startedOn ? 'active' : 'planning';
     }
     return { version: 1, id: input.id, params: cleanParams, created: !!input.created,
-      activeStep: Math.max(0, Math.min(4, Number(input.activeStep) || 0)), savedAt: now(), meta };
+      activeStep: Math.max(0, Math.min(4, Number(input.activeStep) || 0)), savedAt: now(), meta,...(imported&&Number.isSafeInteger(input.archivedAt)&&input.archivedAt>0?{archivedAt:input.archivedAt}:{}) };
   }
 
   function initialJobs(ownerId, record, timestamp, imported) {
@@ -379,7 +380,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     record.savedAt = row.updated_at;
     record.phases = durations.map((duration, index) => {
       const job = jobRows.find(item => item.stage === index + 1);
-      const autoResume = liveStage(index+1)?{enabled:job?.status==='running'||job?.status==='paused'&&!!job.last_error,intervalMs:AUTO_RESUME_INTERVAL,nextAttemptAt:job?.status==='paused'&&job.last_error?job.updated_at+AUTO_RESUME_INTERVAL:null}:undefined;
+      const autoResume = liveStage(index+1)?{enabled:!record.archivedAt&&(job?.status==='running'||job?.status==='paused'&&!!job.last_error),intervalMs:AUTO_RESUME_INTERVAL,nextAttemptAt:!record.archivedAt&&job?.status==='paused'&&job.last_error?job.updated_at+AUTO_RESUME_INTERVAL:null}:undefined;
       return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, ...(job.last_error ? { error: job.last_error } : {}),...(autoResume?{autoResume}:{}) }
         : { status: 'idle', started: 0, elapsed: 0, duration };
     });
@@ -453,7 +454,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     // Keyset pagination skips obsolete brief snapshots without letting eight
     // ineligible records permanently hide a later resumable project.
     while(attempts<8){
-      const candidates=await rows(`SELECT j.*,b.revision FROM jobs j JOIN businesses b ON b.owner_id=j.owner_id AND b.id=j.business_id WHERE j.stage IN (${[1,2,3].filter(liveStage).join(',')}) AND j.status='paused' AND j.last_error IS NOT NULL AND j.updated_at<=? AND EXISTS(SELECT 1 FROM pmf_runs r WHERE r.owner_id=j.owner_id AND r.business_id=j.business_id AND r.stage=j.stage AND r.status!='superseded')${ownerId?' AND j.owner_id=?':''}${cursor?' AND (j.updated_at,j.owner_id,j.business_id,j.stage)>(?,?,?,?)':''} ORDER BY j.updated_at,j.owner_id,j.business_id,j.stage LIMIT 32`,now()-AUTO_RESUME_INTERVAL,...(ownerId?[ownerId]:[]),...(cursor||[]));
+      const candidates=await rows(`SELECT j.*,b.revision FROM jobs j JOIN businesses b ON b.owner_id=j.owner_id AND b.id=j.business_id WHERE COALESCE(json_extract(b.record_json,'$.archivedAt'),0)=0 AND j.stage IN (${[1,2,3].filter(liveStage).join(',')}) AND j.status='paused' AND j.last_error IS NOT NULL AND j.updated_at<=? AND EXISTS(SELECT 1 FROM pmf_runs r WHERE r.owner_id=j.owner_id AND r.business_id=j.business_id AND r.stage=j.stage AND r.status!='superseded')${ownerId?' AND j.owner_id=?':''}${cursor?' AND (j.updated_at,j.owner_id,j.business_id,j.stage)>(?,?,?,?)':''} ORDER BY j.updated_at,j.owner_id,j.business_id,j.stage LIMIT 32`,now()-AUTO_RESUME_INTERVAL,...(ownerId?[ownerId]:[]),...(cursor||[]));
       if(!candidates.length)return;
       for(const job of candidates){
         cursor=[job.updated_at,job.owner_id,job.business_id,job.stage];
@@ -492,7 +493,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     // later projects. One JSON parameter keeps this below D1's bind limit.
     const active=JSON.stringify([...activeJobs.values()]);
     const liveStages=[1,2,3].filter(liveStage),liveSql=liveStages.join(',');
-    const due = await rows(`SELECT * FROM jobs WHERE status='running'${liveStages.length?` AND (stage IN (${liveSql}) OR started_at + duration_ms - elapsed_ms <= ?)`:" AND started_at + duration_ms - elapsed_ms <= ?"}${!allowLive&&liveStages.length?` AND stage NOT IN (${liveSql})`:''}${ownerId ? ' AND owner_id=?' : ''} AND NOT EXISTS(SELECT 1 FROM json_each(?) a WHERE json_extract(a.value,'$.owner')=jobs.owner_id AND json_extract(a.value,'$.business')=jobs.business_id AND json_extract(a.value,'$.stage')=jobs.stage AND json_extract(a.value,'$.token')=jobs.token) ORDER BY updated_at LIMIT 8`, now(), ...(ownerId ? [ownerId] : []),active);
+    const due = await rows(`SELECT * FROM jobs WHERE status='running' AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=jobs.owner_id AND id=jobs.business_id AND ${notArchived})${liveStages.length?` AND (stage IN (${liveSql}) OR started_at + duration_ms - elapsed_ms <= ?)`:" AND started_at + duration_ms - elapsed_ms <= ?"}${!allowLive&&liveStages.length?` AND stage NOT IN (${liveSql})`:''}${ownerId ? ' AND owner_id=?' : ''} AND NOT EXISTS(SELECT 1 FROM json_each(?) a WHERE json_extract(a.value,'$.owner')=jobs.owner_id AND json_extract(a.value,'$.business')=jobs.business_id AND json_extract(a.value,'$.stage')=jobs.stage AND json_extract(a.value,'$.token')=jobs.token) ORDER BY updated_at LIMIT 8`, now(), ...(ownerId ? [ownerId] : []),active);
     let completed = 0;
     for (const job of due)if(allowLive||!liveStage(job.stage)){
       if(dispatchLive&&liveStage(job.stage)){
@@ -561,9 +562,40 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     return json({deletedId:id});
   }
 
+  async function archive(ownerId,id,input) {
+    const row=await findBusiness(ownerId,id);
+    if(typeof input.archived!=='boolean')fail(400,'Choose whether to archive or restore the project.');
+    if(!Number.isInteger(input.expectedRevision)||input.expectedRevision!==row.revision)fail(409,'This project changed. Refresh before archiving or restoring it.');
+    const record=JSON.parse(row.record_json),timestamp=now(),mutation=token(),guardValues=[ownerId,id,mutation];
+    if(Boolean(record.archivedAt)===input.archived)return json({business:await business(ownerId,id)});
+    record.archivedAt=input.archived?timestamp:null;
+    const queries=[statement('UPDATE businesses SET record_json=?,revision=revision+1,mutation_token=?,updated_at=? WHERE owner_id=? AND id=? AND revision=? AND mutation_token=?',encoded(record),mutation,timestamp,ownerId,id,row.revision,row.mutation_token)];
+    if(input.archived){
+      queries.push(
+        statement(`UPDATE jobs SET elapsed_ms=CASE WHEN status='running' THEN MIN(duration_ms,elapsed_ms+MAX(0,?-started_at)) ELSE elapsed_ms END,status=CASE WHEN status='running' THEN 'paused' ELSE status END,started_at=0,token=CASE WHEN status IN ('running','paused') THEN ? ELSE token END,last_error=NULL,updated_at=? WHERE owner_id=? AND business_id=? AND ${businessGuard}`,timestamp,token(),timestamp,ownerId,id,...guardValues),
+        statement(`UPDATE pmf_runs SET status='paused',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND status IN ('running','paused') AND ${businessGuard}`,timestamp,ownerId,id,...guardValues),
+        statement(`UPDATE project_pitches SET status='failed',error='Project archived. Restore it before requesting a new version.',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND status IN ('queued','running') AND ${businessGuard}`,timestamp,ownerId,id,...guardValues),
+        statement(`UPDATE marketing_campaigns SET automation_enabled=0,revision=revision+1,updated_at=? WHERE owner_id=? AND business_id=? AND ${businessGuard}`,timestamp,ownerId,id,...guardValues),
+        statement(`UPDATE marketing_posts SET status='draft',updated_at=? WHERE status='scheduled' AND campaign_id IN (SELECT id FROM marketing_campaigns WHERE owner_id=? AND business_id=?) AND ${businessGuard}`,timestamp,ownerId,id,...guardValues),
+        statement(`UPDATE sales_workspaces SET revision=revision+1,updated_at=? WHERE owner_id=? AND business_id=? AND ${businessGuard}`,timestamp,ownerId,id,...guardValues),
+        ...['sales_automation_settings','sales_email_settings'].map(table=>statement(`UPDATE ${table} SET enabled=0,updated_at=? WHERE workspace_id IN (SELECT id FROM sales_workspaces WHERE owner_id=? AND business_id=?) AND ${businessGuard}`,timestamp,ownerId,id,...guardValues)),
+        statement(`UPDATE sales_ai_jobs SET status='cancelled',error='Project archived.',retry_at=NULL,lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND status IN ('queued','running','failed') AND ${businessGuard}`,timestamp,ownerId,id,...guardValues)
+      );
+    }
+    const result=await db.batch(queries);
+    if(!result[0]?.meta?.changes)fail(409,'This project changed. Refresh before archiving or restoring it.');
+    if(input.archived){
+      pitches?.cancelDeleted?.(ownerId,id);
+      sales?.cancelDeleted?.(ownerId,id);
+      if(typeof engine?.cancel==='function')await engine.cancel(ownerId,id,{staleOnly:true,unfinishedOnly:true});
+    }
+    return json({business:await business(ownerId,id)});
+  }
+
   async function stageAction(ownerId, id, stage, action, input) {
     const row = await findBusiness(ownerId, id);
     const record = JSON.parse(row.record_json);
+    if(record.archivedAt)fail(409,'This project is archived. Restore it before continuing.');
     if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision) fail(409, 'This business changed. Refresh it before continuing.');
     const job = await first('SELECT * FROM jobs WHERE owner_id=? AND business_id=? AND stage=?', ownerId, id, stage);
     if (!job) fail(404, 'Stage not found.');
@@ -686,6 +718,8 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
       if (!validId(id)) fail(400, 'Invalid business ID.');
       const suffix = match[2] || '';
+      if(method==='POST'&&suffix==='archive')return await archive(ownerId,id,await body(request));
+      if(method!=='GET'&&method!=='DELETE'&&JSON.parse((await findBusiness(ownerId,id)).record_json).archivedAt)fail(409,'This project is archived. Restore it before making changes.');
       if(/^pitches(?:\/|$)/.test(suffix)){if(!pitches)fail(422,'Project pitches require the Node/Hetzner server workspace.');return await pitches.handle(request,ownerId,id,suffix);}
       if(startingInputs&&/^starting-(?:documents|point)(?:\/|$)/.test(suffix)){const response=await startingInputs.handle(request,ownerId,id,suffix);if(response)return response;}
       if(sales&&/^sales(?:\/|$)/.test(suffix))return await sales.handle(request,ownerId,id,suffix);

@@ -87,12 +87,16 @@ window.BusinessViews = (() => {
     const date = new Date(parts[0], parts[1] - 1, parts[2]);
     return Number.isNaN(date.getTime()) ? esc(value) : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
   };
-  const status = record => isOperating(record) ? ['Operating', 'complete'] : record.meta?.status === 'validation' ? ['Validated', ''] : ['Not started', ''];
+  const status = record => record.archivedAt?['Archived','']:isOperating(record) ? ['Operating', 'complete'] : record.meta?.status === 'validation' ? ['Validated', ''] : ['Not started', ''];
   const phaseStatus = value => ({ complete: 'Complete', running: 'In progress', paused: 'Paused', idle: 'Not started' })[value] || 'Not started';
   const safeMoney = value => money(Number(value) || 0);
 
   function deleteAction(record) {
     return `<button type="button" class="button ghost business-delete-action" data-delete-business="${esc(record.id)}" aria-label="Delete project ${esc(record.params.name)}">Delete project</button>`;
+  }
+
+  function archiveAction(record) {
+    return `<button type="button" class="button ghost business-archive-action" data-archive-business="${esc(record.id)}" aria-label="${record.archivedAt?'Restore':'Archive'} project ${esc(record.params.name)}">${record.archivedAt?'Restore project':'Archive project'}</button>`;
   }
 
   function mark(record) {
@@ -114,28 +118,29 @@ window.BusinessViews = (() => {
   function card(record) {
     const p = profile(record), m = values(record), [label, kind] = status(record);
     const lastMonth = m.monthlyRevenue[m.monthlyRevenue.length - 1];
-    return `<article class="business-card" data-business-card="${esc(record.id)}" data-business-status="${isOperating(record) ? 'active' : 'planning'}" data-business-search="${esc(`${record.params.name} ${p.label} ${record.params.industry}`.toLocaleLowerCase())}">
+    return `<article class="business-card" data-business-card="${esc(record.id)}" data-business-status="${record.archivedAt?'archived':isOperating(record)?'active':'planning'}" data-business-search="${esc(`${record.params.name} ${p.label} ${record.params.industry}`.toLocaleLowerCase())}">
       <div class="business-card-head">${mark(record)}${statusPill(label, kind)}</div>
       <div class="business-kind">${p.label}</div><h2 class="business-name">${esc(record.params.name)}</h2>
       <p class="business-description">${esc(m.description || p.summary)}</p>
       <dl class="business-card-metrics"><div><dt>Started operating</dt><dd class="business-date ${isOperating(record) ? '' : 'business-not-started'}">${dateLabel(m.startedOn)}</dd></div><div><dt>${recordedSales(record)?'Recorded receipts':'Revenue to date'}</dt><dd>${safeMoney(recordedSales(record)?record.salesSummary.receivedCents/100:m.earned)}</dd></div><div><dt>${recordedSales(record)?'Won deals':'Profit to date'}</dt><dd>${recordedSales(record)?number(record.salesSummary.wonDeals):safeMoney(m.profit)}</dd></div></dl>
       <div class="business-trend"><div class="business-trend-label"><small>${recordedSales(record)?'SALES RECORDS':isOperating(record) ? 'LATEST MONTH' : 'NEXT STEP'}</small><strong>${recordedSales(record)?'Open business details':isOperating(record) ? safeMoney(lastMonth?.value) : !record.created ? 'Input parameters' : phaseCount(record) === 4 ? 'Start operating' : phaseLabels[Math.min(3, phaseCount(record))]}</strong></div>${sparkline(record)}</div>
-      <div class="business-card-foot"><span class="business-stage-mini">${ico(phaseCount(record) === 4 ? 'check' : 'clock')} ${phaseCount(record)} / 4 preparation phases</span><div class="business-card-actions"><button class="button ghost business-card-action" data-open-business="${esc(record.id)}">View details ${ico('arrow')}</button>${deleteAction(record)}</div></div>
+      <div class="business-card-foot"><span class="business-stage-mini">${ico(phaseCount(record) === 4 ? 'check' : 'clock')} ${phaseCount(record)} / 4 preparation phases</span><div class="business-card-actions"><button class="button ghost business-card-action" data-open-business="${esc(record.id)}">View details ${ico('arrow')}</button>${archiveAction(record)}${deleteAction(record)}</div></div>
     </article>`;
   }
 
   function home(portfolio) {
-    const records = portfolio.businesses || [];
-    const hasSales=records.some(recordedSales),receipts=records.filter(recordedSales).reduce((sum,r)=>sum+r.salesSummary.receivedCents/100,0),wonDeals=records.filter(recordedSales).reduce((sum,r)=>sum+r.salesSummary.wonDeals,0);
-    const earned = records.reduce((sum, r) => sum + Number(values(r).earned || 0), 0);
-    const profit = records.reduce((sum, r) => sum + Number(values(r).profit || 0), 0);
+    const allRecords=portfolio.businesses||[],records=allRecords.filter(record=>!record.archivedAt),archived=allRecords.filter(record=>record.archivedAt).sort((a,b)=>b.archivedAt-a.archivedAt);
+    const hasSales=allRecords.some(recordedSales),receipts=allRecords.filter(recordedSales).reduce((sum,r)=>sum+r.salesSummary.receivedCents/100,0),wonDeals=allRecords.filter(recordedSales).reduce((sum,r)=>sum+r.salesSummary.wonDeals,0);
+    const earned = allRecords.reduce((sum, r) => sum + Number(values(r).earned || 0), 0);
+    const profit = allRecords.reduce((sum, r) => sum + Number(values(r).profit || 0), 0);
     const active = records.filter(isOperating).length;
     return `<div class="portfolio-home">
       ${heading('YOUR PORTFOLIO. YOUR NEXT STEP.', 'My business', 'From the first idea to daily operations. All your businesses in one place.', `<div class="portfolio-header-actions"><button class="button primary portfolio-new" id="new-business">${ico('spark')}New business ${ico('arrow')}</button></div>`)}
       <div class="portfolio-stats result-stats"><div class="stat-card highlight"><small>${hasSales?'Recorded receipts':'Total revenue to date'}</small><strong>${safeMoney(hasSales?receipts:earned)}</strong><p>${hasSales?'Owner-entered Sales records across project histories':'Across all businesses since launch'}</p></div><div class="stat-card"><small>${hasSales?'Won deals':'Total profit'}</small><strong>${hasSales?number(wonDeals):safeMoney(profit)}</strong><p>${hasSales?'Deals with accepted quotations':'After operating costs'}</p></div><div class="stat-card"><small>Operating businesses</small><strong>${active}<span class="business-stat-suffix"> / ${records.length}</span></strong><p>Businesses that have launched</p></div><div class="stat-card"><small>In preparation</small><strong>${records.length - active}</strong><p>From parameters to the first sale</p></div></div>
-      <div class="portfolio-toolbar"><div class="portfolio-filters filter-tabs" aria-label="Filter businesses"><button class="filter-tab active" data-business-filter="all" aria-pressed="true">All businesses <span>${records.length}</span></button><button class="filter-tab" data-business-filter="active" aria-pressed="false">Operating <span>${active}</span></button><button class="filter-tab" data-business-filter="planning" aria-pressed="false">In preparation <span>${records.length - active}</span></button></div><label class="portfolio-search search-box">${ico('search')}<input id="business-search" aria-label="Search my businesses" placeholder="Find a business…" autocomplete="off"></label></div>
+      <div class="portfolio-toolbar"><div class="portfolio-filters filter-tabs" aria-label="Filter businesses"><button class="filter-tab active" data-business-filter="all" aria-pressed="true">All businesses <span>${allRecords.length}</span></button><button class="filter-tab" data-business-filter="active" aria-pressed="false">Operating <span>${active}</span></button><button class="filter-tab" data-business-filter="planning" aria-pressed="false">In preparation <span>${records.length - active}</span></button></div><label class="portfolio-search search-box">${ico('search')}<input id="business-search" aria-label="Search my businesses" placeholder="Find a business…" autocomplete="off"></label></div>
       <div class="portfolio-list" id="business-list">${records.map(card).join('')}</div>
-      <div class="portfolio-empty empty-state" id="business-empty" ${records.length ? 'hidden' : ''}>${ico('search')}<h2>No businesses match this view.</h2><p>Change the filter or create a new business.</p><button class="button secondary" id="empty-new-business">New business ${ico('arrow')}</button></div>
+      <section class="portfolio-archive" id="business-archive" ${archived.length?'':'hidden'}><div class="portfolio-archive-heading"><div><h2>Archived projects <span>${archived.length}</span></h2><p>Saved for reference. Research, publishing and email automation are stopped. Restore a project to resume work manually.</p></div></div><div class="portfolio-list">${archived.map(card).join('')}</div></section>
+      <div class="portfolio-empty empty-state" id="business-empty" ${allRecords.length ? 'hidden' : ''}>${ico('search')}<h2>No businesses match this view.</h2><p>Change the filter or create a new business.</p><button class="button secondary" id="empty-new-business">New business ${ico('arrow')}</button></div>
       <div class="business-note">${ico('circle')}<p>${hasSales?'Sales records · Receipts and buyer decisions are entered by the owner. Sample business figures are excluded from the totals above.':'Demo portfolio · Revenue and profit are illustrative. Each new business starts with input parameters and four preparation phases.'}</p></div>
     </div>`;
   }
@@ -208,7 +213,8 @@ window.BusinessViews = (() => {
   function detail(record) {
     const m = values(record), p = profile(record), [label, kind] = status(record);
     return `<div class="business-detail"><button class="button ghost business-back" id="back-businesses">← My business</button>
-      ${heading(p.label, esc(record.params.name), esc(m.description || p.summary), `<div class="business-title-actions">${statusPill(label, kind)}<button class="button secondary" data-business-step="0">${ico('edit')}Project parameters</button><a class="button secondary" href="#pitches/${encodeURIComponent(record.id)}">Project pitches</a>${recordedSales(record)?salesLink(record):''}${deleteAction(record)}</div>`)}
+      ${heading(p.label, esc(record.params.name), esc(m.description || p.summary), `<div class="business-title-actions">${statusPill(label, kind)}<button class="button secondary" data-business-step="0">${ico('edit')}Project parameters</button><a class="button secondary" href="#pitches/${encodeURIComponent(record.id)}">Project pitches</a>${recordedSales(record)?salesLink(record):''}${archiveAction(record)}${deleteAction(record)}</div>`)}
+      ${record.archivedAt?'<div class="business-archive-notice" role="status"><strong>Archived project</strong><p>All saved results remain available. Research, scheduled publishing and Sales automation are paused. Restore this project before making changes; work will not restart automatically.</p></div>':''}
       <div class="result-stats business-detail-stats">${stat(recordedSales(record)?'Recorded receipts':'Revenue to date', safeMoney(recordedSales(record)?record.salesSummary.receivedCents/100:m.earned), recordedSales(record)?'Owner-entered receipts across all histories':isOperating(record) ? `Operating since ${dateLabel(m.startedOn)}` : 'The business has not launched yet', true)}${stat(recordedSales(record)?'Won deals':'Profit to date',recordedSales(record)?number(record.salesSummary.wonDeals):safeMoney(m.profit),recordedSales(record)?'Deals with accepted quotations':'Revenue after costs')}${recordedSales(record)?stat('Profit','Not recorded','Costs are not tracked in Sales'):stat(p.unit, number(m.orders), isOperating(record) ? 'Recorded since launch' : 'Awaiting business launch')}${stat('Business preparation', `${phaseCount(record)} <span class="business-stat-suffix">/ 4</span>`, 'Completed wizard phases')}</div>
       ${lifecycle(record)}
       <div class="business-tabs filter-tabs" role="tablist" aria-label="Business details"><button class="filter-tab active" role="tab" id="business-tab-overview" data-business-tab="overview" aria-selected="true" aria-pressed="true" aria-controls="business-pane-overview">Overview</button><button class="filter-tab" role="tab" id="business-tab-preparation" data-business-tab="preparation" aria-selected="false" aria-pressed="false" aria-controls="business-pane-preparation" tabindex="-1">Preparation</button><button class="filter-tab" role="tab" id="business-tab-operations" data-business-tab="operations" aria-selected="false" aria-pressed="false" aria-controls="business-pane-operations" tabindex="-1">Operations</button></div>
@@ -224,6 +230,7 @@ window.BusinessViews = (() => {
     if (!root) return;
     root.querySelectorAll('[data-open-business]').forEach(button => button.onclick = () => handlers.openBusiness(button.dataset.openBusiness));
     root.querySelectorAll('[data-delete-business]').forEach(button => button.onclick = () => handlers.deleteBusiness(button.dataset.deleteBusiness));
+    root.querySelectorAll('[data-archive-business]').forEach(button => button.onclick = () => handlers.archiveBusiness(button.dataset.archiveBusiness));
     root.querySelector('#new-business').onclick = handlers.newBusiness;
     root.querySelector('#empty-new-business').onclick = handlers.newBusiness;
     let filter = 'all';
@@ -231,12 +238,15 @@ window.BusinessViews = (() => {
     const applyFilter = () => {
       const query = search.value.trim().toLocaleLowerCase();
       let count = 0;
+      let archivedCount = 0;
       root.querySelectorAll('[data-business-card]').forEach(item => {
         const visible = (filter === 'all' || item.dataset.businessStatus === filter) && item.dataset.businessSearch.includes(query);
         item.hidden = !visible;
         if (visible) count++;
+        if (visible&&item.dataset.businessStatus==='archived')archivedCount++;
       });
       root.querySelector('#business-empty').hidden = count > 0;
+      root.querySelector('#business-archive').hidden=archivedCount===0;
     };
     root.querySelectorAll('[data-business-filter]').forEach(button => button.onclick = () => {
       filter = button.dataset.businessFilter;
@@ -251,6 +261,7 @@ window.BusinessViews = (() => {
     if (!root) return;
     root.querySelector('#back-businesses').onclick = handlers.back;
     root.querySelectorAll('[data-delete-business]').forEach(button => button.onclick = () => handlers.deleteBusiness(button.dataset.deleteBusiness));
+    root.querySelectorAll('[data-archive-business]').forEach(button => button.onclick = () => handlers.archiveBusiness(button.dataset.archiveBusiness));
     root.querySelectorAll('[data-business-step]').forEach(button => button.onclick = () => handlers.openStep(Number(button.dataset.businessStep)));
     root.querySelectorAll('[data-business-results]').forEach(button => button.onclick = handlers.results);
     root.querySelectorAll('[data-business-launch]').forEach(button => button.onclick = handlers.launch);

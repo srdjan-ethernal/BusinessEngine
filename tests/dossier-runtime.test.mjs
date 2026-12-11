@@ -86,3 +86,18 @@ test('published reports retain their actual page counts outside the former 20-30
   const f=fixture(async(_,ctx)=>{for(let id=1;id<=100;id++)await ctx.saveDossier({...dossier(id),pageCount},pdf);return output();});t.after(()=>f.close());await f.create();await f.start();assert.equal((await f.api.processDue()).completed,1);assert.equal((await f.project()).phases[0].status,'complete');assert.equal((await f.db.prepare('SELECT MIN(page_count) AS n FROM plan_dossiers').first()).n,pageCount);
  }
 });
+
+
+test('archived projects retain downloadable PDFs and assessments without restarting a completed stage',async t=>{
+ const f=fixture(async(_,ctx)=>{for(let id=1;id<=100;id++)await ctx.saveDossier(dossier(id),pdf);return output();});t.after(()=>f.close());
+ await f.create();await f.start();await f.api.processDue();
+ const project=await f.project();
+ let response=await f.call('/api/businesses/dossier-business/archive','POST',{archived:true,expectedRevision:project.revision});assert.equal(response.status,200);
+ let archived=await f.project();assert.ok(archived.archivedAt);assert.equal(archived.phases[0].status,'complete');
+ assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM plan_dossiers').first()).n,100);
+ response=await f.call('/api/businesses/dossier-business/plans/1/pdf');assert.equal(response.status,200);assert.deepEqual(new Uint8Array(await response.arrayBuffer()),pdf);
+ assert.equal((await f.call('/api/businesses/dossier-business/evaluations/1/1')).status,200);
+ await f.api.processDue();assert.equal(f.calls,1);
+ assert.equal((await f.call('/api/businesses/dossier-business/archive','POST',{archived:false,expectedRevision:archived.revision})).status,200);
+ await f.api.processDue();assert.equal(f.calls,1);assert.equal((await f.project()).phases[0].status,'complete');
+});

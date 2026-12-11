@@ -62,6 +62,12 @@ Real PMF or GTM research paused by an error is automatically retried every 20 mi
 
 PMF chapter citation recovery supplies the exact invalid source IDs and the proposal-specific allowlist to the model. Founder inputs such as `brief` and `concept` are not external citations. Recovery retains accepted chapters, research, saved PDFs and the existing request/token ledger. After three invalid-citation answers for the same chapter, automatic retries stop with an explicit error; manual Resume remains available. The count is saved across server restarts. Older unfinished drafts receive these correction instructions on their next attempt without restarting PMF.
 
+## Project archive
+
+Choose **Archive project** on a portfolio card or project details. Archived projects appear below the active list, keep all saved plans, PDFs, scores, documents, pitches and Sales history, and remain searchable. Archiving pauses research and its automatic retries, cancels unfinished AI drafts, and disables scheduled social publishing and Sales email automation. Requests already accepted by an external provider may still finish; their usage and receipts remain recorded.
+
+**Restore project** returns the project to the active list without restarting work. Resume research or explicitly re-enable a campaign or Sales automation when ready. Previously queued pitches and cancelled Sales drafts require a new request. Archiving is stored in project metadata and needs no database schema migration. The static demo also preserves archived records in browser storage.
+
 ## Persistence and stage behavior
 
 Server mode stores business briefs, stage jobs, ranked ideas, detailed analysis JSON/PDF artifacts and each agent's score, reasoning, evidence and suggested next step. Selecting an average score opens those saved evaluations. Marketing retains its separate combined ranking: 40% saved agent readiness and 60% recorded campaign performance for real stage-3 runs; simulated results retain their own labels.

@@ -62,7 +62,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   const statement=(sql,...values)=>db.prepare(sql).bind(...values);
   const one=(sql,...values)=>statement(sql,...values).first();
   const all=async(sql,...values)=>(await statement(sql,...values).all()).results||[];
-  const currentJob='EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=pmf_runs.owner_id AND j.business_id=pmf_runs.business_id AND j.stage=pmf_runs.stage AND j.token=pmf_runs.job_token AND j.status=\'running\')';
+  const currentJob="EXISTS(SELECT 1 FROM businesses b WHERE b.owner_id=pmf_runs.owner_id AND b.id=pmf_runs.business_id AND COALESCE(json_extract(b.record_json,'$.archivedAt'),0)=0) AND "+'EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=pmf_runs.owner_id AND j.business_id=pmf_runs.business_id AND j.stage=pmf_runs.stage AND j.token=pmf_runs.job_token AND j.status=\'running\')';
   const guard=`id=? AND lease_token=? AND lease_expires>? AND status='running' AND ${currentJob}`;
   const projectRoster=record=>{const ids=projectAgentIds(record.params,roster);return roster.filter(agent=>ids.includes(agent.id));};
   function savedProvider(run){try{return JSON.parse(run.config_json).provider||'openai';}catch{return 'openai';}}
@@ -72,9 +72,10 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   function capabilities(){return {marketing:{provider:live&&marketingEnabled?provider:'simulation',ready,enabled:live&&marketingEnabled,platforms:['linkedin','facebook','instagram','x','tiktok','youtube']},gtm:{provider:live&&gtmEnabled?provider:'simulation',ready,enabled:live&&gtmEnabled,requestLimit,tokenLimit},pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, munito, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:externalSearch&&searchProvider!=='tavily'?`Set ${prefix}_SEARCH_PROVIDER to tavily on the server.`:externalSearch&&!searchClient.ready?`Configure TAVILY_API_KEY on the server to enable source research with ${displayName}.`:null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL,region:'EU'}:{}),requestLimit,tokenLimit,concurrency:config.concurrency,agentCount,assessments,workTotal,plans:100,documentVersion:live?documentVersion:0,reportPages:live&&documentVersion===DOSSIER_VERSION?DOSSIER_PAGE_COUNT:0,reports:live&&documentVersion===DOSSIER_VERSION?100:0}};}
   function validateStart(stage,{upstreamProvider}={}){if(live&&(stage===1||(stage===2&&gtmEnabled||stage===3&&marketingEnabled)&&upstreamProvider!=='simulation')&&!ready){const error=new Error(capabilities().pmf.reason);error.code='configuration';error.status=422;throw error;}}
 
-  async function cancel(ownerId,businessId,{invalidate=false,exceptParams,jobToken,staleOnly=false,fromStage=1}={}) {
+  async function cancel(ownerId,businessId,{invalidate=false,exceptParams,jobToken,staleOnly=false,unfinishedOnly=false,fromStage=1}={}) {
     const keep=exceptParams?briefHash(exceptParams):null;
     const conditions=['owner_id=?','business_id=?','stage>=?'];const values=[ownerId,businessId,fromStage];
+    if(unfinishedOnly)conditions.push("status IN ('running','paused')");
     if(jobToken){conditions.push('job_token=?');values.push(jobToken);}
     if(keep){conditions.push('brief_hash!=?');values.push(keep);}
     if(staleOnly)conditions.push(`NOT (${currentJob})`);
