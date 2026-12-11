@@ -9,6 +9,7 @@ import {openSqliteDatabase} from './sqlite.mjs';
 import * as simulation from './engine.mjs';
 import {createMarketingService} from './marketing-service.mjs';
 import {createStartingInputs} from './starting-inputs.mjs';
+import {createSalesEmail} from './sales-email.mjs';
 import {createSalesAutomation} from './sales-automation.mjs';
 import {createSalesService} from './sales-service.mjs';
 import {createProjectPitches} from './project-pitches.mjs';
@@ -20,7 +21,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
 const securityHeaders = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'same-origin', 'Cache-Control':'no-store'};
 
-export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null,registrarClient = null} = {}) {
+export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null,registrarClient = null,emailClient=null} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
   let canonical = null;
   if (publicOrigin) {
@@ -34,12 +35,13 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
   const pitches=createProjectPitches({db,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesAutomation=createSalesAutomation({db,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
-  const api = createApi({db, engine, marketing,pitches,sales:createSalesService({db,automation:salesAutomation}),startingInputs:createStartingInputs({db}), durations});
+  const salesEmail=createSalesEmail({db,env:runtimeEnv,...(emailClient?{client:emailClient}:{})});
+  const api = createApi({db, engine, marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;
     ticking = true;
-    try { await api.processDue(undefined,{dispatchLive:true}); await marketing.processDue(); await pitches.processDue(); await salesAutomation.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
+    try { await api.processDue(undefined,{dispatchLive:true}); await marketing.processDue(); await pitches.processDue(); await salesAutomation.processDue(); await salesEmail.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
     finally { ticking = false; }
   }, backgroundInterval);
   ticker.unref();
@@ -51,6 +53,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     await marketing.close();
     await pitches.close();
     await salesAutomation.close();
+    await salesEmail.close();
     await engine.close?.();
     await api.drainBackground();
   }
@@ -74,9 +77,9 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         outgoing.writeHead(200, {...securityHeaders, 'Content-Type':'text/plain; charset=utf-8'});
         outgoing.end(incoming.method === 'HEAD' ? undefined : 'ok\n'); return;
       }
-      const publicSite=url.pathname.startsWith('/sites/');
+      const publicSite=url.pathname.startsWith('/sites/'),publicEmail=url.pathname.startsWith('/sales-email/');
       let ownerId = 'local-owner';
-      if (authorize&&!publicSite) {
+      if (authorize&&!publicSite&&!publicEmail) {
         const authorization = await authorize(new Request(url, {method:incoming.method, headers:incoming.headers}));
         if (authorization instanceof Response) {
           outgoing.writeHead(authorization.status, {...Object.fromEntries(authorization.headers), ...securityHeaders});
@@ -86,7 +89,10 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         ownerId = authorization;
       }
       let response;
-      if(publicSite){
+      if(publicEmail){
+        const chunks=[];let size=0;for await(const chunk of incoming){size+=chunk.length;if(size>128000){outgoing.writeHead(413,securityHeaders);outgoing.end('Request too large');return;}chunks.push(chunk);}
+        response=await salesEmail.publicFetch(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}));
+      } else if(publicSite){
         const chunks=[];let size=0;for await(const chunk of incoming){size+=chunk.length;if(size>12000){outgoing.writeHead(413,securityHeaders);outgoing.end('Request too large');return;}chunks.push(chunk);}
         response=await marketing.publicFetch(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}),{address:incoming.socket.remoteAddress||'unknown'});
       } else if (url.pathname === '/runtime-config.js') {
@@ -130,7 +136,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     await new Promise((resolveReady, reject) => {server.once('error', reject); server.listen(port, host, resolveReady);});
   } catch (error) {await stopBackground();db.close();throw error;}
   return {
-    server, db, api, pitches,salesAutomation, url:`http://127.0.0.1:${server.address().port}`,
+    server, db, api, pitches,salesAutomation,salesEmail, url:`http://127.0.0.1:${server.address().port}`,
     async close() {
       stopping = true; clearInterval(ticker);
       await new Promise(resolveClose => server.close(resolveClose));

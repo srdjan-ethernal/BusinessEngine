@@ -9,7 +9,7 @@ const date=(value,label)=>{const s=text(value,label,10);if(s&&(!/^\d{4}-\d{2}-\d
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=value=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'EUR'}).format(value/100);
 
-export function createSalesService({db,now=Date.now,automation=null}={}){
+export function createSalesService({db,now=Date.now,automation=null,delivery=null}={}){
  const st=(sql,...args)=>db.prepare(sql).bind(...args),one=(sql,...args)=>st(sql,...args).first(),all=async(sql,...args)=>(await st(sql,...args).all()).results;
  async function owned(owner,business){const row=await one('SELECT * FROM businesses WHERE owner_id=? AND id=?',owner,business);if(!row)fail('Project not found.',404);return row;}
  async function source(owner,business){
@@ -33,7 +33,7 @@ export function createSalesService({db,now=Date.now,automation=null}={}){
   const base={enabled:true,eligible:!!upstream,reason:upstream?'':'Finish real Marketing or start from Sales with the required documents and website.',history};if(!selected)return {...base,workspace:null};
   const w=await workspace(owner,business,selected.id),opportunities=await all('SELECT * FROM sales_opportunities WHERE workspace_id=? ORDER BY created_at DESC,id',w.id),quotes=(await all('SELECT * FROM sales_quotes WHERE workspace_id=? ORDER BY created_at DESC,id',w.id)).map(q=>({...q,items:JSON.parse(q.items_json),items_json:undefined})),receipts=await all('SELECT * FROM sales_receipts WHERE workspace_id=? ORDER BY created_at DESC,id',w.id);
   const summary=metrics(opportunities,quotes,receipts),current=!!await one('SELECT id FROM sales_workspaces WHERE id=? AND '+activeGuard,w.id);
-  return {...base,workspace:{id:w.id,revision:w.revision,status:w.status,readOnly:!current,finalizedAt:w.finalized_at,createdAt:w.created_at,candidates:JSON.parse(w.candidates_json),opportunities,quotes,receipts,summary,...(automation?await automation.snapshot(w):{}),activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200',w.id)).map(e=>({...e,details:JSON.parse(e.details_json),details_json:undefined}))}};
+  return {...base,workspace:{id:w.id,revision:w.revision,status:w.status,readOnly:!current,finalizedAt:w.finalized_at,createdAt:w.created_at,candidates:JSON.parse(w.candidates_json),opportunities,quotes,receipts,summary,...(automation?await automation.snapshot(w):{}),...(delivery?await delivery.snapshot(w):{}),activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200',w.id)).map(e=>({...e,details:JSON.parse(e.details_json),details_json:undefined}))}};
  }
  function metrics(opportunities,quotes,receipts){const accepted=quotes.filter(q=>q.status==='accepted');return {opportunities:opportunities.length,openDeals:opportunities.filter(o=>!['won','lost'].includes(o.stage)).length,wonDeals:opportunities.filter(o=>o.stage==='won').length,lostDeals:opportunities.filter(o=>o.stage==='lost').length,openPipelineCents:opportunities.filter(o=>!['won','lost'].includes(o.stage)).reduce((n,o)=>n+o.estimated_cents,0),acceptedValueCents:accepted.reduce((n,q)=>n+q.total_cents,0),receivedCents:receipts.filter(r=>r.status==='recorded').reduce((n,r)=>n+r.amount_cents,0)};}
  async function start(owner,business,body,row){
@@ -117,8 +117,10 @@ export function createSalesService({db,now=Date.now,automation=null}={}){
    if(method==='GET'&&action==='export')return new Response(JSON.stringify({project:JSON.parse(row.record_json).params.name,exportedAt:new Date(now()).toISOString(),source:'owner-recorded',...(await snapshot(owner,business,w.id)).workspace,activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at,rowid',w.id)).map(a=>({...a,details:JSON.parse(a.details_json),details_json:undefined})),previousStageResult:w.legacy_output_json?JSON.parse(w.legacy_output_json):null},null,2),{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="BusinessEngine-sales-'+w.id+'.json"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
    const quoteDownload=/^quotes\/([A-Za-z0-9-]+)\/download$/.exec(action);if(method==='GET'&&quoteDownload){const q=await quote(w,quoteDownload[1]),o=await opportunity(w,q.opportunity_id);return new Response(quoteHtml(q,o,row),{headers:{'Content-Type':'text/html; charset=utf-8','Content-Disposition':'attachment; filename="'+q.reference+'.html"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"}});}
    const followupDownload=/^followups\/([A-Za-z0-9-]+)\/download$/.exec(action);if(method==='GET'&&followupDownload){const m=await one('SELECT * FROM sales_followups WHERE workspace_id=? AND id=?',w.id,followupDownload[1]);if(!m)fail('Follow-up draft not found.',404);const o=await opportunity(w,m.opportunity_id);return new Response('To: '+o.email+'\nSubject: '+m.subject+'\n\n'+m.body+'\n',{headers:{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="BusinessEngine-sales-message-'+m.id+'.txt"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
+   if(delivery&&method==='GET'){const response=await delivery.read(w,action);if(response)return response;}
    if(method!=='POST')fail('Sales action not found.',404);await writable(w,body);
-   if(automation&&await automation.action(w,body,action,mutate)){}
+   if(delivery&&await delivery.action(w,body,action,mutate)){}
+   else if(automation&&await automation.action(w,body,action,mutate)){}
    else if(action==='opportunities')await writeOpportunity(w,body);
    else if(/^opportunities\/[A-Za-z0-9-]+$/.test(action))await writeOpportunity(w,body,action.split('/')[1]);
    else if(action==='import-enquiries')await importLeads(w,body);
@@ -133,5 +135,5 @@ export function createSalesService({db,now=Date.now,automation=null}={}){
   }catch(error){return json({error:error.status?error.message:'The Sales action could not be saved. Refresh and try again.'},error.status||500);}
  }
  async function enrichBusiness(record,owner){const count=(await one('SELECT COUNT(*) AS n FROM sales_workspaces WHERE owner_id=? AND business_id=?',owner,record.id)).n;if(!count)return record;const received=(await one("SELECT COALESCE(SUM(r.amount_cents),0) AS n FROM sales_receipts r JOIN sales_workspaces w ON w.id=r.workspace_id WHERE w.owner_id=? AND w.business_id=? AND r.status='recorded'",owner,record.id)).n,won=(await one("SELECT COUNT(*) AS n FROM sales_opportunities o JOIN sales_workspaces w ON w.id=o.workspace_id WHERE w.owner_id=? AND w.business_id=? AND o.stage='won'",owner,record.id)).n;return {...record,salesSummary:{source:'owner-recorded',receivedCents:received,wonDeals:won,workspaces:count}};}
- return {handle,enrichBusiness,cancelDeleted:automation?.cancelDeleted,isEligible:async(owner,business)=>!!await source(owner,business)};
+ return {handle,enrichBusiness,cancelDeleted(owner,business){automation?.cancelDeleted?.(owner,business);delivery?.cancelDeleted?.(owner,business);},isEligible:async(owner,business)=>!!await source(owner,business)};
 }

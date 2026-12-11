@@ -90,6 +90,13 @@
       "breakpoints": true,
       "tag": "0012_sales_automation",
       "idx": 12
+    },
+    {
+      "when": 1796990400000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0013_sales_email",
+      "idx": 13
     }
   ],
   "dialect": "sqlite",
