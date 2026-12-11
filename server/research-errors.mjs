@@ -4,7 +4,7 @@ const names={openai:'OpenAI',gemini:'Gemini',munito:'Munito',simulation:'The mod
 const areas=['Demand and market size','Customers and unmet problems','Competitors and alternatives','Pricing and unit costs','Technology and implementation','Regulation and compliance','Funding and capital requirements','Acquisition and go-to-market'];
 const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network','communication_log']);
 const chapterIds=new Set('executive_summary founder_fit customer_problem customer_segments market_sizing market_dynamics customer_validation competitors positioning offer business_model unit_economics technology operations go_to_market implementation team budget forecast risks scenarios due_diligence'.split(' '));
-const reasons=new Set(['output_limit','invalid_json','invalid_citation','invalid_schema','chapter_length','gtm_sources','gtm_channels','gtm_customers','gtm_catalogue','gtm_budget']);
+const reasons=new Set(['output_limit','invalid_json','invalid_citation','citation_repair_exhausted','invalid_schema','chapter_length','gtm_sources','gtm_channels','gtm_customers','gtm_catalogue','gtm_budget']);
 function taskLabel(key){
   let gtm=/^gtm:(research|strategy):([1-9]\d{0,2})$/.exec(key||'');
   if(gtm&&Number(gtm[2])<=100)return `GTM ${gtm[1]==='research'?'market research':'strategy'} for proposal ${Number(gtm[2])}`;
@@ -39,6 +39,7 @@ export function publicResearchError(error,{provider='openai',configurationMessag
   if(error?.code==='capacity')return `${name} has no available capacity. Completed work is saved; resume later.`;
   if(error?.code==='http'&&[401,403].includes(error?.status))return `${name} API key was rejected. Update it on the server.`;
   if(error?.reason==='output_limit')return `${name} reached the response length limit before finishing. Resume retries this task with a larger, bounded response allowance; completed tasks stay saved.`;
+  if(error?.reason==='citation_repair_exhausted')return `${name} repeatedly returned invalid chapter citations despite correction instructions. Automatic retries are stopped to avoid further token use. Review AI logs; use Resume to try again. Completed work is preserved.`;
   if(error?.reason==='invalid_citation')return `${name} cited a source outside the retrieved evidence. The unfinished response was rejected; saved research is preserved.`;
   if(error?.reason==='invalid_json'||error?.code==='invalid_response')return `${name} returned incomplete or invalid JSON. The unfinished response was not saved. Resume to retry this task.`;
   if(error?.reason==='chapter_length')return `${name} previously rejected a chapter for its length. That restriction has been removed. Resume continues from saved work.`;

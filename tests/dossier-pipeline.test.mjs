@@ -199,3 +199,50 @@ test('a saved 177-word draft rejected by an older deployment is reused without a
  await untilFirstReport(f,{previousFailure:{taskKey:'dossier:1:0:chapter:executive_summary',code:'validation',reason:'chapter_length'}});
  assert.equal(f.calls.filter(c=>c.kind==='dossier_chapter'&&c.prompt.requestedSections[0].id==='executive_summary').length,0);assert.equal(f.reports.get(1).report.sections[0].body,raw.body);assert.equal(f.checkpoints.get('dossier:1:0:chapter:executive_summary').recoveredDraft,true);
 });
+
+
+test('legacy proposal 16 draft receives precise citation repair diagnostics and retains the first 15 PDFs',async()=>{
+ let reject=true;
+ const f=fixture({provider:'gemini',fault:({options,prompt,result})=>{
+  if(reject&&options.kind==='dossier_chapters'&&prompt.plan.id===16){reject=false;result.data.sections[0].sourceIds=['concept','brief','S007','S012'];}
+  if(options.kind==='dossier_chapter'){
+   assert.equal(prompt.plan.id,16);
+   assert.deepEqual(prompt.validationIssues,[{reason:'invalid_citation',chapterId:'executive_summary',invalidSourceIds:['concept','brief']}]);
+   assert.ok(prompt.citationPolicy.allowedSourceIds.includes('S007'));
+   assert.ok(prompt.citationPolicy.allowedSourceIds.includes('P016S01'));
+   assert.ok(!prompt.citationPolicy.allowedSourceIds.includes('brief'));
+   assert.match(prompt.correctionDirective,/assumptions/);
+  }
+ }});
+ await assert.rejects(f.engine.run(record,f.context),error=>error.reason==='invalid_citation');
+ assert.equal(f.reports.size,15);
+ const savedReports=structuredClone([...f.reports]);
+ const draftKey='dossier:16:0:chapter:executive_summary:draft';
+ const draft=f.checkpoints.get(draftKey);delete draft.citationRepairVersion;delete draft.citationFailures;
+ const before=f.calls.length,controller=new AbortController();
+ await assert.rejects(f.engine.run(record,{...f.context,signal:controller.signal,report:async value=>{if(value.reportsCompleted===16)controller.abort();}}),error=>error.name==='AbortError');
+ assert.equal(f.reports.size,16);
+ for(const [id,saved] of savedReports)assert.deepEqual(f.reports.get(id),saved);
+ assert.deepEqual(f.renders,Array.from({length:16},(_,i)=>i+1));
+ assert.equal(f.calls.slice(before).filter(c=>c.kind==='dossier_chapter').length,1);
+ assert.equal(f.calls.slice(before).filter(c=>['research','plan_research','concepts','plans'].includes(c.kind)).length,0);
+ assert.ok(f.events.some(e=>e.taskKey==='dossier:16:0:chapter:executive_summary'&&e.event==='response_correction_prepared'));
+});
+
+test('persistent invalid chapter citations stop automatic repair after three rejected answers without accepting the draft',async()=>{
+ let reject=true;
+ const f=fixture({fault:({options,result})=>{if(reject&&['dossier_chapters','dossier_chapter'].includes(options.kind))result.data.sections[0].sourceIds=['brief','concept'];}});
+ for(const expected of ['invalid_citation','invalid_citation','citation_repair_exhausted']){
+  const before=f.reservations.length;
+  await assert.rejects(f.engine.run(record,f.context),error=>error.code==='validation'&&error.reason===expected);
+  assert.ok(f.reservations.length>before,'Every rejected model answer still uses the normal request ledger');
+ }
+ assert.equal(f.checkpoints.get('dossier:1:0:chapter:executive_summary:draft').citationFailures,3);
+ assert.equal(f.checkpoints.has('dossier:1:0:chapter:executive_summary'),false);
+ assert.equal(f.reports.size,0);
+ assert.equal(f.calls.filter(c=>c.kind==='dossier_chapter').length,2);
+ reject=false;
+ await untilFirstReport(f);
+ assert.equal(f.reports.size,1);
+ assert.ok(f.reports.get(1).report.sections.every(section=>!section.sourceIds.includes('brief')));
+});

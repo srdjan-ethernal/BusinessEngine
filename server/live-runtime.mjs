@@ -102,6 +102,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     if(phase.autoResume&&(!live||!run&&phase.status==='paused'))phase.autoResume={...phase.autoResume,enabled:false,nextAttemptAt:null};
     if(live||run||['openai','gemini','munito'].includes(storedProvider)){
       const saved=run?JSON.parse(run.config_json):null,savedStats=run?JSON.parse(run.progress_json):{};
+      if(phase.status==='paused'&&phase.autoResume&&savedStats.lastFailure?.reason==='citation_repair_exhausted')phase.autoResume={...phase.autoResume,enabled:false,nextAttemptAt:null};
       // Snapshots predating roster IDs used the original 24-role team. Only
       // historical metadata uses that count; new work always uses the roster.
       const savedCount=complete&&result?.agentCount?result.agentCount:saved?.agentIds?.length||savedStats.agentCount||(savedStats.evaluationsTotal?Math.round(savedStats.evaluationsTotal/(savedStats.plansTotal||100)):run?24:selectedCount);

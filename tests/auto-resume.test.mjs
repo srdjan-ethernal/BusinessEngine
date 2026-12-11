@@ -157,3 +157,23 @@ test('the local server timer resumes overdue research without a subsequent HTTP 
   await running.db.prepare("UPDATE jobs SET updated_at=? WHERE business_id='timer-business' AND stage=1").bind(Date.now()-TWENTY_MINUTES-1000).run();
   await within((async()=>{while((await job()).status!=='complete')await new Promise(resolve=>setTimeout(resolve,5));})());assert.equal(attempts,2);
 });
+
+
+test('exhausted citation repairs survive restart, stop automatic retries and keep manual Resume available',async t=>{
+ const db=openSqliteDatabase(':memory:'),clock={value:Date.UTC(2026,11,11,12)};
+ const failure=()=>Object.assign(new Error('Private failed response'),{code:'validation',reason:'citation_repair_exhausted',researchTaskKey:'dossier:16:0:chapter:executive_summary'});
+ let f=fixture({db,clock,pmf:async(_,ctx)=>{await settled(ctx);await ctx.save('saved-work',{retained:true});throw failure();}});
+ t.after(async()=>{await f.close();db.close();});
+ const project=await paused(f),run=await f.run();
+ assert.equal(project.phases[0].lastFailure.reason,'citation_repair_exhausted');
+ assert.equal(project.phases[0].autoResume.enabled,false);
+ assert.equal(project.phases[0].autoResume.nextAttemptAt,null);
+ assert.match(project.phases[0].error,/Automatic retries are stopped/);
+ f.advance(TWENTY_MINUTES*4);await f.api.processDue();assert.equal(f.calls,1);
+ await f.close();
+ f=fixture({db,clock,pmf:async(_,ctx)=>{assert.deepEqual(await ctx.load('saved-work'),{retained:true});return output();}});
+ await f.api.processDue();assert.equal(f.calls,0);
+ await f.start();assert.equal((await f.api.processDue()).completed,1);
+ assert.equal((await f.run()).id,run.id);assert.equal((await f.run()).requests,1);
+ assert.equal((await f.project()).phases[0].status,'complete');
+});

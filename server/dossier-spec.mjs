@@ -44,7 +44,8 @@ export function validateDossierPart(data,sections,registry){
   if(ids.size!==sections.length||sections.some(section=>!ids.has(section.id)))fail('A detailed analysis is missing a required chapter.');
   for(const section of data.sections){
     if(!section.body.trim())fail('A detailed analysis chapter has no content.');
-    if(section.sourceIds.some(id=>!registry.has(id)))fail('A detailed analysis cites a source not retrieved in this run.','invalid_citation');
+    const invalidSourceIds=section.sourceIds.filter(id=>!registry.has(id));
+    if(invalidSourceIds.length)fail('A detailed analysis cites a source not retrieved in this run.','invalid_citation',{chapterId:section.id,invalidSourceIds:[...new Set(invalidSourceIds)]});
   }
   return sections.map(spec=>{const section=data.sections.find(section=>section.id===spec.id);return {...section,title:spec.title,sourceIds:[...new Set(section.sourceIds)],table:normalizeDossierTable(section.table)};});
 }
