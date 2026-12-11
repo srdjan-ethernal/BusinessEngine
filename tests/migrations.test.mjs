@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 
-const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers','0003_munito_dossiers','0004_ai_communication_logs','0005_live_gtm','0006_marketing','0007_domains','0008_flexible_dossier_pages','0009_starting_documents','0010_project_pitches','0011_sales_workspace'].map(tag=>({
+const historicalMigrations=['0000_business_engine','0001_live_pmf','0002_plan_dossiers','0003_munito_dossiers','0004_ai_communication_logs','0005_live_gtm','0006_marketing','0007_domains','0008_flexible_dossier_pages','0009_starting_documents','0010_project_pitches','0011_sales_workspace','0012_sales_automation'].map(tag=>({
   tag,
   sql:readFileSync(new URL(`../drizzle/${tag}.sql`,import.meta.url),'utf8')
 }));

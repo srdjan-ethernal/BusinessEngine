@@ -1,10 +1,12 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 function fixture(server){
- const errors={textContent:'',hidden:true,scrollIntoView(){}},root={innerHTML:'',isConnected:true,contains(){return true;},querySelector(){return errors;},querySelectorAll(){return [];}};
- let business={id:'p1',revision:7,params:{name:'Owner project'}};const context=vm.createContext({window:{BUSINESS_ENGINE_API:'/api'},Intl,Date,Map,Number,String,JSON,FormData:class{}});vm.runInContext(fs.readFileSync(path.join(__dirname,'../sales-workspace.js'),'utf8'),context);
+ const errors={textContent:'',hidden:true,scrollIntoView(){},querySelector(){return {focus(){}};}},root={innerHTML:'',isConnected:true,contains(){return true;},querySelector(){return errors;},querySelectorAll(){return [];}};
+ const timers=new Map();let timerId=0;
+ let business={id:'p1',revision:7,params:{name:'Owner project'}};const context=vm.createContext({window:{BUSINESS_ENGINE_API:'/api'},Intl,Date,Map,Number,String,JSON,FormData:class{},setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id)});vm.runInContext(fs.readFileSync(path.join(__dirname,'../sales-workspace.js'),'utf8'),context);
  const ui=context.window.BusinessSales.create({root,getBusiness:()=>business,server,toast(){}});
- const click=action=>root.onclick({target:{closest:selector=>selector==='[data-sales-action]'?{dataset:{salesAction:action,id:''}}:null}});
- return {ui,root,errors,click,select:next=>business=next};
+ const click=(action,key='')=>root.onclick({target:{closest:selector=>selector==='[data-sales-action]'?{dataset:{salesAction:action,id:key}}:null}});
+ const tab=name=>root.onclick({target:{closest:selector=>selector==='[data-sales-tab]'?{dataset:{salesTab:name}}:null}});
+ return {ui,root,errors,click,tab,timers,select:next=>business=next};
 }
 function data(){return {eligible:true,history:[{id:'w1',status:'active',created_at:100}],workspace:{id:'w1',revision:3,readOnly:false,createdAt:100,finalizedAt:null,candidates:[{id:1,name:'<script>candidate</script>',website:'javascript:alert(1)'}],opportunities:[{id:'o1',candidate_id:1,name:'<img src=x onerror=bad>',company:'Example',email:'test@example.com',stage:'qualified',estimated_cents:10000,follow_up:'2026-12-15'}],quotes:[],receipts:[],activities:[]}};}
 test('Sales UI escapes saved contacts and separates estimates from receipt records',async()=>{
@@ -15,4 +17,9 @@ test('Sales UI ignores an obsolete load after leaving the project',async()=>{
 });
 test('Sales UI serializes duplicate clicks and retains the displayed input on save failure',async()=>{
  let fail,calls=0;const f=fixture({sales:async(id,path,body)=>{if(!body)return data();calls++;assert.equal(body.expectedRevision,3);return new Promise((_,reject)=>fail=reject);}});await f.ui.open();const before=f.root.innerHTML;f.click('import');f.click('import');assert.equal(calls,1);fail(Object.assign(new Error('Sales data changed'),{status:409}));await new Promise(r=>setImmediate(r));assert.equal(f.root.innerHTML,before);assert.match(f.errors.textContent,/Sales data changed.*input is preserved/);
+});
+test('AI status and follow-up drafts are escaped, downloadable and do not lose an open edit form during polling',async()=>{
+ const snapshot=data();snapshot.workspace.automation={available:true,enabled:true,ready:true,provider:'openai',model:'test-model'};snapshot.workspace.draftJobs=[{id:'job',opportunityId:'o1',version:1,status:'ready',createdAt:100,provider:'openai',model:'test-model',quoteId:null,content:{fitSummary:'<img src=x>',scope:'A scoped pilot',questions:['Which service?'],messages:[{subject:'<script>subject</script>',body:'Original draft'}]}}];snapshot.workspace.followups=[{id:'message',job_id:'job',opportunity_id:'o1',day_offset:3,status:'draft',subject:'<script>subject</script>',body:'Hello\n<img src=x onerror=bad>'}];let calls=0;
+ const f=fixture({sales:async()=>{calls++;return snapshot;}});await f.ui.open();assert.match(f.root.innerHTML,/AI Sales assistant/);assert.match(f.root.innerHTML,/Pause automation/);assert.match(f.root.innerHTML,/recipient email field is kept out of the model request/);f.tab('AI drafts');assert.match(f.root.innerHTML,/&lt;img src=x&gt;/);assert.match(f.root.innerHTML,/&lt;script&gt;subject/);f.tab('Follow-ups');assert.match(f.root.innerHTML,/Follow-up · day 3/);assert.match(f.root.innerHTML,/Download TXT/);assert.match(f.root.innerHTML,/followups\/message\/download/);assert.doesNotMatch(f.root.innerHTML,/<script>|<img src=x/);
+ f.click('edit-message','message');const before=f.errors.innerHTML,tick=[...f.timers.values()][0];f.timers.clear();await tick();assert.equal(calls,1,'Polling waits while the owner edits a message');assert.equal(f.errors.innerHTML,before);f.ui.close();assert.equal(f.timers.size,0);
 });

@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {ACTIVE_SALES_SQL} from './sales-state.mjs';
 const stages=['new','qualified','proposal','negotiation','won','lost'];
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 const fail=(message,status=422)=>{throw Object.assign(new Error(message),{status});};
@@ -8,7 +9,7 @@ const date=(value,label)=>{const s=text(value,label,10);if(s&&(!/^\d{4}-\d{2}-\d
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=value=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'EUR'}).format(value/100);
 
-export function createSalesService({db,now=Date.now}={}){
+export function createSalesService({db,now=Date.now,automation=null}={}){
  const st=(sql,...args)=>db.prepare(sql).bind(...args),one=(sql,...args)=>st(sql,...args).first(),all=async(sql,...args)=>(await st(sql,...args).all()).results;
  async function owned(owner,business){const row=await one('SELECT * FROM businesses WHERE owner_id=? AND id=?',owner,business);if(!row)fail('Project not found.',404);return row;}
  async function source(owner,business){
@@ -18,7 +19,7 @@ export function createSalesService({db,now=Date.now}={}){
   const ids=JSON.parse(row.selected_ids_json),ideas=JSON.parse(row.ideas_json);if(!ids.length||ids.some(id=>!ideas.some(idea=>idea.id===id)))return null;
   return {...row,meta,ideas,ids};
  }
- const activeGuard="status='active' AND EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=sales_workspaces.owner_id AND j.business_id=sales_workspaces.business_id AND j.stage=3 AND j.status='complete' AND j.token=sales_workspaces.source_token) AND EXISTS(SELECT 1 FROM stage_metadata m WHERE m.owner_id=sales_workspaces.owner_id AND m.business_id=sales_workspaces.business_id AND m.stage=4 AND json_extract(m.metadata_json,'$.salesWorkspaceId')=sales_workspaces.id)";
+ const activeGuard=ACTIVE_SALES_SQL;
  async function workspace(owner,business,id){const row=await one('SELECT * FROM sales_workspaces WHERE owner_id=? AND business_id=? AND id=?',owner,business,id);if(!row)fail('Sales workspace not found.',404);return row;}
  async function writable(w,body){if(body.expectedRevision!==w.revision)fail('Sales data changed. Refresh before saving.',409);if(!await one('SELECT id FROM sales_workspaces WHERE id=? AND '+activeGuard,w.id))fail('This Sales workspace belongs to earlier project inputs. Open a new workspace to continue; its history remains available.',409);}
  function event(w,mutation,kind,details={},opportunity=null){return st("INSERT INTO sales_activities(id,workspace_id,opportunity_id,event,details_json,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM sales_workspaces WHERE id=? AND mutation_token=?)",randomUUID(),w.id,opportunity,kind,JSON.stringify(details),now(),w.id,mutation);}
@@ -32,7 +33,7 @@ export function createSalesService({db,now=Date.now}={}){
   const base={enabled:true,eligible:!!upstream,reason:upstream?'':'Finish real Marketing or start from Sales with the required documents and website.',history};if(!selected)return {...base,workspace:null};
   const w=await workspace(owner,business,selected.id),opportunities=await all('SELECT * FROM sales_opportunities WHERE workspace_id=? ORDER BY created_at DESC,id',w.id),quotes=(await all('SELECT * FROM sales_quotes WHERE workspace_id=? ORDER BY created_at DESC,id',w.id)).map(q=>({...q,items:JSON.parse(q.items_json),items_json:undefined})),receipts=await all('SELECT * FROM sales_receipts WHERE workspace_id=? ORDER BY created_at DESC,id',w.id);
   const summary=metrics(opportunities,quotes,receipts),current=!!await one('SELECT id FROM sales_workspaces WHERE id=? AND '+activeGuard,w.id);
-  return {...base,workspace:{id:w.id,revision:w.revision,status:w.status,readOnly:!current,finalizedAt:w.finalized_at,createdAt:w.created_at,candidates:JSON.parse(w.candidates_json),opportunities,quotes,receipts,summary,activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200',w.id)).map(e=>({...e,details:JSON.parse(e.details_json),details_json:undefined}))}};
+  return {...base,workspace:{id:w.id,revision:w.revision,status:w.status,readOnly:!current,finalizedAt:w.finalized_at,createdAt:w.created_at,candidates:JSON.parse(w.candidates_json),opportunities,quotes,receipts,summary,...(automation?await automation.snapshot(w):{}),activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200',w.id)).map(e=>({...e,details:JSON.parse(e.details_json),details_json:undefined}))}};
  }
  function metrics(opportunities,quotes,receipts){const accepted=quotes.filter(q=>q.status==='accepted');return {opportunities:opportunities.length,openDeals:opportunities.filter(o=>!['won','lost'].includes(o.stage)).length,wonDeals:opportunities.filter(o=>o.stage==='won').length,lostDeals:opportunities.filter(o=>o.stage==='lost').length,openPipelineCents:opportunities.filter(o=>!['won','lost'].includes(o.stage)).reduce((n,o)=>n+o.estimated_cents,0),acceptedValueCents:accepted.reduce((n,q)=>n+q.total_cents,0),receivedCents:receipts.filter(r=>r.status==='recorded').reduce((n,r)=>n+r.amount_cents,0)};}
  async function start(owner,business,body,row){
@@ -53,7 +54,7 @@ export function createSalesService({db,now=Date.now}={}){
    st(`INSERT OR REPLACE INTO stage_metadata(owner_id,business_id,stage,metadata_json) SELECT ?,?,4,? WHERE ${guard}`,owner,business,JSON.stringify({salesWorkspaceId:id,salesPrepared:true,salesSource:'owner-recorded',agentCount:0}),...args),
    st(`UPDATE jobs SET status='paused',last_error=NULL,started_at=0,elapsed_ms=0,token=?,updated_at=? WHERE owner_id=? AND business_id=? AND stage=4 AND ${guard}`,randomUUID(),timestamp,owner,business,...args),
    st(`INSERT INTO sales_activities(id,workspace_id,event,details_json,created_at) SELECT ?,?,'workspace_opened',?,? WHERE ${guard}`,randomUUID(),id,JSON.stringify({candidates:candidates.length}),timestamp,...args)
-  ]);if(!result[0].meta?.changes)fail('The project changed. Refresh before opening Sales.',409);return json(await snapshot(owner,business,id),201);
+  ]);if(!result[0].meta?.changes)fail('The project changed. Refresh before opening Sales.',409);if(automation)await automation.initialize(id);return json(await snapshot(owner,business,id),201);
  }
  async function opportunity(w,id){const row=await one('SELECT * FROM sales_opportunities WHERE workspace_id=? AND id=?',w.id,id);if(!row)fail('Sales opportunity not found.',404);return row;}
  async function quote(w,id){const row=await one('SELECT * FROM sales_quotes WHERE workspace_id=? AND id=?',w.id,id);if(!row)fail('Quotation not found.',404);return row;}
@@ -70,12 +71,20 @@ export function createSalesService({db,now=Date.now}={}){
   const selected=leads.filter(lead=>candidates.some(c=>c.id===lead.idea_id));
   await mutate(w,body,'marketing_enquiries_imported',(guard,args)=>selected.map(lead=>st(`INSERT OR IGNORE INTO sales_opportunities(id,workspace_id,candidate_id,name,email,notes,source_lead_id,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,? WHERE ${guard}`,randomUUID(),w.id,lead.idea_id,lead.name,lead.email,lead.message,lead.id,now(),now(),...args)),{available:selected.length});
  }
- async function createQuote(w,body){
-  const o=await opportunity(w,body.opportunityId);if(['lost','won'].includes(o.stage))fail('Prepare quotes for an open opportunity.');
+ function quoteFields(body){
   if(!Array.isArray(body.items)||!body.items.length||body.items.length>50)fail('Add 1–50 quote items.');
   const items=body.items.map(item=>{if(!item||typeof item!=='object'||Array.isArray(item))fail('Enter valid quote items.');if(!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100000)fail('Enter a whole positive quantity.');return {description:text(item.description,'item description',500,true),quantity:item.quantity,unitPriceCents:cents(item.unitPriceCents,'unit price',true)};}),total=items.reduce((n,item)=>n+item.quantity*item.unitPriceCents,0);cents(total,'quote total',true);
+  return {items,total};
+ }
+ async function createQuote(w,body){
+  const o=await opportunity(w,body.opportunityId);if(['lost','won'].includes(o.stage))fail('Prepare quotes for an open opportunity.');
+  const {items,total}=quoteFields(body);
   const id=randomUUID(),count=(await one('SELECT COUNT(*) AS n FROM sales_quotes WHERE workspace_id=?',w.id)).n,reference='Q-'+w.id.slice(0,6).toUpperCase()+'-'+String(count+1).padStart(4,'0');
   await mutate(w,body,'quote_created',(guard,args)=>[st(`INSERT INTO sales_quotes(id,workspace_id,opportunity_id,reference,items_json,total_cents,valid_until,notes,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE ${guard}`,id,w.id,o.id,reference,JSON.stringify(items),total,date(body.validUntil,'quote expiry date'),text(body.notes,'quote notes',4000),now(),now(),...args),st(`UPDATE sales_opportunities SET stage='proposal',updated_at=? WHERE id=? AND workspace_id=? AND ${guard}`,now(),o.id,w.id,...args)],{quoteId:id,reference,totalCents:total},o.id);
+ }
+ async function updateQuote(w,body,id){
+  const q=await quote(w,id);if(q.status!=='draft')fail('Only a draft quotation can be edited.');const {items,total}=quoteFields(body);
+  await mutate(w,body,'quote_updated',(guard,args)=>[st(`UPDATE sales_quotes SET items_json=?,total_cents=?,valid_until=?,notes=?,updated_at=? WHERE workspace_id=? AND id=? AND status='draft' AND ${guard}`,JSON.stringify(items),total,date(body.validUntil,'quote expiry date'),text(body.notes,'quote notes',4000),now(),w.id,id,...args)],{quoteId:id,totalCents:total},q.opportunity_id);
  }
  async function quoteStatus(w,body,id){
   const q=await quote(w,id);if(q.status!=='draft'||!['accepted','rejected','cancelled'].includes(body.status))fail('Only a draft quote can be accepted, rejected or cancelled.');
@@ -97,7 +106,7 @@ export function createSalesService({db,now=Date.now}={}){
   const result=await db.batch([st(`UPDATE businesses SET revision=revision+1,mutation_token=?,updated_at=? WHERE owner_id=? AND id=? AND revision=? AND EXISTS(SELECT 1 FROM sales_workspaces WHERE id=? AND revision=? AND ${activeGuard})`,mutation,at,w.owner_id,w.business_id,row.revision,w.id,w.revision),st(`UPDATE sales_workspaces SET finalized_at=?,revision=revision+1,updated_at=? WHERE id=? AND ${guard}`,at,at,w.id,...args),st(`UPDATE stage_outputs SET ideas_json=?,selected_ids_json=?,generated_at=? WHERE owner_id=? AND business_id=? AND stage=4 AND ${guard}`,JSON.stringify(ideas),JSON.stringify(ideas.map(i=>i.id)),new Date(at).toISOString(),w.owner_id,w.business_id,...args),st(`UPDATE stage_metadata SET metadata_json=? WHERE owner_id=? AND business_id=? AND stage=4 AND ${guard}`,JSON.stringify({salesWorkspaceId:w.id,salesPrepared:false,salesValidated:true,salesSource:'owner-recorded',salesFinalizedAt:new Date(at).toISOString(),agentCount:0}),w.owner_id,w.business_id,...args),st(`UPDATE jobs SET status='complete',elapsed_ms=duration_ms,last_error=NULL,updated_at=? WHERE owner_id=? AND business_id=? AND stage=4 AND ${guard}`,at,w.owner_id,w.business_id,...args),st(`INSERT INTO sales_activities(id,workspace_id,event,details_json,created_at) SELECT ?,?,'validation_finalized',?,? WHERE ${guard}`,randomUUID(),w.id,JSON.stringify({candidates:candidates.length,summary:data.summary}),at,...args)]);
   if(!result[0].meta?.changes)fail('The project or Sales data changed. Refresh before finalizing.',409);
  }
- function quoteHtml(q,o,row){const project=JSON.parse(row.record_json).params.name;return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+esc(q.reference)+'</title><style>body{font:16px system-ui;max-width:900px;margin:50px auto;padding:24px;color:#202438}h1{color:#5146d8}table{width:100%;border-collapse:collapse}td,th{padding:15px;border-bottom:1px solid #ddd;text-align:left}p{white-space:pre-wrap;line-height:1.7}small{color:#777}@media print{body{margin:0}}</style><h1>'+esc(project)+' · commercial proposal</h1><p><strong>'+esc(q.reference)+'</strong> · '+esc(q.status)+'<br>Prepared for '+esc(o.name)+(o.company?' · '+esc(o.company):'')+'<br>'+esc(o.email)+'</p>'+(q.valid_until?'<p>Valid until '+esc(q.valid_until)+'</p>':'')+'<table><thead><tr><th>ITEM</th><th>QTY</th><th>UNIT PRICE</th><th>TOTAL</th></tr></thead><tbody>'+JSON.parse(q.items_json).map(i=>'<tr><td>'+esc(i.description)+'</td><td>'+i.quantity+'</td><td>'+money(i.unitPriceCents)+'</td><td>'+money(i.quantity*i.unitPriceCents)+'</td></tr>').join('')+'</tbody></table><h2>Total '+money(q.total_cents)+'</h2><p>'+esc(q.notes)+'</p><small>Owner-prepared proposal. Unit prices are entered by the owner; taxes are not calculated. This document is not a payment receipt. Acceptance status is an owner-recorded CRM entry.</small></html>';}
+ function quoteHtml(q,o,row){const project=JSON.parse(row.record_json).params.name;return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+esc(q.reference)+'</title><style>body{font:16px system-ui;max-width:900px;margin:50px auto;padding:24px;color:#202438}h1{color:#5146d8}table{width:100%;border-collapse:collapse}td,th{padding:15px;border-bottom:1px solid #ddd;text-align:left}p{white-space:pre-wrap;line-height:1.7}small{color:#777}@media print{body{margin:0}}</style><h1>'+esc(project)+' · commercial proposal</h1><p><strong>'+esc(q.reference)+'</strong> · '+esc(q.status)+'<br>Prepared for '+esc(o.name)+(o.company?' · '+esc(o.company):'')+'<br>'+esc(o.email)+'</p>'+(q.valid_until?'<p>Valid until '+esc(q.valid_until)+'</p>':'')+'<table><thead><tr><th>ITEM</th><th>QTY</th><th>UNIT PRICE</th><th>TOTAL</th></tr></thead><tbody>'+JSON.parse(q.items_json).map(i=>'<tr><td>'+esc(i.description)+'</td><td>'+i.quantity+'</td><td>'+money(i.unitPriceCents)+'</td><td>'+money(i.quantity*i.unitPriceCents)+'</td></tr>').join('')+'</tbody></table><h2>Total '+money(q.total_cents)+'</h2><p>'+esc(q.notes)+'</p><small>Prepared proposal. Unit prices come from owner entries or the saved offer catalogue; taxes are not calculated. This document is not a payment receipt. Acceptance status is an owner-recorded CRM entry.</small></html>';}
  async function handle(request,owner,business,suffix){
   try{
    const row=await owned(owner,business),url=new URL(request.url),method=request.method;
@@ -107,11 +116,14 @@ export function createSalesService({db,now=Date.now}={}){
    const match=/^sales\/workspaces\/([A-Za-z0-9-]+)(?:\/(.*))?$/.exec(suffix);if(!match)fail('Sales action not found.',404);const w=await workspace(owner,business,match[1]),action=match[2]||'';
    if(method==='GET'&&action==='export')return new Response(JSON.stringify({project:JSON.parse(row.record_json).params.name,exportedAt:new Date(now()).toISOString(),source:'owner-recorded',...(await snapshot(owner,business,w.id)).workspace,activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at,rowid',w.id)).map(a=>({...a,details:JSON.parse(a.details_json),details_json:undefined})),previousStageResult:w.legacy_output_json?JSON.parse(w.legacy_output_json):null},null,2),{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="BusinessEngine-sales-'+w.id+'.json"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
    const quoteDownload=/^quotes\/([A-Za-z0-9-]+)\/download$/.exec(action);if(method==='GET'&&quoteDownload){const q=await quote(w,quoteDownload[1]),o=await opportunity(w,q.opportunity_id);return new Response(quoteHtml(q,o,row),{headers:{'Content-Type':'text/html; charset=utf-8','Content-Disposition':'attachment; filename="'+q.reference+'.html"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"}});}
+   const followupDownload=/^followups\/([A-Za-z0-9-]+)\/download$/.exec(action);if(method==='GET'&&followupDownload){const m=await one('SELECT * FROM sales_followups WHERE workspace_id=? AND id=?',w.id,followupDownload[1]);if(!m)fail('Follow-up draft not found.',404);const o=await opportunity(w,m.opportunity_id);return new Response('To: '+o.email+'\nSubject: '+m.subject+'\n\n'+m.body+'\n',{headers:{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="BusinessEngine-sales-message-'+m.id+'.txt"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
    if(method!=='POST')fail('Sales action not found.',404);await writable(w,body);
-   if(action==='opportunities')await writeOpportunity(w,body);
+   if(automation&&await automation.action(w,body,action,mutate)){}
+   else if(action==='opportunities')await writeOpportunity(w,body);
    else if(/^opportunities\/[A-Za-z0-9-]+$/.test(action))await writeOpportunity(w,body,action.split('/')[1]);
    else if(action==='import-enquiries')await importLeads(w,body);
    else if(action==='quotes')await createQuote(w,body);
+   else if(/^quotes\/[A-Za-z0-9-]+$/.test(action))await updateQuote(w,body,action.split('/')[1]);
    else if(/^quotes\/[A-Za-z0-9-]+\/status$/.test(action))await quoteStatus(w,body,action.split('/')[1]);
    else if(action==='receipts')await receipt(w,body);
    else if(/^receipts\/[A-Za-z0-9-]+\/void$/.test(action)){const id=action.split('/')[1],r=await one("SELECT * FROM sales_receipts WHERE workspace_id=? AND id=? AND status='recorded'",w.id,id);if(!r)fail('Recorded receipt not found.',404);const reason=text(body.reason,'correction reason',1000,true);await mutate(w,body,'receipt_voided',(guard,args)=>[st(`UPDATE sales_receipts SET status='voided',void_reason=?,voided_at=? WHERE workspace_id=? AND id=? AND status='recorded' AND ${guard}`,reason,now(),w.id,id,...args)],{receiptId:id,reason});}
@@ -121,5 +133,5 @@ export function createSalesService({db,now=Date.now}={}){
   }catch(error){return json({error:error.status?error.message:'The Sales action could not be saved. Refresh and try again.'},error.status||500);}
  }
  async function enrichBusiness(record,owner){const count=(await one('SELECT COUNT(*) AS n FROM sales_workspaces WHERE owner_id=? AND business_id=?',owner,record.id)).n;if(!count)return record;const received=(await one("SELECT COALESCE(SUM(r.amount_cents),0) AS n FROM sales_receipts r JOIN sales_workspaces w ON w.id=r.workspace_id WHERE w.owner_id=? AND w.business_id=? AND r.status='recorded'",owner,record.id)).n,won=(await one("SELECT COUNT(*) AS n FROM sales_opportunities o JOIN sales_workspaces w ON w.id=o.workspace_id WHERE w.owner_id=? AND w.business_id=? AND o.stage='won'",owner,record.id)).n;return {...record,salesSummary:{source:'owner-recorded',receivedCents:received,wonDeals:won,workspaces:count}};}
- return {handle,enrichBusiness,isEligible:async(owner,business)=>!!await source(owner,business)};
+ return {handle,enrichBusiness,cancelDeleted:automation?.cancelDeleted,isEligible:async(owner,business)=>!!await source(owner,business)};
 }

@@ -83,6 +83,13 @@
       "breakpoints": true,
       "tag": "0011_sales_workspace",
       "idx": 11
+    },
+    {
+      "when": 1796983200000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0012_sales_automation",
+      "idx": 12
     }
   ],
   "dialect": "sqlite",

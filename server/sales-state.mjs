@@ -1,0 +1,2 @@
+// A Sales workspace is writable only while its exact upstream inputs remain current.
+export const ACTIVE_SALES_SQL="status='active' AND EXISTS(SELECT 1 FROM jobs j WHERE j.owner_id=sales_workspaces.owner_id AND j.business_id=sales_workspaces.business_id AND j.stage=3 AND j.status='complete' AND j.token=sales_workspaces.source_token) AND EXISTS(SELECT 1 FROM stage_metadata m WHERE m.owner_id=sales_workspaces.owner_id AND m.business_id=sales_workspaces.business_id AND m.stage=4 AND json_extract(m.metadata_json,'$.salesWorkspaceId')=sales_workspaces.id)";

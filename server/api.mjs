@@ -75,7 +75,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     let cursor;
     if(filters.cursor){const match=/^(\d{1,16})~([1-9]\d{0,15})$/.exec(filters.cursor);if(!match||!match.slice(1).every(value=>Number.isSafeInteger(Number(value))))fail(400,'Invalid AI log cursor.');cursor=match.slice(1).map(Number);}
     if(filters.businessId)await findBusiness(ownerId,filters.businessId);
-    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
+    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches UNION ALL SELECT id,owner_id,business_id FROM sales_ai_jobs) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
     const conditions=['l.owner_id=?'],values=[ownerId];
     for(const [key,column] of [['businessId','business_id'],['runId','run_id'],['provider','provider'],['event','event'],['callId','call_id'],['taskKey','task_key']])if(filters[key]){conditions.push(`l.${column}=?`);values.push(filters[key]);}
     if(cursor){conditions.push('(l.created_at,l.sequence)<(?,?)');values.push(...cursor);}
@@ -97,7 +97,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     if(filters.provider&&!['openai','gemini','munito','tavily'].includes(filters.provider))fail(400,'Invalid AI log provider.');
     if(filters.taskKey&&!/^[A-Za-z0-9_:.-]{1,200}$/.test(filters.taskKey))fail(400,'Invalid AI log task.');
     if(filters.businessId)await findBusiness(ownerId,filters.businessId);
-    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
+    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches UNION ALL SELECT id,owner_id,business_id FROM sales_ai_jobs) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
     // Fence the entire download before selecting calls. Later responses and
     // newly started calls belong to the next export, even during a long read.
     const snapshotSequence=(await first('SELECT COALESCE(MAX(sequence),0) AS sequence FROM ai_communication_logs WHERE owner_id=?',ownerId)).sequence;
@@ -111,6 +111,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     const expectedTaskEvents=selected.length?(await first(`SELECT COUNT(*) AS count FROM ai_communication_logs l WHERE ${taskWhere} AND l.owner_id=? AND l.sequence<=?`,selectedJson,ownerId,snapshotSequence)).count:0;
     const runRows=selected.length?await rows("SELECT r.id,r.business_id,r.stage,r.status,r.completed,r.progress_json,r.requests,r.tokens,r.reserved_tokens,r.input_tokens,r.output_tokens,r.search_calls,r.request_limit,r.token_limit,r.created_at,r.updated_at FROM pmf_runs r WHERE r.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE r.id=json_extract(chosen.value,'$.runId')) ORDER BY r.created_at,r.id",ownerId,selectedJson):[];
     if(selected.length)runRows.push(...(await rows("SELECT p.id,p.business_id,p.kind,p.status,p.requests,p.input_tokens,p.output_tokens,p.reserved_tokens,p.token_limit,p.created_at,p.updated_at FROM project_pitches p WHERE p.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE p.id=json_extract(chosen.value,'$.runId')) ORDER BY p.created_at,p.id",ownerId,selectedJson)).map(p=>({id:p.id,business_id:p.business_id,stage:null,operation:'pitch',pitchType:p.kind,status:p.status,completed:p.status==='ready'?1:0,progress_json:JSON.stringify({phase:'pitch_'+p.kind}),requests:p.requests,tokens:p.input_tokens+p.output_tokens,reserved_tokens:p.reserved_tokens,input_tokens:p.input_tokens,output_tokens:p.output_tokens,search_calls:0,request_limit:3,token_limit:p.token_limit,created_at:p.created_at,updated_at:p.updated_at})));
+    if(selected.length)runRows.push(...(await rows("SELECT s.* FROM sales_ai_jobs s WHERE s.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE s.id=json_extract(chosen.value,'$.runId')) ORDER BY s.created_at,s.id",ownerId,selectedJson)).map(s=>({id:s.id,business_id:s.business_id,stage:4,operation:'sales_draft',status:s.status,completed:s.status==='ready'?1:0,progress_json:JSON.stringify({phase:'sales_draft',opportunityId:s.opportunity_id,version:s.version}),requests:s.requests,tokens:s.input_tokens+s.output_tokens,reserved_tokens:s.reserved_tokens,input_tokens:s.input_tokens,output_tokens:s.output_tokens,search_calls:0,request_limit:3,token_limit:s.token_limit,created_at:s.created_at,updated_at:s.updated_at})));
     if(runRows.length!==new Set(selected.map(call=>call.run_id)).size)fail(409,'AI log history changed during export. Refresh and try again.');
     const progressFields=['completed','total','researchCompleted','researchTotal','plansCompleted','plansTotal','evaluationsCompleted','evaluationsTotal','reportsCompleted','reportsTotal','planResearchCompleted','planResearchTotal','documentVersion','reportPages','agentCount'];
     const runs=runRows.map(run=>{
@@ -556,6 +557,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     }
     if(typeof engine?.cancelDeleted==='function')await engine.cancelDeleted(ownerId,id);
     pitches?.cancelDeleted?.(ownerId,id);
+    sales?.cancelDeleted?.(ownerId,id);
     return json({deletedId:id});
   }
 

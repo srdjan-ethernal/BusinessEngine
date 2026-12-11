@@ -9,6 +9,7 @@ import {openSqliteDatabase} from './sqlite.mjs';
 import * as simulation from './engine.mjs';
 import {createMarketingService} from './marketing-service.mjs';
 import {createStartingInputs} from './starting-inputs.mjs';
+import {createSalesAutomation} from './sales-automation.mjs';
 import {createSalesService} from './sales-service.mjs';
 import {createProjectPitches} from './project-pitches.mjs';
 import {loadMarketingKey} from './marketing-key.mjs';
@@ -32,12 +33,13 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
   const pitches=createProjectPitches({db,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
-  const api = createApi({db, engine, marketing,pitches,sales:createSalesService({db}),startingInputs:createStartingInputs({db}), durations});
+  const salesAutomation=createSalesAutomation({db,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
+  const api = createApi({db, engine, marketing,pitches,sales:createSalesService({db,automation:salesAutomation}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;
     ticking = true;
-    try { await api.processDue(undefined,{dispatchLive:true}); await marketing.processDue(); await pitches.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
+    try { await api.processDue(undefined,{dispatchLive:true}); await marketing.processDue(); await pitches.processDue(); await salesAutomation.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
     finally { ticking = false; }
   }, backgroundInterval);
   ticker.unref();
@@ -48,6 +50,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     while(ticking)await new Promise(resolveTick=>setTimeout(resolveTick,10));
     await marketing.close();
     await pitches.close();
+    await salesAutomation.close();
     await engine.close?.();
     await api.drainBackground();
   }
@@ -127,7 +130,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     await new Promise((resolveReady, reject) => {server.once('error', reject); server.listen(port, host, resolveReady);});
   } catch (error) {await stopBackground();db.close();throw error;}
   return {
-    server, db, api, pitches, url:`http://127.0.0.1:${server.address().port}`,
+    server, db, api, pitches,salesAutomation, url:`http://127.0.0.1:${server.address().port}`,
     async close() {
       stopping = true; clearInterval(ticker);
       await new Promise(resolveClose => server.close(resolveClose));

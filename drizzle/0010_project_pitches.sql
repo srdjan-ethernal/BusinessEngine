@@ -1,3 +1,5 @@
+DROP TRIGGER IF EXISTS ai_logs_sales_deleted;
+--> statement-breakpoint
 DROP TRIGGER IF EXISTS ai_logs_research_deleted;
 --> statement-breakpoint
 DROP TRIGGER IF EXISTS ai_logs_pitch_deleted;
