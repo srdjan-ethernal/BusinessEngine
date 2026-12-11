@@ -77,6 +77,7 @@ test('measured enquiries can change the ranking and finalization retains half th
  for(const c of data.campaigns)await f.action(c,'publish');data=await f.snapshot();
  for(const c of data.campaigns)await f.marketing.publicFetch(new Request(c.publicUrl));
  const winner=data.campaigns[0];await f.marketing.publicFetch(new Request(winner.publicUrl+'lead',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({name:'Buyer',email:'buyer@example.org',message:'Discuss this pilot.',consent:'yes'})}));
+ const enquiry=(await f.call(f.scope+'/campaigns/'+winner.id+'/leads')).body.leads[0];await f.action(winner,'leads/'+enquiry.id+'/review',{qualified:true});
  const finalized=await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:(await f.project()).revision});assert.equal(finalized.status,200);assert.deepEqual(finalized.body.selectedIds,[winner.ideaId]);const result=(await f.project()).results[3];assert.equal(result.marketingValidated,true);assert.equal(result.marketingPrepared,false);assert.equal(result.ideas[0].metricScore,100);assert.equal(result.ideas[0].marketingMetrics.enquiries,1);
 });
 test('two social workers cannot submit the same post twice and an expired dispatch stays uncertain',async t=>{
@@ -161,4 +162,38 @@ test('website editing stays blocked while automation runs and after a measured e
  const f=await fixture();t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];
  await f.action(c,'domain-existing',{website:'https://external-business.com'});c=(await f.snapshot()).campaigns[0];await f.call(f.scope+'/connection','POST',{apiKey:'synthetic-postiz-key'});assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}})).status,200);c=(await f.snapshot()).campaigns[0];assert.equal((await f.action(c,'website',{website:c.content.website})).status,422);
  await f.action(c,'pause');c=(await f.snapshot()).campaigns[0];await f.action(c,'publish');c=(await f.snapshot()).campaigns[0];await f.marketing.publicFetch(new Request(c.publicUrl));const project=await f.project();assert.equal((await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:project.revision})).status,200);c=(await f.snapshot()).campaigns[0];await f.action(c,'unpublish');c=(await f.snapshot()).campaigns[0];const rejected=await f.action(c,'website',{website:c.content.website});assert.equal(rejected.status,422);assert.match(rejected.body.error,/finalized/);
+});
+
+
+test('public forms normalize duplicate addresses, retain durable limits across service restarts and isolate client IPs',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];await f.action(c,'publish');c=(await f.snapshot()).campaigns[0];
+ const submit=(service,email,address='198.51.100.1')=>service.publicFetch(new Request(c.publicUrl+'lead',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({name:'Unverified contact',email,message:'Please discuss the pilot.',consent:'yes'})}),{address});
+ assert.equal((await submit(f.marketing,' Buyer@Example.org ')).status,200);assert.equal((await submit(f.marketing,'buyer@example.org')).status,200);
+ let leads=(await f.call(f.scope+'/campaigns/'+c.id+'/leads')).body.leads;assert.equal(leads.length,1);assert.equal(leads[0].email,'buyer@example.org');assert.equal(leads[0].qualified,null);
+ const restarted=createMarketingService({db:f.db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:f.social,now:f.now});t.after(()=>restarted.close());
+ for(let i=0;i<3;i++)assert.equal((await submit(restarted,'duplicate@example.org')).status,200);
+ const limited=await submit(restarted,'other@example.org');assert.equal(limited.status,429);assert.equal(limited.headers.get('Retry-After'),'60');
+ assert.equal((await submit(restarted,'legitimate@example.org','198.51.100.2')).status,200);
+ const stored=await f.db.prepare('SELECT bucket FROM public_form_limits').all();assert.ok(stored.results.every(row=>!row.bucket.includes('198.51.100.')));
+ f.advance(60000);assert.equal((await submit(restarted,'later@example.org')).status,200);
+});
+
+test('repeat loads, source changes and known bots cannot inflate counted daily visits',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];await f.action(c,'publish');c=(await f.snapshot()).campaigns[0];
+ for(const source of ['linkedin','facebook','direct'])await f.marketing.publicFetch(new Request(c.publicUrl+'?utm_source='+source,{headers:{'User-Agent':'Example browser'}}),{address:'198.51.100.1'});
+ await f.marketing.publicFetch(new Request(c.publicUrl,{headers:{'User-Agent':'Googlebot'}}),{address:'198.51.100.2'});
+ assert.equal((await f.snapshot()).campaigns[0].metrics.requests,1);
+ await f.marketing.publicFetch(new Request(c.publicUrl,{headers:{'User-Agent':'Example browser'}}),{address:'198.51.100.2'});
+ assert.equal((await f.snapshot()).campaigns[0].metrics.requests,2);
+});
+
+test('unreviewed contacts never raise the marketing score; owner qualification requires the current campaign revision',async t=>{
+ const f=await fixture({count:7});t.after(()=>f.close());await f.prepare();let data=await f.snapshot();for(const c of data.campaigns)await f.action(c,'publish');data=await f.snapshot();
+ const first=data.campaigns[0];for(const c of data.campaigns)await f.marketing.publicFetch(new Request(c.publicUrl));
+ await f.marketing.publicFetch(new Request(first.publicUrl+'lead',{method:'POST',headers:{Origin:origin},body:new URLSearchParams({name:'Unknown buyer',email:'unverified@example.org',message:'Interested',consent:'yes'})}));
+ const lead=(await f.call(f.scope+'/campaigns/'+first.id+'/leads')).body.leads[0];
+ assert.equal((await f.call(f.scope+'/campaigns/'+first.id+'/leads/'+lead.id+'/review','POST',{qualified:true,expectedRevision:first.revision},'other-owner')).status,404);
+ assert.equal((await f.action({...first,revision:first.revision-1},'leads/'+lead.id+'/review',{qualified:true})).status,409);
+ await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:(await f.project()).revision});
+ assert.ok((await f.project()).results[3].ideas.every(idea=>idea.metricScore===0));
 });

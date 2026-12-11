@@ -96,3 +96,39 @@ test('a paused retry preserves earlier uncertainty and the original provider ded
  e.clock.time+=24*3600000;await e.configure();await worker.processDue();await worker.drain();await e.refresh();
  assert.equal(e.client.sent.length,1);assert.equal(e.f.snapshot.workspace.emailDelivery.messages[0].due_at,null);
 });
+
+
+test('project-wide enablement never sends until the owner reviews and approves a recipient and all four messages',async t=>{
+ const e=await emailFixture(t);await e.configure({approveInitial:false});await e.run();assert.equal(e.client.sent.length,0);assert.equal(e.f.snapshot.workspace.emailDelivery.sequences.length,0);
+ const o=e.f.snapshot.workspace.opportunities[0],path=e.f.scope+'/sales/workspaces/'+e.f.snapshot.workspace.id+'/email/opportunities/'+o.id;
+ assert.equal((await e.f.call(path+'/review','GET',undefined,'stranger')).status,404);
+ assert.equal((await e.f.action('email/opportunities/'+o.id+'/queue',{authorizeSending:true})).status,409);
+ const preview=await e.f.call(path+'/review');assert.equal(preview.body.review.messages.length,4);assert.equal(preview.body.review.recipient,'buyer@example.com');assert.match(preview.body.review.messages[0].text,/5,000/);
+ assert.equal((await e.f.action('email/opportunities/'+o.id+'/queue',{authorizeSending:false,approvalFingerprint:preview.body.review.fingerprint})).status,422);
+ assert.equal((await e.approve()).status,200);await e.run();assert.equal(e.client.sent.length,1);
+ assert.equal((await e.f.db.prepare('SELECT COUNT(*) AS n FROM sales_email_approvals').first()).n,1);
+});
+
+test('legacy unapproved queues and follow-ups stay held without resetting their messages or send history',async t=>{
+ for(const sentBeforeUpdate of [false,true]){
+  const e=await emailFixture(t);await e.configure({firstDelayMinutes:sentBeforeUpdate?0:60});await e.run();
+  await e.f.db.prepare('DELETE FROM sales_email_approvals').run();
+  const before=(await e.f.db.prepare('SELECT id,payload_json,attempts,first_attempt_at FROM sales_email_outbox ORDER BY ordinal').all()).results;
+  e.clock.time+=3*DAY;await e.run();assert.equal(e.client.sent.length,sentBeforeUpdate?1:0);
+  assert.deepEqual((await e.f.db.prepare('SELECT id,payload_json,attempts,first_attempt_at FROM sales_email_outbox ORDER BY ordinal').all()).results,before);
+  assert.equal((await e.approve()).status,200);await e.run();assert.equal(e.client.sent.length,sentBeforeUpdate?2:1);
+  assert.equal((await e.f.db.prepare('SELECT COUNT(*) AS n FROM sales_email_outbox').first()).n,4);
+ }
+});
+
+test('approval is bound to the reviewed recipient and message version, and altered queued payloads cannot dispatch',async t=>{
+ const e=await emailFixture(t);await e.configure({approveInitial:false});
+ const o=e.f.snapshot.workspace.opportunities[0],path=e.f.scope+'/sales/workspaces/'+e.f.snapshot.workspace.id+'/email/opportunities/'+o.id;
+ const preview=(await e.f.call(path+'/review')).body.review;
+ const message=e.f.snapshot.workspace.followups[0];await e.f.action('followups/'+message.id,{subject:'Owner changed subject',body:message.body,status:'draft'});
+ assert.equal((await e.f.action('email/opportunities/'+o.id+'/queue',{authorizeSending:true,approvalFingerprint:preview.fingerprint})).status,409);
+ assert.equal((await e.approve()).status,200);
+ const row=await e.f.db.prepare('SELECT id,payload_json FROM sales_email_outbox WHERE ordinal=0').first(),payload=JSON.parse(row.payload_json);payload.to=['unapproved@example.org'];
+ await e.f.db.prepare('UPDATE sales_email_outbox SET payload_json=? WHERE id=?').bind(JSON.stringify(payload),row.id).run();
+ await e.run();assert.equal(e.client.sent.length,0);
+});

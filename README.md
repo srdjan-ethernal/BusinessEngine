@@ -62,6 +62,10 @@ Real PMF or GTM research paused by an error is automatically retried every 20 mi
 
 PMF chapter citation recovery supplies the exact invalid source IDs and the proposal-specific allowlist to the model. Founder inputs such as `brief` and `concept` are not external citations. Recovery retains accepted chapters, research, saved PDFs and the existing request/token ledger. After three invalid-citation answers for the same chapter, automatic retries stop with an explicit error; manual Resume remains available. The count is saved across server restarts. Older unfinished drafts receive these correction instructions on their next attempt without restarting PMF.
 
+## Public forms and email approval
+
+Public enquiries are unverified. The owner must qualify a contact before it contributes to Marketing ranking or automatically starts paid Sales drafting. Every email recipient and all four messages require a separate review and approval in **Sales → Email delivery**, including previously queued sequences. Enabling Resend for a project alone never sends a message. See [public form protection](deploy/PUBLIC-FORMS.md) and [email delivery](deploy/EMAIL.md).
+
 ## Project archive
 
 Choose **Archive project** on a portfolio card or project details. Archived projects appear below the active list, keep all saved plans, PDFs, scores, documents, pitches and Sales history, and remain searchable. Archiving pauses research and its automatic retries, cancels unfinished AI drafts, and disables scheduled social publishing and Sales email automation. Requests already accepted by an external provider may still finish; their usage and receipts remain recorded.
@@ -70,7 +74,7 @@ Choose **Archive project** on a portfolio card or project details. Archived proj
 
 ## Persistence and stage behavior
 
-Server mode stores business briefs, stage jobs, ranked ideas, detailed analysis JSON/PDF artifacts and each agent's score, reasoning, evidence and suggested next step. Selecting an average score opens those saved evaluations. Marketing retains its separate combined ranking: 40% saved agent readiness and 60% recorded campaign performance for real stage-3 runs; simulated results retain their own labels.
+Server mode stores business briefs, stage jobs, ranked ideas, detailed analysis JSON/PDF artifacts and each agent's score, reasoning, evidence and suggested next step. Selecting an average score opens those saved evaluations. Marketing retains its separate combined ranking: 40% saved agent readiness and 60% owner-qualified unique enquiry volume for real stage-3 runs; simulated results retain their own labels.
 
 The API owns stage transitions, validates stage dependencies and supports pause/resume. Parameter changes reset obsolete jobs and results. Optimistic revisions reject stale edits; job and operation tokens fence completions from an older brief. Records and queries are scoped to the signed-in user's identity.
 

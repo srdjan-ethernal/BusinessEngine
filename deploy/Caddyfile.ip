@@ -11,5 +11,8 @@
 			disable_tlsalpn_challenge
 		}
 	}
-	reverse_proxy app:4173
+	reverse_proxy app:4173 {
+        header_up X-BusinessEngine-Client-IP {remote_host}
+        header_up X-BusinessEngine-Proxy-Token {$BUSINESS_ENGINE_PROXY_TOKEN}
+    }
 }

@@ -17,8 +17,8 @@ export function createSalesEmail({db,env={},client=createResendClient({env}),now
  const settings=async id=>await one('SELECT * FROM sales_email_settings WHERE workspace_id=?',id)||{enabled:0,signature:'',daily_limit:25,first_delay_minutes:5};
  const config=()=>client.configuration();
  async function activity(w,kind,details={},opportunityId=null){await st('INSERT INTO sales_activities(id,workspace_id,opportunity_id,event,details_json,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM sales_workspaces WHERE id=?)',randomUUID(),w.id,opportunityId,kind,JSON.stringify(details),now(),w.id).run();}
- async function snapshot(w){const cfg=config(),s=await settings(w.id),sequences=await all('SELECT id,opportunity_id,job_id,recipient,status,stop_reason,first_sent_at,created_at,updated_at FROM sales_email_sequences WHERE workspace_id=? ORDER BY created_at DESC,id',w.id);
-  return {emailDelivery:{available:true,ready:cfg.ready,reason:cfg.reason,provider:'resend',from:cfg.from,replyDomain:cfg.replyDomain,webhookUrl:cfg.origin?cfg.origin+'/sales-email/webhook':'',enabled:!!s.enabled,signature:s.signature,dailyLimit:s.daily_limit,firstDelayMinutes:s.first_delay_minutes,sequences,
+ async function snapshot(w){const cfg=config(),s=await settings(w.id),sequences=await all('SELECT s.id,s.opportunity_id,s.job_id,s.recipient,s.status,s.stop_reason,s.first_sent_at,s.created_at,s.updated_at,a.approved_at FROM sales_email_sequences s LEFT JOIN sales_email_approvals a ON a.sequence_id=s.id WHERE s.workspace_id=? ORDER BY s.created_at DESC,s.id',w.id);
+  return {emailDelivery:{available:true,ready:cfg.ready,reason:cfg.reason,provider:'resend',from:cfg.from,replyDomain:cfg.replyDomain,webhookUrl:cfg.origin?cfg.origin+'/sales-email/webhook':'',enabled:!!s.enabled,approvalRequired:true,signature:s.signature,dailyLimit:s.daily_limit,firstDelayMinutes:s.first_delay_minutes,sequences,
    messages:await all('SELECT o.id,o.sequence_id,o.ordinal,o.day_offset,o.status,o.due_at,o.attempts,o.provider_id,o.accepted_at,o.delivered_at,o.last_error,o.uncertain_since,o.first_attempt_at,o.created_at FROM sales_email_outbox o JOIN sales_email_sequences s ON s.id=o.sequence_id WHERE s.workspace_id=? ORDER BY s.created_at DESC,o.ordinal',w.id),
    events:await all('SELECT e.id,e.sequence_id,e.outbox_id,e.provider_id,e.event,e.created_at FROM sales_email_events e JOIN sales_email_sequences s ON s.id=e.sequence_id WHERE s.workspace_id=? ORDER BY e.created_at DESC,e.rowid DESC LIMIT 100',w.id)}};
  }
@@ -40,19 +40,45 @@ export function createSalesEmail({db,env={},client=createResendClient({env}),now
   return {...(q&&message.ordinal===0?{attachments:[{filename:q.reference+'.txt',content:Buffer.from(quoteText.trim()).toString('base64')}]}:{}),from:cfg.from,to:[d.opportunity.email],reply_to:'be-'+sequence.reply_token+'@'+cfg.replyDomain,subject:message.subject,text:message.body+(message.ordinal===0?quoteText:'')+footer,
    html:'<!doctype html><html lang="en"><meta charset="utf-8"><body style="font-family:Arial,sans-serif;line-height:1.7;color:#202438;max-width:760px;margin:24px auto;padding:20px"><p>'+esc(message.body).replaceAll('\n','<br>')+'</p>'+(message.ordinal===0?quoted:'')+'<p>'+esc(d.signature).replaceAll('\n','<br>')+'</p><hr><small>You are receiving this response to your enquiry. <a href="'+esc(unsub)+'">Stop follow-ups</a>.</small></body></html>',headers:{'List-Unsubscribe':'<'+unsub+'>','List-Unsubscribe-Post':'List-Unsubscribe=One-Click'},tags:[{name:'be_outbox',value:outboxId}]};
  }
- async function enqueue(w,opportunityId,body,mutate,manual=false){
-  const cfg=config();if(!cfg.ready)fail(cfg.reason);const s=await settings(w.id);if(!s.enabled)fail('Enable email delivery for this project first.');
-  const d=await dataFor(w,opportunityId),prior=await all('SELECT * FROM sales_email_sequences WHERE workspace_id=? AND opportunity_id=?',w.id,opportunityId);
-  if(prior.length&&!manual)return;
-  if(await one("SELECT s.id FROM sales_email_sequences s JOIN sales_workspaces w ON w.id=s.workspace_id WHERE w.owner_id=? AND w.business_id=? AND lower(s.recipient)=? AND s.status='active'",w.owner_id,w.business_id,address(d.opportunity.email)))fail('This recipient already has an active delivery sequence.');
-  if(prior.some(p=>p.status==='active'||p.first_sent_at))fail('This opportunity already has a delivery sequence. Stop or review it in Email delivery.');
-  if(prior.length&&await one('SELECT o.id FROM sales_email_outbox o JOIN sales_email_sequences s ON s.id=o.sequence_id WHERE s.workspace_id=? AND s.opportunity_id=? AND (o.uncertain_since IS NOT NULL OR o.status IN (\'sending\',\'accepted\',\'delivered\'))',w.id,opportunityId))fail('An earlier delivery may have reached the customer. Check Resend before sending another initial message.');
-  const seq={id:randomUUID(),reply_token:token(),unsubscribe_token:token()},at=now(),queries=(guard,args)=>[
-   st(`INSERT INTO sales_email_sequences(id,workspace_id,opportunity_id,job_id,recipient,reply_token,unsubscribe_token,input_hash,connector_hash,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ${guard}`,seq.id,w.id,opportunityId,d.job.id,d.opportunity.email,seq.reply_token,seq.unsubscribe_token,d.inputHash,cfg.fingerprint,at,at,...args),
-   ...d.messages.map(m=>{const id=randomUUID();return st(`INSERT INTO sales_email_outbox(id,sequence_id,ordinal,day_offset,payload_json,due_at,created_at,updated_at) SELECT ?,?,?,?,?,?,?,? WHERE ${guard}`,id,seq.id,m.ordinal,m.day_offset,JSON.stringify(payloadFor(d,seq,m,cfg,id)),m.ordinal===0?at+s.first_delay_minutes*60000:null,at,at,...args);})
-  ];
-  await mutate(w,body,'email_sequence_queued',queries,{sequenceId:seq.id,recipient:d.opportunity.email,messages:4},opportunityId);
+ async function deliveryReview(w,opportunityId){
+  const cfg=config();if(!cfg.ready)fail(cfg.reason);
+  const d=await dataFor(w,opportunityId);
+  const existing=await one("SELECT * FROM sales_email_sequences WHERE workspace_id=? AND opportunity_id=? AND status='active'",w.id,opportunityId);
+  if(existing&&(existing.input_hash!==d.inputHash||existing.connector_hash!==cfg.fingerprint))fail('The sequence inputs or sender changed. Stop this sequence and prepare a new version.');
+  const payloads=existing?(await all('SELECT payload_json FROM sales_email_outbox WHERE sequence_id=? ORDER BY ordinal',existing.id)).map(row=>JSON.parse(row.payload_json)):d.messages.map(m=>payloadFor(d,{reply_token:'preview',unsubscribe_token:'preview'},m,cfg,'preview'));
+  if(payloads.length!==4)fail('All four messages must be available for review.');
+  const fingerprint=hash({workspace:w.id,opportunity:opportunityId,sequence:existing?.id||null,recipient:address(d.opportunity.email),inputHash:d.inputHash,connector:cfg.fingerprint,payloads});
+  return {d,existing,payloads,fingerprint,recipient:d.opportunity.email,from:cfg.from};
  }
+ async function approved(sequence){
+  const approval=await one('SELECT a.* FROM sales_email_approvals a JOIN sales_email_sequences s ON s.id=a.sequence_id JOIN sales_workspaces w ON w.id=s.workspace_id WHERE a.sequence_id=? AND a.owner_id=w.owner_id',sequence.id);
+  if(!approval||approval.recipient!==address(sequence.recipient)||approval.input_hash!==sequence.input_hash||approval.connector_hash!==sequence.connector_hash)return false;
+  const payloads=await all('SELECT payload_json FROM sales_email_outbox WHERE sequence_id=? ORDER BY ordinal',sequence.id);
+  return payloads.length===4&&approval.payload_hash===hash(payloads.map(row=>JSON.parse(row.payload_json)));
+ }
+ async function enqueue(w,opportunityId,body,mutate,manual=false){
+  if(!manual)fail('Review and approve this recipient and all messages before scheduling delivery.');
+  const cfg=config();if(!cfg.ready)fail(cfg.reason);const s=await settings(w.id);if(!s.enabled)fail('Enable email delivery for this project first.');
+  const review=await deliveryReview(w,opportunityId),{d,existing}=review;
+  if(typeof body.approvalFingerprint!=='string'||body.approvalFingerprint!==review.fingerprint)fail('Review the current recipient, quotation and all four messages before approving delivery.',409);
+  const at=now(),approval=(sequence,payloads,guard,args)=>st(`INSERT INTO sales_email_approvals(sequence_id,owner_id,recipient,input_hash,connector_hash,payload_hash,approved_at) SELECT ?,?,?,?,?,?,? WHERE ${guard} ON CONFLICT(sequence_id) DO UPDATE SET owner_id=excluded.owner_id,recipient=excluded.recipient,input_hash=excluded.input_hash,connector_hash=excluded.connector_hash,payload_hash=excluded.payload_hash,approved_at=excluded.approved_at`,sequence.id,w.owner_id,address(d.opportunity.email),d.inputHash,cfg.fingerprint,hash(payloads),at,...args);
+  if(existing){
+   await mutate(w,body,'email_sequence_approved',(guard,args)=>[approval(existing,review.payloads,guard,args)],{sequenceId:existing.id,recipient:d.opportunity.email},opportunityId);return;
+  }
+  const prior=await all('SELECT * FROM sales_email_sequences WHERE workspace_id=? AND opportunity_id=?',w.id,opportunityId);
+  if(await one("SELECT s.id FROM sales_email_sequences s JOIN sales_workspaces w ON w.id=s.workspace_id WHERE w.owner_id=? AND w.business_id=? AND lower(s.recipient)=? AND s.status='active'",w.owner_id,w.business_id,address(d.opportunity.email)))fail('This recipient already has an active delivery sequence.');
+  if(prior.some(p=>p.first_sent_at))fail('This opportunity already has a sent delivery sequence. Review it in Email delivery.');
+  if(prior.length&&await one("SELECT o.id FROM sales_email_outbox o JOIN sales_email_sequences s ON s.id=o.sequence_id WHERE s.workspace_id=? AND s.opportunity_id=? AND (o.uncertain_since IS NOT NULL OR o.status IN ('sending','accepted','delivered'))",w.id,opportunityId))fail('An earlier delivery may have reached the customer. Check Resend before sending another initial message.');
+  const seq={id:randomUUID(),reply_token:token(),unsubscribe_token:token()},outbox=d.messages.map(m=>({id:randomUUID(),message:m}));
+  const payloads=outbox.map(({id,message})=>payloadFor(d,seq,message,cfg,id));
+  const queries=(guard,args)=>[
+   st(`INSERT INTO sales_email_sequences(id,workspace_id,opportunity_id,job_id,recipient,reply_token,unsubscribe_token,input_hash,connector_hash,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ${guard}`,seq.id,w.id,opportunityId,d.job.id,d.opportunity.email,seq.reply_token,seq.unsubscribe_token,d.inputHash,cfg.fingerprint,at,at,...args),
+   ...outbox.map(({id,message:m},i)=>st(`INSERT INTO sales_email_outbox(id,sequence_id,ordinal,day_offset,payload_json,due_at,created_at,updated_at) SELECT ?,?,?,?,?,?,?,? WHERE ${guard}`,id,seq.id,m.ordinal,m.day_offset,JSON.stringify(payloads[i]),m.ordinal===0?at+s.first_delay_minutes*60000:null,at,at,...args)),
+   approval(seq,payloads,guard,args)
+  ];
+  await mutate(w,body,'email_sequence_approved',queries,{sequenceId:seq.id,recipient:d.opportunity.email,messages:4},opportunityId);
+ }
+
  async function stop(sequenceId,reason,suppress=false){
   const s=await one('SELECT s.*,w.owner_id,w.business_id FROM sales_email_sequences s JOIN sales_workspaces w ON w.id=s.workspace_id WHERE s.id=?',sequenceId);if(!s)return;
   const at=now();await db.batch([st("UPDATE sales_email_sequences SET status='stopped',stop_reason=?,updated_at=? WHERE id=?",reason,at,s.id),st("UPDATE sales_email_outbox SET status='cancelled',due_at=NULL,last_error=?,updated_at=? WHERE sequence_id=? AND status IN ('scheduled','failed','uncertain')",reason,at,s.id),...(suppress?[st('INSERT OR IGNORE INTO sales_email_suppressions(owner_id,business_id,email,reason,created_at) VALUES(?,?,?,?,?)',s.owner_id,s.business_id,address(s.recipient),reason,at)]:[])]);
@@ -73,7 +99,7 @@ export function createSalesEmail({db,env={},client=createResendClient({env}),now
   return false;
  }
  async function guard(o){
-  const row=await one('SELECT s.*,w.owner_id,w.business_id FROM sales_email_sequences s JOIN sales_workspaces w ON w.id=s.workspace_id WHERE s.id=?',o.sequence_id);if(!row||row.status!=='active')return null;
+  const row=await one('SELECT s.*,w.owner_id,w.business_id FROM sales_email_sequences s JOIN sales_workspaces w ON w.id=s.workspace_id WHERE s.id=?',o.sequence_id);if(!row||row.status!=='active'||!await approved(row))return null;
   const w=await current(row.workspace_id),cfg=config(),s=await settings(row.workspace_id);if(!w||!s.enabled||!cfg.ready||row.connector_hash!==cfg.fingerprint)return null;
   try{const d=await dataFor(w,row.opportunity_id);if(d.inputHash!==row.input_hash)return null;}catch{return null;}
   if(o.ordinal>0&&!await one("SELECT id FROM sales_email_outbox WHERE sequence_id=? AND ordinal=? AND status IN ('accepted','delivered')",row.id,o.ordinal-1))return null;
@@ -161,14 +187,13 @@ export function createSalesEmail({db,env={},client=createResendClient({env}),now
   if(closed)return;
   await st("UPDATE sales_email_outbox SET status='uncertain',uncertain_since=COALESCE(uncertain_since,?),due_at=?,last_error='The worker stopped before dispatch was confirmed. Retrying uses the same message identifier.',lease_token='',lease_expires=0,updated_at=? WHERE status='sending' AND lease_expires<=?",now(),now(),now(),now()).run();
   await applyEvents();const cfg=config();if(!cfg.ready)return;
-  const workspaces=await all('SELECT * FROM sales_workspaces WHERE '+ACTIVE_SALES_SQL+' AND EXISTS(SELECT 1 FROM sales_email_settings WHERE workspace_id=sales_workspaces.id AND enabled=1)');
-  for(const w of workspaces){const opportunities=await all("SELECT o.id FROM sales_opportunities o WHERE o.workspace_id=? AND o.source_lead_id IS NOT NULL AND o.stage NOT IN ('won','lost') AND EXISTS(SELECT 1 FROM sales_ai_jobs j WHERE j.workspace_id=o.workspace_id AND j.opportunity_id=o.id AND j.status='ready') AND NOT EXISTS(SELECT 1 FROM sales_email_sequences s WHERE s.workspace_id=o.workspace_id AND s.opportunity_id=o.id)",w.id);
-   for(const o of opportunities){const fresh=await current(w.id);if(!fresh)break;try{await enqueue(fresh,o.id,{expectedRevision:fresh.revision},async(w,b,kind,queries,details,op)=>{const t=randomUUID(),guard='EXISTS(SELECT 1 FROM sales_workspaces WHERE id=? AND mutation_token=?)',args=[w.id,t],result=await db.batch([st('UPDATE sales_workspaces SET revision=revision+1,mutation_token=?,updated_at=? WHERE id=? AND revision=? AND '+ACTIVE_SALES_SQL+' AND EXISTS(SELECT 1 FROM sales_email_settings WHERE workspace_id=sales_workspaces.id AND enabled=1)',t,now(),w.id,w.revision),...queries(guard,args)]);if(result[0].meta?.changes)await activity(w,kind,details,op);});}catch(error){if(!error.status)throw error;}}
-  }
   const live=await all("SELECT s.id,s.workspace_id FROM sales_email_sequences s WHERE s.status='active'");for(const s of live){if(!await current(s.workspace_id))await stop(s.id,'Upstream project inputs changed.');}
   if(active.size>=2)return;
-  const due=await all("SELECT o.* FROM sales_email_outbox o JOIN sales_email_sequences s ON s.id=o.sequence_id JOIN sales_email_settings t ON t.workspace_id=s.workspace_id WHERE s.status='active' AND t.enabled=1 AND o.status IN ('scheduled','failed','uncertain') AND o.due_at<=? ORDER BY o.due_at,o.ordinal LIMIT ?",now(),2-active.size);for(const o of due)await dispatch(o);
+  const due=await all("SELECT o.* FROM sales_email_outbox o JOIN sales_email_sequences s ON s.id=o.sequence_id JOIN sales_email_settings t ON t.workspace_id=s.workspace_id WHERE s.status='active' AND t.enabled=1 AND EXISTS(SELECT 1 FROM sales_email_approvals a WHERE a.sequence_id=s.id) AND o.status IN ('scheduled','failed','uncertain') AND o.due_at<=? ORDER BY o.due_at,o.ordinal LIMIT ?",now(),2-active.size);for(const o of due)await dispatch(o);
  }
- async function read(w,path){const m=/^email\/messages\/([A-Za-z0-9-]+)$/.exec(path);if(!m)return null;const row=await one('SELECT o.payload_json,o.status FROM sales_email_outbox o JOIN sales_email_sequences s ON s.id=o.sequence_id WHERE o.id=? AND s.workspace_id=?',m[1],w.id);if(!row)fail('Email not found.',404);return json({status:row.status,payload:JSON.parse(row.payload_json)});}
+ async function read(w,path){
+  const review=/^email\/opportunities\/([A-Za-z0-9-]+)\/review$/.exec(path);
+  if(review){const r=await deliveryReview(w,review[1]);return json({review:{fingerprint:r.fingerprint,recipient:r.recipient,from:r.from,existingSequenceId:r.existing?.id||null,messages:r.payloads.map((p,i)=>({ordinal:i,dayOffset:[0,3,7,14][i],subject:p.subject,text:p.text}))}});}
+  const m=/^email\/messages\/([A-Za-z0-9-]+)$/.exec(path);if(!m)return null;const row=await one('SELECT o.payload_json,o.status FROM sales_email_outbox o JOIN sales_email_sequences s ON s.id=o.sequence_id WHERE o.id=? AND s.workspace_id=?',m[1],w.id);if(!row)fail('Email not found.',404);return json({status:row.status,payload:JSON.parse(row.payload_json)});}
  return {snapshot,action,read,processDue,publicFetch,cancelDeleted(owner,business){for(const entry of active.values())if(entry.owner===owner&&entry.business===business)entry.controller.abort();},async drain(){while(active.size)await Promise.allSettled([...active.values()].map(e=>e.promise));},async close(){closed=true;for(const entry of active.values())entry.controller.abort();await Promise.allSettled([...active.values()].map(e=>e.promise));}};
 }

@@ -1,14 +1,16 @@
-import {randomUUID,randomBytes,createCipheriv,createDecipheriv,createHash} from 'node:crypto';
+import {randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {createDomainService} from './domain-service.mjs';
 import {SOCIAL_PLATFORMS,marketingSchema} from './marketing-spec.mjs';
 import {validateSchema} from './openai-client.mjs';
 import {createPostizClient,MarketingError,publicMediaUrl} from './postiz-client.mjs';
 import {renderMarketingSite,siteResponse} from './marketing-site.mjs';
+import {createPublicFormSecurity,normalizedEmail} from './public-form-security.mjs';
 
 // Public access is limited to individually published campaign tokens. The
 // workspace, source documents, credentials and draft websites stay authenticated.
 export function createMarketingService({db,key,env={},now=Date.now,client:injectedClient,registrarClient}={}){
  if(!Buffer.isBuffer(key)||key.length!==32)throw new Error('A persistent 32-byte marketing encryption key is required.');
+ const publicSecurity=createPublicFormSecurity({db,key,now});
  const client=injectedClient||createPostizClient({baseUrl:env.POSTIZ_BASE_URL||'https://api.postiz.com/public/v1'});
  const statement=(sql,...values)=>db.prepare(sql).bind(...values),one=(sql,...values)=>statement(sql,...values).first(),all=async(sql,...values)=>(await statement(sql,...values).all()).results||[];
  const visible=`FROM marketing_campaigns c JOIN pmf_runs r ON r.id=c.run_id AND r.stage=3 AND r.status='complete' JOIN stage_metadata m ON m.owner_id=c.owner_id AND m.business_id=c.business_id AND m.stage=3 AND json_extract(m.metadata_json,'$.marketingRunId')=c.run_id JOIN jobs j ON j.owner_id=c.owner_id AND j.business_id=c.business_id AND j.stage=3 AND j.status IN ('paused','complete') JOIN stage_outputs o ON o.owner_id=c.owner_id AND o.business_id=c.business_id AND o.stage=3 WHERE EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=c.idea_id)`;
@@ -30,7 +32,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
    const connection=await getConnection(owner,business),campaigns=await all('SELECT c.* '+visible+' AND c.owner_id=? AND c.business_id=? ORDER BY c.idea_id',owner,business);
    return {registrar:await domains.snapshot(owner,business),connector:{provider:'postiz',baseUrl:client.baseUrl,connected:!!connection,accounts:connection?JSON.parse(connection.accounts_json):[],verifiedAt:connection?.updated_at||null,dashboardUrl:env.POSTIZ_DASHBOARD_URL||'https://platform.postiz.com'},platforms:SOCIAL_PLATFORMS,campaigns:await Promise.all(campaigns.map(async c=>({domain:await domains.settings(c),id:c.id,ideaId:c.idea_id,revision:c.revision,content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),publishedAt:c.published_at,publicUrl:c.published_at?origin+'/sites/'+c.public_token+'/':null,previewUrl:'/api/businesses/'+encodeURIComponent(business)+'/marketing/campaigns/'+c.id+'/preview',automationEnabled:!!c.automation_enabled,
      posts:(await all('SELECT * FROM marketing_posts WHERE campaign_id=? ORDER BY ordinal',c.id)).map(post=>({id:post.id,platform:post.platform,content:JSON.parse(post.content_json),media:JSON.parse(post.media_json),account:JSON.parse(post.account_json),scheduledAt:post.scheduled_at,status:post.status,remoteId:post.remote_id,remoteUrl:post.remote_url,lastError:post.last_error,attempts:post.attempts})),
-     metrics:{requests:Number((await one('SELECT SUM(requests) AS n FROM marketing_traffic WHERE campaign_id=?',c.id))?.n)||0,leads:Number((await one('SELECT COUNT(*) AS n FROM marketing_leads WHERE campaign_id=?',c.id))?.n)||0},events:await all('SELECT event,details_json,created_at FROM marketing_events WHERE campaign_id=? ORDER BY created_at DESC LIMIT 30',c.id)
+     metrics:{qualifiedLeads:Number((await one('SELECT COUNT(*) AS n FROM marketing_lead_reviews WHERE campaign_id=? AND qualified=1',c.id))?.n)||0,requests:Number((await one('SELECT SUM(requests) AS n FROM marketing_traffic WHERE campaign_id=?',c.id))?.n)||0,leads:Number((await one('SELECT COUNT(DISTINCT lower(trim(email))) AS n FROM marketing_leads WHERE campaign_id=?',c.id))?.n)||0},events:await all('SELECT event,details_json,created_at FROM marketing_events WHERE campaign_id=? ORDER BY created_at DESC LIMIT 30',c.id)
    })))};
  }
  async function handle(request,owner,business,suffix){
@@ -49,6 +51,15 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      }
      if(method==='POST'&&suffix==='marketing/domain-connection')return json(await domains.connect(owner,business,await input(request)));
      if(method==='POST'&&suffix==='marketing/finalize')return await finalize(owner,business,await input(request));
+     const review=suffix.match(/^marketing\/campaigns\/([A-Za-z0-9-]+)\/leads\/([A-Za-z0-9-]+)\/review$/);
+     if(review&&method==='POST'){
+       const c=await campaign(owner,business,review[1]);if(!c)fail('Campaign not found.',404);
+       const body=await input(request);if(typeof body.qualified!=='boolean')fail('Choose whether this is a qualified enquiry.');
+       const lead=await one('SELECT email FROM marketing_leads WHERE id=? AND campaign_id=?',review[2],c.id);if(!lead)fail('Enquiry not found.',404);
+       c.operationToken=randomUUID();
+       await mutate(c,body,'last_sync_at=last_sync_at',[],[statement("INSERT INTO marketing_lead_reviews(campaign_id,email,qualified,reviewed_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?) ON CONFLICT(campaign_id,email) DO UPDATE SET qualified=excluded.qualified,reviewed_at=excluded.reviewed_at",c.id,normalizedEmail(lead.email),body.qualified?1:0,now(),c.id,c.operationToken)]);
+       await event(c.id,null,'enquiry_reviewed',{qualified:body.qualified});return json({ok:true});
+     }
      const match=suffix.match(/^marketing\/campaigns\/([A-Za-z0-9-]+)(?:\/(preview|download|website|publish|unpublish|enable|pause|sync|leads|domain-existing|domain-search|domain-purchase|domain-reconcile|posts\/([A-Za-z0-9-]+)))?$/);
      if(!match)fail('Marketing action not found.',404);
      const c=await campaign(owner,business,match[1]);if(!c)fail('This marketing campaign is not available.',404);
@@ -57,7 +68,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
        const response=siteResponse(renderMarketingSite({content,catalogue,preview:true}),{preview:true});
        if(action==='download')response.headers.set('Content-Disposition','attachment; filename="BusinessEngine-website-'+c.idea_id+'.html"');return response;
      }
-     if(method==='GET'&&action==='leads')return json({leads:await all('SELECT id,name,email,message,source,created_at FROM marketing_leads WHERE campaign_id=? ORDER BY created_at DESC LIMIT 200',c.id)});
+     if(method==='GET'&&action==='leads')return json({leads:await all('SELECT l.id,l.name,l.email,l.message,l.source,l.created_at,r.qualified,r.reviewed_at FROM marketing_leads l LEFT JOIN marketing_lead_reviews r ON r.campaign_id=l.campaign_id AND r.email=lower(trim(l.email)) WHERE l.campaign_id=? ORDER BY l.created_at DESC LIMIT 200',c.id)});
      if(method!=='POST')fail('Marketing action not found.',404);
      const body=await input(request);await verifyRevision(c,body);c.operationToken=randomUUID();
      if(action?.startsWith('domain-')){return json(await domains.action(c,action,body));}
@@ -105,34 +116,33 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
    const campaigns=await all('SELECT c.* '+visible+' AND c.owner_id=? AND c.business_id=?',owner,business),ideas=JSON.parse(saved.ideas_json);
    if(campaigns.length!==ideas.length)fail('A prepared marketing campaign is missing.');
    const measured=[];
-   for(const c of campaigns){const traffic=Number((await one('SELECT SUM(requests) AS n FROM marketing_traffic WHERE campaign_id=?',c.id))?.n)||0,leads=Number((await one('SELECT COUNT(*) AS n FROM marketing_leads WHERE campaign_id=?',c.id))?.n)||0,published=Number((await one("SELECT COUNT(*) AS n FROM marketing_posts WHERE campaign_id=? AND status='published'",c.id))?.n)||0;if(!traffic&&!published)fail('Each candidate needs recorded website traffic or a confirmed published social post before finalization.');measured.push({id:c.idea_id,traffic,leads,rate:traffic?Math.min(1,leads/traffic):0});}
-   const maxLeads=Math.max(1,...measured.map(item=>item.leads)),maxRate=Math.max(.0001,...measured.map(item=>item.rate));
-   for(const idea of ideas){const m=measured.find(item=>item.id===idea.id);idea.metricScore=Math.round((50*m.leads/maxLeads+50*m.rate/maxRate)*10)/10;idea.marketingScore=Math.round((.4*idea.marketingAgentScore+.6*idea.metricScore)*10)/10;idea.visits=m.traffic;idea.replies=m.leads;idea.subscribers=0;idea.marketingMetrics={requests:m.traffic,enquiries:m.leads,source:'first-party',includesBots:true};}
+   for(const c of campaigns){const traffic=Number((await one('SELECT SUM(requests) AS n FROM marketing_traffic WHERE campaign_id=?',c.id))?.n)||0,leads=Number((await one('SELECT COUNT(*) AS n FROM marketing_lead_reviews WHERE campaign_id=? AND qualified=1',c.id))?.n)||0,published=Number((await one("SELECT COUNT(*) AS n FROM marketing_posts WHERE campaign_id=? AND status='published'",c.id))?.n)||0;if(!traffic&&!published)fail('Each candidate needs recorded website traffic or a confirmed published social post before finalization.');measured.push({id:c.idea_id,traffic,leads,rate:traffic?Math.min(1,leads/traffic):0});}
+   const maxLeads=Math.max(1,...measured.map(item=>item.leads));
+   for(const idea of ideas){const m=measured.find(item=>item.id===idea.id);idea.metricScore=Math.round(100*m.leads/maxLeads*10)/10;idea.marketingScore=Math.round((.4*idea.marketingAgentScore+.6*idea.metricScore)*10)/10;idea.visits=m.traffic;idea.replies=m.leads;idea.subscribers=0;idea.marketingMetrics={requests:m.traffic,enquiries:m.leads,source:'owner-qualified-enquiries',includesBots:true,rankingUsesVisits:false};}
    ideas.sort((a,b)=>b.marketingScore-a.marketingScore||a.id-b.id);const selected=ideas.slice(0,Math.max(1,Math.ceil(ideas.length/2))).map(idea=>idea.id),mutation=randomUUID(),guard="EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND mutation_token=?)",args=[owner,business,mutation];
    metadata.marketingPrepared=false;metadata.marketingValidated=true;metadata.marketingFinalizedAt=new Date(now()).toISOString();
    const results=await db.batch([statement("UPDATE businesses SET revision=revision+1,mutation_token=?,updated_at=? WHERE owner_id=? AND id=? AND revision=? AND EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=3 AND token=? AND status='paused')",mutation,now(),owner,business,body.expectedProjectRevision,owner,business,job.token),statement(`UPDATE stage_outputs SET ideas_json=?,selected_ids_json=? WHERE owner_id=? AND business_id=? AND stage=3 AND ${guard}`,JSON.stringify(ideas),JSON.stringify(selected),owner,business,...args),statement(`UPDATE stage_metadata SET metadata_json=? WHERE owner_id=? AND business_id=? AND stage=3 AND ${guard}`,JSON.stringify(metadata),owner,business,...args),statement(`UPDATE jobs SET status='complete',updated_at=? WHERE owner_id=? AND business_id=? AND stage=3 AND token=? AND ${guard}`,now(),owner,business,job.token,...args),statement(`UPDATE marketing_campaigns SET automation_enabled=0,revision=revision+1 WHERE owner_id=? AND business_id=? AND ${guard}`,owner,business,...args),statement(`UPDATE marketing_posts SET status='draft' WHERE status='scheduled' AND campaign_id IN (SELECT id FROM marketing_campaigns WHERE owner_id=? AND business_id=?) AND ${guard}`,owner,business,...args)]);
    if(!results[0].meta?.changes)fail('This business changed. Refresh before finalizing.',409);
    return json({ok:true,selectedIds:selected});
  }
- const rate=new Map();
  async function publicFetch(request,{address='unknown'}={}){
    const url=new URL(request.url),match=url.pathname.match(/^\/sites\/([A-Za-z0-9_-]{32})\/(lead)?$/);if(!match)return new Response('Not found',{status:404});
    const c=await one('SELECT c.* '+visible+' AND c.public_token=? AND c.published_at IS NOT NULL',match[1]);if(!c)return new Response('Not found',{status:404});
    const source=S0(url.searchParams.get('utm_source'));
    if(['GET','HEAD'].includes(request.method)&&!match[2]){
-     if(request.method==='GET')await statement('INSERT INTO marketing_traffic(campaign_id,day,source,requests) VALUES(?,?,?,1) ON CONFLICT(campaign_id,day,source) DO UPDATE SET requests=MIN(1000000,requests+1)',c.id,new Date(now()).toISOString().slice(0,10),source).run();
+     if(request.method==='GET'&&await publicSecurity.visit(c.id,address,request.headers.get('user-agent')||'',source))await statement('INSERT INTO marketing_traffic(campaign_id,day,source,requests) VALUES(?,?,?,1) ON CONFLICT(campaign_id,day,source) DO UPDATE SET requests=MIN(1000000,requests+1)',c.id,new Date(now()).toISOString().slice(0,10),source).run();
      return siteResponse(renderMarketingSite({content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),token:c.public_token,source}));
    }
    if(request.method!=='POST'||match[2]!=='lead')return new Response('Method not allowed',{status:405});
    try{
      sameOrigin(request);const text=await request.text();if(Buffer.byteLength(text)>12000)fail('Enquiry too large.',413);
-     const fields=new URLSearchParams(text),email=fields.get('email')||'',name=(fields.get('name')||'').trim(),message=(fields.get('message')||'').trim();
+     const fields=new URLSearchParams(text),email=normalizedEmail(fields.get('email')),name=(fields.get('name')||'').trim(),message=(fields.get('message')||'').trim();
      if(fields.get('company_website'))return new Response('Enquiry received',{status:200});
      if(fields.get('consent')!=='yes'||name.length<1||name.length>120||message.length<1||message.length>3000||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail('Enter your name, valid email, message and consent.');
-     const bucket=createHash('sha256').update(address+'\0'+c.id).digest('hex'),minute=Math.floor(now()/60000),previous=rate.get(bucket);if(previous?.minute===minute&&previous.count>=5)fail('Please wait before sending another enquiry.',429);if(rate.size>10000)rate.clear();rate.set(bucket,{minute,count:previous?.minute===minute?previous.count+1:1});
-     await statement('INSERT INTO marketing_leads(id,campaign_id,name,email,message,source,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 '+visible+' AND c.id=? AND c.published_at IS NOT NULL)',randomUUID(),c.id,name,email,message,S0(fields.get('source')),now(),c.id).run();
+     await publicSecurity.limit(address,c.id);
+     await statement('INSERT INTO marketing_leads(id,campaign_id,name,email,message,source,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 '+visible+' AND c.id=? AND c.published_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM marketing_leads l WHERE l.campaign_id=? AND lower(trim(l.email))=?)',randomUUID(),c.id,name,email,message,S0(fields.get('source')),now(),c.id,c.id,email).run();
      return siteResponse(renderMarketingSite({content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),token:c.public_token,source,notice:'Thank you. Your enquiry has been saved for the business owner.'}));
-   }catch(error){return new Response(error instanceof MarketingError?error.message:'The enquiry could not be saved.',{status:error.status||500,headers:{'Content-Type':'text/plain; charset=utf-8'}});}
+   }catch(error){return new Response(error instanceof MarketingError?error.message:'The enquiry could not be saved.',{status:error.status||500,headers:{'Content-Type':'text/plain; charset=utf-8',...(error.status===429?{'Retry-After':'60'}:{})}});}
  }
  function S0(source){return SOCIAL_PLATFORMS.includes(source)?source:'direct';}
  async function sync(c){

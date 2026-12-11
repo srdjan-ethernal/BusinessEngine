@@ -97,6 +97,13 @@
       "breakpoints": true,
       "tag": "0013_sales_email",
       "idx": 13
+    },
+    {
+      "when": 1796994000000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0014_public_form_security",
+      "idx": 14
     }
   ],
   "dialect": "sqlite",

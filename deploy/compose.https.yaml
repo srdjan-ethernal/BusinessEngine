@@ -5,6 +5,7 @@ services:
     depends_on:
       app: {condition: service_healthy}
     environment:
+      BUSINESS_ENGINE_PROXY_TOKEN: "${BUSINESS_ENGINE_PROXY_TOKEN:?Run the updated deploy/hetzner.sh}"
       BUSINESS_ENGINE_DOMAIN: "${BUSINESS_ENGINE_DOMAIN:?A domain is required}"
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:

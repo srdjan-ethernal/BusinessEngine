@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {createClientAddressResolver} from './client-address.mjs';
 import {readFile, mkdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve, dirname} from 'node:path';
@@ -30,6 +31,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   }
   if (authorize !== null && typeof authorize !== 'function') throw new Error('Invalid request authorizer');
   if (database !== ':memory:') await mkdir(dirname(resolve(database)), {recursive:true});
+  const addressOf=createClientAddressResolver(runtimeEnv);
   const db = openSqliteDatabase(database);
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
@@ -94,7 +96,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         response=await salesEmail.publicFetch(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}));
       } else if(publicSite){
         const chunks=[];let size=0;for await(const chunk of incoming){size+=chunk.length;if(size>12000){outgoing.writeHead(413,securityHeaders);outgoing.end('Request too large');return;}chunks.push(chunk);}
-        response=await marketing.publicFetch(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}),{address:incoming.socket.remoteAddress||'unknown'});
+        response=await marketing.publicFetch(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}),{address:addressOf(incoming)});
       } else if (url.pathname === '/runtime-config.js') {
         response = new Response(runtime, {headers:{'Content-Type':'text/javascript; charset=utf-8'}});
       } else if (url.pathname.startsWith('/api/')) {

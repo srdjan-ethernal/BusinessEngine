@@ -30,7 +30,7 @@ test('editing an enquiry during generation fences late model output and preserve
 });
 test('two schedulers cannot claim a job twice; disabling automation and deleting a project fence pending work',async t=>{
  const {f,calls,settings}=await fixture(t);await marketingSalesInput(f);await f.start();const second=createSalesAutomation({db:f.db,configuration:()=>settings});t.after(()=>second.close());await Promise.all([f.automation.processDue(),second.processDue()]);await Promise.all([f.automation.drain(),second.drain()]);await refresh(f);assert.equal(calls.length,1);assert.equal(f.snapshot.workspace.quotes.length,1);
- assert.equal((await f.action('automation',{enabled:false})).status,200);await f.db.prepare("INSERT INTO marketing_leads(id,campaign_id,name,email,message,source,created_at) VALUES('later-lead','campaign-1','Later buyer','later@example.com','Interested','website',3)").run();await f.automation.processDue();await refresh(f);assert.equal(f.snapshot.workspace.opportunities.length,1);
+ assert.equal((await f.action('automation',{enabled:false})).status,200);await f.db.prepare("INSERT INTO marketing_leads(id,campaign_id,name,email,message,source,created_at) VALUES('later-lead','campaign-1','Later buyer','later@example.com','Interested','website',3)").run();await f.db.prepare("INSERT INTO marketing_lead_reviews(campaign_id,email,qualified,reviewed_at) VALUES('campaign-1','later@example.com',1,3)").run();await f.automation.processDue();await refresh(f);assert.equal(f.snapshot.workspace.opportunities.length,1);
  const p=await f.project();assert.equal((await f.call(f.scope,'DELETE',{expectedRevision:p.revision})).status,200);assert.equal((await f.db.prepare('SELECT COUNT(*) n FROM sales_ai_jobs').first()).n,0);assert.equal((await f.db.prepare('SELECT COUNT(*) n FROM sales_followups').first()).n,0);assert.equal((await f.db.prepare("SELECT COUNT(*) n FROM ai_communication_logs WHERE task_key LIKE 'sales:%'").first()).n,0);
 });
 test('owner can edit an AI quotation and regenerate messages without replacing the edited quotation',async t=>{
@@ -49,4 +49,22 @@ test('an enquiry changed before provider reservation cannot initiate a paid requ
 });
 test('deleting a project while a response is pending removes jobs and rejects late output and log events',async t=>{
  let enter,release;const ready=new Promise(r=>enter=r),gate=new Promise(r=>release=r),{f}=await fixture(t,{beforeResponse:async()=>{enter();await gate;}});await marketingSalesInput(f);await f.start();await f.automation.processDue();await ready;const p=await f.project();assert.equal((await f.call(f.scope,'DELETE',{expectedRevision:p.revision})).status,200);release();await f.automation.drain();for(const table of ['sales_ai_jobs','sales_ai_requests','sales_quotes','sales_followups'])assert.equal((await f.db.prepare('SELECT COUNT(*) n FROM '+table).first()).n,0,table);assert.equal((await f.db.prepare("SELECT COUNT(*) n FROM ai_communication_logs WHERE task_key LIKE 'sales:%'").first()).n,0);
+});
+
+
+test('unqualified public enquiries cannot start automatic paid draft preparation',async t=>{
+ const {f,calls}=await fixture(t);await marketingSalesInput(f);await f.db.prepare('DELETE FROM marketing_lead_reviews').run();await f.start();
+ await f.automation.processDue();await f.automation.drain();await refresh(f);assert.equal(calls.length,0);assert.equal(f.snapshot.workspace.opportunities.length,0);
+ await f.db.prepare("INSERT INTO marketing_lead_reviews(campaign_id,email,qualified,reviewed_at) VALUES('campaign-1','buyer@example.com',1,1)").run();
+ await f.automation.processDue();await f.automation.drain();await refresh(f);assert.equal(calls.length,1);assert.equal(f.snapshot.workspace.opportunities.length,1);
+});
+
+
+test('legacy automatic jobs are held before reservation until their source contact is qualified',async t=>{
+ const {f,calls}=await fixture(t);await marketingSalesInput(f);await f.start();await f.action('import-enquiries');
+ const o=f.snapshot.workspace.opportunities[0];await f.action('opportunities/'+o.id+'/prepare');
+ await f.db.prepare('UPDATE sales_ai_jobs SET automatic=1').run();await f.db.prepare('DELETE FROM marketing_lead_reviews').run();
+ await f.automation.processDue();await f.automation.drain();assert.equal(calls.length,0);assert.equal((await f.db.prepare('SELECT requests FROM sales_ai_jobs').first()).requests,0);
+ await f.db.prepare("INSERT INTO marketing_lead_reviews(campaign_id,email,qualified,reviewed_at) VALUES('campaign-1','buyer@example.com',1,1)").run();
+ await f.automation.processDue();await f.automation.drain();assert.equal(calls.length,1);
 });

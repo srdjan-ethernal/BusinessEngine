@@ -71,3 +71,10 @@ sudo bash /opt/businessengine/deploy/hetzner.sh
 The schema upgrade adds campaign, post, connection, traffic, lead and event tables without replacing existing PMF/GTM work. Docker includes the new UI assets. No package installation is required for the application connector. Successful tests use mocked AI and Postiz responses; real provider permissions, credentials and media must be checked with your own connected accounts before launching a real campaign.
 
 `BUSINESS_ENGINE_MARKETING_MODE=simulation` keeps stage 3 simulated for development. An already started real marketing run cannot silently resume as a simulation. Restoring the original provider/model settings or explicitly starting a new preparation is required.
+
+
+## Review public enquiries
+
+Submitted email addresses are unverified. Open **Customer enquiries → View saved enquiries** and use **Count as qualified** or **Reject** after reviewing each contact. Qualification is an owner judgement, not email verification. Only distinct qualified addresses contribute to the 60% performance component; visits and raw submissions cannot raise or lower the ranking. Existing saved stage selections are not recalculated when later contacts are reviewed.
+
+Qualification also permits automatic Sales import and AI draft preparation for selected candidates. Sending is a separate approval of the exact recipient and all four messages in Sales. Raw submissions cannot automatically generate drafts or send email. See [Public form protection](PUBLIC-FORMS.md).

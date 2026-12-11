@@ -46,6 +46,8 @@ for(const count of [1,7])test(`complete ${count}-plan workflow preserves candida
   const winner=campaigns[0];
   const lead=await marketing.publicFetch(new Request(winner.publicUrl+'lead',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({name:'Factory buyer',email:'buyer@example.org',message:'Please quote a supervised robotic inspection pilot.',consent:'yes',source:'linkedin'})}));
   assert.equal(lead.status,200);
+  const savedEnquiries=await call(scope+'/marketing/campaigns/'+winner.id+'/leads');
+  await call(scope+'/marketing/campaigns/'+winner.id+'/leads/'+savedEnquiries.leads[0].id+'/review','POST',{expectedRevision:winner.revision,qualified:true});
   await call(scope+'/marketing/finalize','POST',{expectedProjectRevision:(await project()).revision});
   p=await project();assert.deepEqual(p.results[3].selectedIds,[winner.ideaId]);
   await call(scope+'/sales/start','POST',{expectedProjectRevision:p.revision});
@@ -61,6 +63,8 @@ for(const count of [1,7])test(`complete ${count}-plan workflow preserves candida
   assert.equal((await workspace()).opportunities.length,1);assert.equal(draftCalls.length,1);
   assert.equal(email.sent.length,0);assert.equal(social.sent.length,0);
   await action('email/settings',{enabled:true,authorizeSending:true,signature:'Robot Pilot',dailyLimit:25,firstDelayMinutes:0});
+  const review=await call(`${scope}/sales/workspaces/${w.id}/email/opportunities/${w.opportunities[0].id}/review`);
+  await action('email/opportunities/'+w.opportunities[0].id+'/queue',{authorizeSending:true,approvalFingerprint:review.review.fingerprint});
   await delivery.processDue();await delivery.drain();
   w=await workspace();assert.equal(email.sent.length,1);assert.equal(w.emailDelivery.messages[0].status,'accepted');
   assert.equal(w.summary.wonDeals,0);assert.equal(w.summary.receivedCents,0);assert.ok(email.sent[0].payload.attachments.length);

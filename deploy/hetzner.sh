@@ -278,7 +278,10 @@ main() {
   if [[ "$mode" == https ]]; then origin="https://$domain"; elif [[ "$mode" == ip ]]; then origin="https://$ip"; fi
   # Single quotes preserve literal dollar signs in the scrypt hash. Never source this file.
   env_rewritten=1
-  printf "BUSINESS_ENGINE_USERNAME='%s'\nBUSINESS_ENGINE_PASSWORD_HASH='%s'\nPUBLIC_ORIGIN='%s'\nBUSINESS_ENGINE_DOMAIN='%s'\nBUSINESS_ENGINE_IP='%s'\nBUSINESS_ENGINE_MODE='%s'\n" "$username" "$password_hash" "$origin" "$domain" "$ip" "$mode" > "$env_file"
+  local proxy_token=''
+  if [[ -f "$env_file" ]]; then proxy_token=$(sed -n "s/^BUSINESS_ENGINE_PROXY_TOKEN='\([a-f0-9]\{64\}\)'$/\1/p" "$env_file"); fi
+  if [[ ! "$proxy_token" =~ ^[a-f0-9]{64}$ ]]; then proxy_token=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n'); fi
+  printf "BUSINESS_ENGINE_USERNAME='%s'\nBUSINESS_ENGINE_PASSWORD_HASH='%s'\nPUBLIC_ORIGIN='%s'\nBUSINESS_ENGINE_DOMAIN='%s'\nBUSINESS_ENGINE_IP='%s'\nBUSINESS_ENGINE_MODE='%s'\nBUSINESS_ENGINE_PROXY_TOKEN='%s'\n" "$username" "$password_hash" "$origin" "$domain" "$ip" "$mode" "$proxy_token" > "$env_file"
   chmod 0600 "$env_file"
   "${compose[@]}" config --quiet
   if [[ "$mode" != private ]]; then
