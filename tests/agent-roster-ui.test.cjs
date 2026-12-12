@@ -117,8 +117,8 @@ test('public copy and new demo evaluations show 22 without changing simulation t
   const app=fixture(),ratings=app.run('window.AgentEvaluations.scores(state.params,1,1)');
   const html=app.run(`window.AgentEvaluations.render({business:state,idea:{id:1,name:'New idea'},stage:1,ratings:${JSON.stringify(ratings)}})`);
   assert.match(html,/22 \/ 22/);assert.equal((html.match(/class="evaluation-card"/g)||[]).length,22);
-  assert.match(read('index.html'),/nav-count">22</);assert.match(read('marketing.html'),/22 expert perspectives/);
-  assert.match(read('investment.html'),/from 22 simulated agent perspectives/);assert.match(read('marketing.html'),/18–24 second timers/);
+  assert.match(read('index.html'),/nav-count">22</);assert.match(read('marketing.html'),/22 AI review roles/);
+  assert.match(read('investment.html'),/from 22 simulated agent perspectives/);assert.match(read('marketing.html'),/https:\/\/5\.222\.85\.53\/login/);
   assert.deepEqual(app.json('PHASES.map(phase=>phase.demo)'),[18000,20000,24000,22000]);
   assert.match(app.run('setup()'),/22 selected agents/);app.run('help()');assert.match(app.run('window.dialog'),/The 22 AI experts/);
 });

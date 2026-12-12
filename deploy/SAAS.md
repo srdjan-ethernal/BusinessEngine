@@ -23,6 +23,10 @@ On the first SaaS installation or upgrade, the script asks for the initial accou
 
 The old Basic authorizer remains available only by explicitly setting `BUSINESS_ENGINE_AUTH_MODE=legacy-basic` when starting the server directly. It is retained for rollback compatibility, not used by the SaaS interface.
 
+## Public product pages
+
+`/marketing.html` is the SaaS product landing page with Log in buttons pointing to `https://5.222.85.53/login`. The marketing page, investment page and their shared `project-pages.css` stylesheet are public static brochure assets. The workspace, runtime configuration, company/admin screens and account/project APIs still require authentication. The same landing page is published through GitHub Pages; its optional browser-demo link explicitly points to the separate static demo.
+
 ## Platform administration
 
 Platform administrators open **Administration** in the sidebar or `/admin`. The initial Srdjan account has this role. **Companies** lists every company with its status, member count and project count. **Users** lists all accounts, their platform role and company memberships. Both lists support search and active/inactive filters. Add and edit forms save directly to the database. User editing includes name, email, an optional new password, active status, platform administrator access, and company membership roles. No password or session hashes are returned in list responses. Existing password values are never shown or prefilled.

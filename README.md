@@ -34,11 +34,13 @@ Existing completed plans keep their original content. They do not gain a detaile
 - **Local server:** Node.js 24 or newer with SQLite and company sign-in on `127.0.0.1`.
 - **Hetzner server:** authenticated Node/SQLite deployment with resumable real PMF jobs when configured. A missing key blocks real PMF instead of producing demo results.
 
-The [marketing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) presents the workflow. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes product hypotheses, proposed milestones and an illustrative development budget. Its figures are planning examples, not commercial traction or an active fundraising offer.
+The public [SaaS landing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) presents research, PDFs, selected AI reviewers, GTM, websites/domains, approved Postiz media and campaigns, Sales/Resend, pitches and company administration. Its Log in buttons open the server's sign-in page. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes product hypotheses, proposed milestones and an illustrative development budget. Its figures are planning examples, not commercial traction or an active fundraising offer.
 
 ## Run the local server
 
 From this directory, with Node.js 24 or newer:
+
+Before the first SaaS startup, supply the initial account password through `BUSINESS_ENGINE_INITIAL_PASSWORD` or a private `BUSINESS_ENGINE_INITIAL_PASSWORD_FILE`; see [account setup](deploy/SAAS.md). Later starts preserve saved credentials.
 
 ```sh
 npm ci --omit=dev --ignore-scripts
@@ -58,7 +60,7 @@ Set environment variables in your shell before starting when needed:
 | `PORT` | `4173` | Local HTTP port |
 | `BUSINESS_ENGINE_DB` | `data/business-engine.sqlite` under this project | SQLite database filename |
 
-The server binds only to loopback and uses one local development identity. It is not a public multi-user authentication service. The `data/` directory and SQLite files are ignored by Git. Keep the database file to preserve the workspace between restarts.
+The local server binds only to loopback and uses company-scoped email/password sign-in. The product landing and investment pages are public; the workspace and its data require authentication. The `data/` directory and SQLite files are ignored by Git. Keep the database file to preserve the workspace between restarts.
 
 The local process checks due jobs once per second, so stages continue while the browser is closed **as long as the server is running**. Simulation jobs recover from elapsed time; real PMF jobs recover from saved research, plan summaries, detailed-document chapters, PDFs and assessment checkpoints. Real GTM jobs recover from candidate research, strategy and agent-review checkpoints. Pausing aborts pending requests where possible. A request already accepted by the provider can still be billed; uncertain interrupted requests may need to be repeated.
 

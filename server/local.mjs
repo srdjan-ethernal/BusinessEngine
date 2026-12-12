@@ -94,10 +94,11 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         outgoing.end(incoming.method === 'HEAD' ? undefined : 'ok\n'); return;
       }
       const publicSite=url.pathname.startsWith('/sites/'),publicEmail=url.pathname.startsWith('/sales-email/');
+      const publicProduct=['/marketing.html','/investment.html','/project-pages.css'].includes(url.pathname);
       let ownerId = 'local-owner';
       let identity=null;
       const reply=async response=>{outgoing.writeHead(response.status,{...Object.fromEntries(response.headers),...securityHeaders});outgoing.end(incoming.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));};
-      if(saas&&!publicSite&&!publicEmail){
+      if(saas&&!publicSite&&!publicEmail&&!publicProduct){
         identity=await saas.current(new Request(url,{headers:incoming.headers}));
         const accountRoute=/^\/api\/(?:admin(?:\/|$)|auth(?:\/|$)|company(?:\/|$)|companies$)/.test(url.pathname);
         const adminPage=['/admin','/admin.html','/admin.js','/admin.css'].includes(url.pathname);
@@ -123,7 +124,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         }
         if(identity)ownerId=identity.company_id;
       }
-      if (!saas&&authorize&&!publicSite&&!publicEmail) {
+      if (!saas&&authorize&&!publicSite&&!publicEmail&&!publicProduct) {
         const authorization = await authorize(new Request(url, {method:incoming.method, headers:incoming.headers}));
         if (authorization instanceof Response) {
           outgoing.writeHead(authorization.status, {...Object.fromEntries(authorization.headers), ...securityHeaders});
