@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const esc=value=>String(value??'').replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
-  const events={request_started:'Request started',response_received:'Response received',usage_recorded:'Usage recorded',response_validated:'Response validated',request_failed:'Request failed',search_checkpoint_reused:'Saved search reused',search_checkpoint_saved:'Search saved',task_started:'Task started',task_completed:'Task completed',task_failed:'Task failed',checkpoint_reused:'Saved task reused',checkpoint_saved:'Task saved'};
+  const events={request_started:'Request started',response_received:'Response received',usage_recorded:'Usage recorded',response_validated:'Response validated',request_failed:'Request failed',search_checkpoint_reused:'Saved search reused',search_checkpoint_saved:'Search saved',task_started:'Task started',task_completed:'Task completed',task_failed:'Task failed',checkpoint_reused:'Saved task reused',checkpoint_saved:'Task saved',artifact_render_started:'PDF rendering started',artifact_saved:'PDF saved',artifact_failed:'PDF rendering or storage failed'};
   const providers={openai:'OpenAI',gemini:'Gemini',munito:'Munito (EU)',tavily:'Tavily'};
   const blankFilters=()=>({businessId:'',provider:'',event:'',runId:'',callId:'',taskKey:''});
   const count=value=>Number.isFinite(value)&&value>=0?new Intl.NumberFormat('en-GB').format(value):'—';

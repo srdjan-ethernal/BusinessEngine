@@ -12,8 +12,8 @@ const fmt=value=>Number(value.toFixed(3)).toString();
 const hex16=value=>value.toString(16).padStart(4,'0').toUpperCase();
 const utf16=value=>'FEFF'+Array.from(clean(value)).map(char=>{const point=char.codePointAt(0);return point<=0xffff?hex16(point):hex16(0xd800+((point-0x10000)>>10))+hex16(0xdc00+((point-0x10000)&1023));}).join('');
 const pdfString=value=>'('+String(value).replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)').replace(/[\r\n]/g,' ')+')';
-export class DossierPdfError extends Error {constructor(message){super(message);this.name='DossierPdfError';this.code='dossier_pdf';}}
-const fail=message=>{throw new DossierPdfError(message);};
+export class DossierPdfError extends Error {constructor(message,reason){super(message);this.name='DossierPdfError';this.code='dossier_pdf';if(reason)this.reason=reason;}}
+const fail=(message,reason)=>{throw new DossierPdfError(message,reason);};
 
 function font(filename,name){
   const bytes=readFileSync(new URL('./fonts/'+filename,import.meta.url)),tables={};
@@ -85,7 +85,7 @@ function check(dossier,sectionCount=22){
   if(!Array.isArray(dossier.sources)||dossier.sources.length>160)fail('A bounded public source registry is required.');
   const sources=new Map(dossier.sources.map(source=>{
     const url=safeSourceUrl(source?.url);
-    if(!url||new URL(url).hostname.startsWith('[')||typeof source.id!=='string'||!/^(?:S\d{3}|P\d{3}S\d{2})$/.test(source.id))fail('The report contains an invalid public source.');
+    if(!url||new URL(url).hostname.startsWith('[')||typeof source.id!=='string'||!/^(?:S\d{3}|P\d{3}S\d{2}|W00[1-4])$/.test(source.id))fail('The report contains an invalid public source.','pdf_source');
     return [source.id,{...source,url}];
   }));
   if(sources.size!==(dossier.sources||[]).length)fail('Report sources must have unique IDs.');

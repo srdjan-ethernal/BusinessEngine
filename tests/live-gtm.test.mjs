@@ -78,3 +78,8 @@ test('a now-valid saved GTM draft is fully revalidated and accepted without anot
 test('an invalid risk count in a saved draft remains rejected and is sent back with exact count requirements',async()=>{
  const f=fixture(),data=strategy();data.risks=data.risks.slice(0,2);f.checkpoints.set('gtm:strategy:1:draft',{version:1,provider:'openai',model:'test-model',generatedAt:'2026-12-09T11:00:00Z',data});await f.run();const correction=f.calls.find(c=>c.kind==='gtm_strategy').input;const issue=correction.validationIssues.find(issue=>issue.path==='$.risks');assert.equal(issue.actualItems,2);assert.equal(issue.requirements.minItems,3);assert.equal(f.calls.filter(c=>c.kind==='gtm_research').length,1);
 });
+
+test('GTM retains a referenced PMF website source without presenting it as independent market evidence',async()=>{
+ const f=fixture({mutate:(data,options)=>{if(options.kind==='gtm_strategy')data.sourceIds.push('W001');}});f.record.results[1].ideas[0].plan.sourceIds.push('W001');f.record.results[1].research.sources=[{id:'W001',url:'https://existing-business.example',title:'Existing business',kind:'project-website',originStage:0}];
+ const output=await f.run(),source=output.ideas[0].gtm.research.sources.find(s=>s.id==='W001');assert.equal(source.originStage,0);assert.equal(source.kind,'project-website');assert.match(source.title,/Project website/);assert.ok(output.ideas[0].gtm.sourceIds.includes('W001'));
+});

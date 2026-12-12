@@ -23,9 +23,10 @@ export function inheritedPmfSources(record,idea,dossierSources=[]){
   if(!['openai','gemini','munito'].includes(record.results?.[1]?.provider))return [];
   const referenced=new Set(idea.plan?.sourceIds||[]),byId=new Map();
   for(const source of [...(record.results?.[1]?.research?.sources||[]),...dossierSources]){
-    const url=safeSourceUrl(source?.url);if(!referenced.has(source?.id)||! /^(?:S\d{3}|P\d{3}S\d{2})$/.test(source.id)||!url||byId.has(source.id))continue;
+    const url=safeSourceUrl(source?.url);if(!referenced.has(source?.id)||! /^(?:S\d{3}|P\d{3}S\d{2}|W00[1-4])$/.test(source.id)||!url||byId.has(source.id))continue;
     if(source.id.startsWith('P')&&!source.id.startsWith('P'+String(idea.id??idea.plan?.id).padStart(3,'0')+'S'))continue;
-    byId.set(source.id,{id:source.id,url,title:('PMF evidence · '+String(source.title||url)).slice(0,300),originStage:1,...(source.retrievedAt?{retrievedAt:source.retrievedAt}:{})});
+    const website=source.id.startsWith('W');
+    byId.set(source.id,{id:source.id,url,title:((website?'Project website · ':'PMF evidence · ')+String(source.title||url)).slice(0,300),originStage:website?0:1,...(website?{kind:'project-website'}:{}),...(source.retrievedAt?{retrievedAt:source.retrievedAt}:{})});
   }
   return [...byId.values()];
 }

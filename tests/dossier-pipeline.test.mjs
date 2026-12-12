@@ -1,3 +1,5 @@
+import {renderDossierPdf,DossierPdfError} from '../server/dossier-pdf.mjs';
+import {researchFailure} from '../server/research-errors.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLivePmf,PMF_RESEARCH_AREAS,PMF_TOTAL_TASKS} from '../server/live-pmf.mjs';
@@ -17,7 +19,7 @@ function compactPlan(concept,sourceIds){
     validationExperiments:Array.from({length:2},(_,i)=>({hypothesis:'Buyers have recurring repairable inventory '+i,test:'Observe five customer workflows and compare a measured repair pilot.',successCriterion:'At least three buyers agree to a qualified pilot discussion.'})),sourceIds,dataGaps:['Actual customer willingness to pay remains unverified.']};
 }
 
-function fixture({provider='openai',concurrency=1,fault,renderPageCount=DOSSIER_PAGE_COUNT,expectedReports=100}={}){
+function fixture({provider='openai',concurrency=1,fault,renderPageCount=DOSSIER_PAGE_COUNT,expectedReports=100,renderer=null}={}){
   const checkpoints=new Map(),reports=new Map(),calls=[],progress=[],reservations=[],usage=[],renders=[],saved=[],events=[];
   const client={ready:true,async request(options){
     const prompt=JSON.parse(options.input[1].content);
@@ -42,7 +44,7 @@ function fixture({provider='openai',concurrency=1,fault,renderPageCount=DOSSIER_
     return result;
   }};
   const engine=createLivePmf({client,agents:agentDefinitions,config:{provider,concurrency},renderPdf:async dossier=>{
-    renders.push(dossier.ideaId);
+    renders.push(dossier.ideaId);if(renderer)return renderer(dossier);
     return {pageCount:renderPageCount,bytes:new TextEncoder().encode('%PDF-1.7\nUnit-test PDF placeholder; renderer is tested separately.\n%%EOF')};
   }});
   const context={
@@ -249,7 +251,16 @@ test('persistent invalid chapter citations stop automatic repair after three rej
 
 test('detailed PDF analysis and specialist reviews retain the existing website and valid W evidence',async()=>{
  const snapshot={url:'https://existing-company.com',status:'ready',pages:[{id:'W001',url:'https://existing-company.com/services',title:'Inspection service',text:'Published industrial inspection service and manufacturing audience.',retrievedAt:'2026-12-12T10:00:00Z'}],gaps:[]};
- const f=fixture({expectedReports:1,fault:({options,result})=>{if(['dossier_chapters','dossier_chapter'].includes(options.kind))for(const section of result.data.sections)section.sourceIds=['W001'];}});
+ const f=fixture({expectedReports:1,renderer:renderDossierPdf,fault:({options,result})=>{if(['dossier_chapters','dossier_chapter'].includes(options.kind))for(const section of result.data.sections)section.sourceIds=['W001'];}});
  await f.engine.run({...record,params:{...record.params,planCount:1,website:snapshot.url}},{...f.context,websiteContext:snapshot});
  const report=f.reports.get(1).report;assert.equal(report.brief.existingWebsite.pages[0].text,snapshot.pages[0].text);assert.ok(report.sources.some(source=>source.id==='W001'&&source.originStage===0));assert.ok(report.sections.every(section=>section.sourceIds.includes('W001')));assert.ok(f.calls.every(call=>call.prompt.brief.existingWebsite.pages.length===1));
+});
+
+test('a local PDF failure is exported with its artifact step; Resume renders saved chapters without repeating model writing',async()=>{
+ let failure=true;const f=fixture({expectedReports:1,renderer:dossier=>{if(failure)throw new DossierPdfError('PRIVATE_PDF_FAILURE','pdf_source');return renderDossierPdf(dossier);}}),one={...record,params:{...record.params,planCount:1}};
+ await assert.rejects(f.engine.run(one,f.context),error=>error.code==='dossier_pdf'&&error.researchTaskKey==='dossier:1:pdf');
+ assert.equal(f.calls.length,14);assert.equal(f.checkpoints.size,14);assert.equal(f.reports.size,0);
+ const event=f.events.find(event=>event.event==='artifact_failed');assert.equal(event.taskKey,'dossier:1:3');assert.equal(event.details.artifactTaskKey,'dossier:1:pdf');assert.equal(event.details.errorReason,'pdf_source');assert.ok(!JSON.stringify(event).includes('PRIVATE_PDF_FAILURE'));
+ const diagnostic=researchFailure({code:'dossier_pdf',reason:'pdf_source',researchTaskKey:'dossier:1:pdf'},{provider:'gemini',occurredAt:1});assert.equal(diagnostic.taskLabel,'PDF rendering and storage for proposal 1');assert.equal(diagnostic.reason,'pdf_source');
+ failure=false;const output=await f.engine.run(one,f.context);assert.equal(output.ideas.length,1);assert.equal(f.reports.size,1);assert.equal(f.calls.filter(call=>call.kind==='research').length,8);assert.equal(f.calls.filter(call=>call.kind==='plans').length,1);assert.equal(f.calls.filter(call=>call.kind==='dossier_chapters').length,4);assert.equal(f.calls.filter(call=>call.kind==='agent_review').length,22);assert.ok(f.events.some(event=>event.event==='artifact_saved'&&event.details.pageCount>=24));
 });

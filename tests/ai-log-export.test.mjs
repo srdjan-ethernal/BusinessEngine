@@ -110,3 +110,9 @@ test('export requires authentication, validates filters, isolates missing resour
   assert.equal((await f.call('/api/ai-logs/export','owner','POST')).status,404);
   const response=await f.call('/api/ai-logs/export');assert.equal(response.status,200);const file=await response.json();assert.deepEqual(file.calls,[]);assert.deepEqual(file.taskEvents,[]);assert.deepEqual(file.runs,[]);assert.equal(file.callCount,0);assert.equal(file.eventCount,0);assert.equal(file.snapshotSequence,0);assert.equal(f.generations,0);
 });
+
+test('last-call export includes PDF failures recorded after the final model chapter completed',async t=>{
+ const f=await fixture();t.after(()=>f.close());const authority=await f.seed();await f.attempt(authority,'pdf-final-part',{taskKey:'dossier:1:3'});
+ await f.store.record({...authority,provider:'gemini',model:'test-model',taskKey:'dossier:1:3',event:'artifact_failed',details:{kind:'dossier_pdf',artifactTaskKey:'dossier:1:pdf',errorCode:'dossier_pdf',errorReason:'pdf_source'}});
+ const exported=await (await f.call('/api/ai-logs/export')).json();assert.equal(exported.callCount,1);assert.ok(exported.taskEvents.some(event=>event.event==='artifact_failed'&&event.details.artifactTaskKey==='dossier:1:pdf'));
+});

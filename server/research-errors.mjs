@@ -4,7 +4,7 @@ const names={openai:'OpenAI',gemini:'Gemini',munito:'Munito',simulation:'The mod
 const areas=['Demand and market size','Customers and unmet problems','Competitors and alternatives','Pricing and unit costs','Technology and implementation','Regulation and compliance','Funding and capital requirements','Acquisition and go-to-market'];
 const codes=new Set(['budget','dossier_pdf','configuration','model_configuration','model_unavailable','search_configuration','search_unavailable','rate_limit','quota','capacity','http','validation','incomplete','invalid_response','missing_sources','refusal','timeout','network','communication_log']);
 const chapterIds=new Set('executive_summary founder_fit customer_problem customer_segments market_sizing market_dynamics customer_validation competitors positioning offer business_model unit_economics technology operations go_to_market implementation team budget forecast risks scenarios due_diligence'.split(' '));
-const reasons=new Set(['output_limit','invalid_json','invalid_citation','citation_repair_exhausted','invalid_schema','chapter_length','gtm_sources','gtm_channels','gtm_customers','gtm_catalogue','gtm_budget']);
+const reasons=new Set(['pdf_source','output_limit','invalid_json','invalid_citation','citation_repair_exhausted','invalid_schema','chapter_length','gtm_sources','gtm_channels','gtm_customers','gtm_catalogue','gtm_budget']);
 function taskLabel(key){
   let gtm=/^gtm:(research|strategy):([1-9]\d{0,2})$/.exec(key||'');
   if(gtm&&Number(gtm[2])<=100)return `GTM ${gtm[1]==='research'?'market research':'strategy'} for proposal ${Number(gtm[2])}`;
@@ -18,6 +18,7 @@ function taskLabel(key){
   match=/^plans:(\d{1,2})$/.exec(key||'');if(match&&Number(match[1])<20)return `Writing plans ${Number(match[1])*5+1}–${Number(match[1])*5+5}`;
   match=/^plan-research:(\d{1,3})$/.exec(key||'');if(match&&Number(match[1])>=1&&Number(match[1])<=100)return `Market research for proposal ${Number(match[1])}`;
   const chapter=/^dossier:([1-9]\d{0,2}):([0-3]):chapter:([a-z_]+)$/.exec(key||'');if(chapter&&Number(chapter[1])<=100&&chapterIds.has(chapter[3]))return `Proposal ${Number(chapter[1])}, chapter: ${chapter[3].replaceAll('_',' ')}`;
+  match=/^dossier:([1-9]\d{0,2}):pdf$/.exec(key||'');if(match&&Number(match[1])<=100)return `PDF rendering and storage for proposal ${Number(match[1])}`;
   match=/^dossier:(\d{1,3}):([0-3])$/.exec(key||'');if(match&&Number(match[1])>=1&&Number(match[1])<=100)return `Proposal ${Number(match[1])}, document part ${Number(match[2])+1}/4`;
   match=/^evaluation:[a-z][a-z0-9_-]{0,63}:([0-9])$/.exec(key||'');if(match)return `Agent assessments for proposals ${Number(match[1])*10+1}–${Number(match[1])*10+10}`;
   return null;
@@ -26,6 +27,7 @@ export function publicResearchError(error,{provider='openai',configurationMessag
   const name=error?.provider==='tavily'?'Tavily':names[provider]||'The model provider';
   if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
   if(error?.code==='communication_log')return 'The AI communication log could not be saved. Check the server database before resuming; completed work is preserved.';
+  if(error?.code==='dossier_pdf'&&error.reason==='pdf_source')return 'The PDF source registry contains an unsupported or unavailable reference. Saved chapters are preserved; update the application and resume PDF creation.';
   if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';
   if(error?.provider==='tavily'){
     if(error.code==='rate_limit')return 'Tavily search quota or rate limit was reached. Resume later.';

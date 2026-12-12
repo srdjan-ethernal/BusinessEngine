@@ -84,3 +84,10 @@ test('long chapters and large tables paginate without losing their final text, r
  dossier.sections[0].table={columns:['Decision','Detailed analysis','Owner','Next action'],rows:Array.from({length:45},(_,i)=>['ROW-'+i,('Validate market and implementation assumptions with measured evidence. ').repeat(15),'Founder','TAIL-ROW-'+i])};
  const rendered=renderDossierPdf(dossier),text=pageText(rendered.bytes),source=rendered.bytes.toString('latin1');assert.ok(rendered.pageCount>30);assert.equal(text.length,rendered.pageCount);assert.match(source,new RegExp('/Count '+rendered.pageCount+'\\b'));assert.ok(text.join('\n').includes('FINAL_LONG_CHAPTER'));assert.ok(text.join('\n').includes('TAIL-ROW-44'));assert.ok(text.at(-1).includes('Evidence, assumptions and next steps'));assert.ok(text.every((page,i)=>page.includes(String(i+1).padStart(2,'0')+' / '+rendered.pageCount)));assert.equal((source.match(/\/Dest \[/g)||[]).length,22);
 });
+
+test('saved website source IDs render as clickable PDF evidence and unknown IDs or unsafe URLs remain rejected',()=>{
+ const dossier=sampleDossier();dossier.sources.push({id:'W001',url:'https://existing-business.example/services',title:'Existing business offer',kind:'project-website',originStage:0},{id:'W004',url:'https://existing-business.example/contact',title:'Existing contact page',kind:'project-website',originStage:0});dossier.sections[0].sourceIds.push('W001','W004');
+ const result=renderDossierPdf(dossier);assert.equal(result.pageCount,24);assert.ok(pageText(result.bytes)[2].includes('W001'));assert.ok(pageText(result.bytes)[2].includes('W004'));assert.match(result.bytes.toString('latin1'),/https:\/\/existing-business.example\/services/);
+ for(const id of ['W000','W005','W999','brief','concept']){const invalid=structuredClone(dossier);invalid.sources[2].id=id;assert.throws(()=>renderDossierPdf(invalid),error=>error.code==='dossier_pdf'&&error.reason==='pdf_source');}
+ const invalid=structuredClone(dossier);invalid.sources[2].url='http://127.0.0.1/private';assert.throws(()=>renderDossierPdf(invalid),error=>error.reason==='pdf_source');
+});

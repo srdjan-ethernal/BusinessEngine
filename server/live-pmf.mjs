@@ -297,10 +297,22 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
         let dossier=await context.loadDossier(plan.id);
         if(!dossier){
           dossier={version:DOSSIER_VERSION,ideaId:plan.id,title:plan.name,generatedAt:lastPart.generatedAt,provider,model:lastPart.model,pageCount:DOSSIER_PAGE_COUNT,brief,financialModel,sections,sources:planEvidence.sources.filter(source=>usedSources.has(source.id)),research:{queries:researched.data.queries,findings:localFindings,gaps:researched.data.gaps},coverageLimit:PMF_COVERAGE_LIMIT};
-          const rendered=await renderPdf(dossier);
-          if(!Number.isInteger(rendered.pageCount)||rendered.pageCount<1)fail('A generated business PDF must contain at least one page.');
-          dossier.pageCount=rendered.pageCount;
-          await context.saveDossier(dossier,rendered.bytes);
+          // Attach local artifact diagnostics to the final model-part key so
+          // last-100-call exports include failures occurring after AI completion.
+          const artifactKey='dossier:'+plan.id+':pdf',started=Date.now();
+          const artifactEvent=event=>context.recordEvent?.({...event,taskKey:'dossier:'+plan.id+':3',provider,model:lastPart.model,details:{kind:'dossier_pdf',artifactTaskKey:artifactKey,...event.details}});
+          try{
+            await artifactEvent({event:'artifact_render_started'});
+            const rendered=await renderPdf(dossier);
+            if(!Number.isInteger(rendered.pageCount)||rendered.pageCount<1)fail('A generated business PDF must contain at least one page.');
+            dossier.pageCount=rendered.pageCount;
+            await context.saveDossier(dossier,rendered.bytes);
+            await artifactEvent({event:'artifact_saved',durationMs:Math.max(0,Date.now()-started),details:{pageCount:rendered.pageCount}});
+          }catch(error){
+            if(error instanceof Error&&Object.isExtensible(error))error.researchTaskKey=artifactKey;
+            try{await artifactEvent({event:'artifact_failed',durationMs:Math.max(0,Date.now()-started),details:{errorCode:error?.code||'unknown',errorReason:error?.reason==='pdf_source'?'pdf_source':null,errorMessage:publicResearchError(error,{provider})}});}catch{}
+            throw error;
+          }
         }else if(dossier.version!==DOSSIER_VERSION||dossier.ideaId!==plan.id||dossier.title!==plan.name||dossier.sections?.length!==DOSSIER_SECTIONS.length)fail('A saved detailed analysis does not match its proposal.');
         dossiers.set(plan.id,dossier);reportsCompleted++;await progress('writing_analyses');
       },signal);
