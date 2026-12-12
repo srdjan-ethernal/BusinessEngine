@@ -1,3 +1,4 @@
+import {createWebsiteResearch} from './website-context.mjs';
 import {createServer} from 'node:http';
 import {createClientAddressResolver} from './client-address.mjs';
 import {readFile, mkdir} from 'node:fs/promises';
@@ -22,7 +23,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
 const securityHeaders = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'same-origin', 'Cache-Control':'no-store'};
 
-export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null,registrarClient = null,emailClient=null} = {}) {
+export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null,registrarClient = null,emailClient=null,websiteResearch:injectedWebsiteResearch} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
   let canonical = null;
   if (publicOrigin) {
@@ -33,10 +34,11 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   if (database !== ':memory:') await mkdir(dirname(resolve(database)), {recursive:true});
   const addressOf=createClientAddressResolver(runtimeEnv);
   const db = openSqliteDatabase(database);
-  const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation});
+  const websiteResearch=injectedWebsiteResearch??(stageEngine?null:createWebsiteResearch({db}));
+  const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation,websiteResearch});
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
-  const pitches=createProjectPitches({db,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
-  const salesAutomation=createSalesAutomation({db,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
+  const pitches=createProjectPitches({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
+  const salesAutomation=createSalesAutomation({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesEmail=createSalesEmail({db,env:runtimeEnv,...(emailClient?{client:emailClient}:{})});
   const api = createApi({db, engine, marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;

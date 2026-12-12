@@ -12,7 +12,8 @@ export function createDomainService({db,key,now=Date.now,client=createPorkbunCli
  const connection=(owner,business)=>one('SELECT * FROM domain_connections WHERE owner_id=? AND business_id=?',owner,business);
  const orders=(owner,business)=>all('SELECT id,domain,campaign_id AS campaignId,account,sandbox,cost_cents AS costCents,years,status,remote_id AS remoteId,renewal_off AS renewalOff,message,created_at AS createdAt FROM domain_orders WHERE owner_id=? AND business_id=? ORDER BY created_at DESC',owner,business);
  async function snapshot(owner,business){const row=await connection(owner,business);return {provider:'Porkbun',connected:!!row,account:row?.account||null,sandbox:!!row?.sandbox,orders:await orders(owner,business)};}
- async function settings(c){const row=await one('SELECT * FROM campaign_domains WHERE campaign_id=?',c.id);return row?{mode:row.mode,websiteUrl:row.website_url,budgetCents:row.budget_cents,checkedAt:row.checked_at,expiresAt:row.checked_at?row.checked_at+600000:null,quotes:JSON.parse(row.quotes_json)}:{mode:null,websiteUrl:null,quotes:[]};}
+ async function projectWebsite(c){const b=await one('SELECT record_json FROM businesses WHERE owner_id=? AND id=?',c.owner_id,c.business_id);return b?JSON.parse(b.record_json).params.website||null:null;}
+ async function settings(c){const website=await projectWebsite(c);if(website)return {mode:'existing',websiteUrl:website,quotes:[],fromProject:true};const row=await one('SELECT * FROM campaign_domains WHERE campaign_id=?',c.id);return row?{mode:row.mode,websiteUrl:row.website_url,budgetCents:row.budget_cents,checkedAt:row.checked_at,expiresAt:row.checked_at?row.checked_at+600000:null,quotes:JSON.parse(row.quotes_json)}:{mode:null,websiteUrl:null,quotes:[]};}
  async function save(c,body,mode,url,quotes=[],budget=0,checked=null){await mutate(c,body,'last_sync_at=last_sync_at',[],[st('INSERT INTO campaign_domains(campaign_id,mode,website_url,quotes_json,budget_cents,checked_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?) ON CONFLICT(campaign_id) DO UPDATE SET mode=excluded.mode,website_url=excluded.website_url,quotes_json=excluded.quotes_json,budget_cents=excluded.budget_cents,checked_at=excluded.checked_at',c.id,mode,url,JSON.stringify(quotes),budget,checked,c.id,c.operationToken)]);}
  async function connect(owner,business,body){
   const {apiKey,secretKey}=body;if(!/^pk1_[A-Za-z0-9_-]{5,200}$/.test(apiKey||'')||!/^sk1_[A-Za-z0-9_-]{5,200}$/.test(secretKey||''))fail('Enter both Porkbun API keys.');
@@ -28,6 +29,8 @@ export function createDomainService({db,key,now=Date.now,client=createPorkbunCli
    if(result.domain?.domain!==order.domain||!!result.sandbox!==!!order.sandbox)fail('Ownership could not be confirmed. Check this order in Porkbun.');
    await st("UPDATE domain_orders SET status=?,renewal_off=?,message=?,updated_at=? WHERE id=?",order.sandbox?'sandbox':'registered',result.domain.autoRenew===0?1:0,order.sandbox?'Sandbox ownership confirmed; no real registration.':'Ownership confirmed in the registrar account. DNS and hosting setup are pending.',now(),order.id).run();return {saved:true};
   }
+  const website=await projectWebsite(c);
+  if(website&&['domain-search','domain-purchase','domain-existing'].includes(action))fail('This project uses its existing website. Change the website in project parameters before choosing another destination.');
   if(action==='domain-existing'){if(c.automation_enabled)fail('Pause the campaign before changing its website.');await save(c,body,'existing',existingWebsite(body.website));return {saved:true};}
   if(action==='domain-search'){
    if(c.automation_enabled)fail('Pause the campaign before changing its website.');

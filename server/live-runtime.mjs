@@ -21,7 +21,7 @@ const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) &
 const briefHash = params => createHash('sha256').update(JSON.stringify(canonicalBrief(params))).digest('hex');
 const encode = value => {const result=JSON.stringify(value);if(Buffer.byteLength(result)>1900000)throw new Error('Research checkpoint exceeds its storage limit');return result;};
 
-export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,liveMarketing:injectedMarketing,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000}={}) {
+export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,liveMarketing:injectedMarketing,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000,websiteResearch=null}={}) {
   if(!db||typeof simulation?.generateStage!=='function')throw new Error('A database and simulation provider are required');
   if(![0,DOSSIER_VERSION].includes(documentVersion))throw new Error('Unsupported business document format');
   const roster=agents||agentDefinitions,agentIds=roster.map(agent=>agent.id),agentCount=agentIds.length,assessments=agentCount*100,workTotal=pmfWorkTotal(agentCount,documentVersion);
@@ -188,7 +188,10 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     },heartbeatMs);heartbeat.unref?.();
     try{
       await check();
+      const websiteContext=record.params.website?await websiteResearch?.get(ownerId,businessId,record.params.website,{signal:controller.signal}):null;
+      await check();
       const output=await pmf.run(record,{
+        websiteContext,
         signal:controller.signal,generatedAt,documentVersion:runDocumentVersion,previousFailure:JSON.parse(run.progress_json).lastFailure||null,
         async recordEvent(event){
           if(event.event==='request_started')await check();

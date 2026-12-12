@@ -8,8 +8,12 @@ export const marketingSchema=object({
   objective:string(40,1000),successCriteria:array(string(20,500),3,6),
   posts:array(object({platform:{type:'string',enum:SOCIAL_PLATFORMS},day:{type:'integer',minimum:1,maximum:30},title:string(5,90),text:string(30,1800),mediaBrief:string(30,1000),videoScript:string(0,2500)}),18)
 });
-export function validateMarketing(data){
-  validateSchema(data,marketingSchema);
+export const existingMarketingSchema=object({
+ objective:marketingSchema.properties.objective,successCriteria:marketingSchema.properties.successCriteria,posts:marketingSchema.properties.posts,
+ websiteRecommendations:array(object({area:string(3,100),observation:string(20,600),recommendation:string(20,800),priority:{type:"string",enum:["high","medium","low"]}}),3,8)
+});
+export function validateMarketing(data,schema=marketingSchema){
+  validateSchema(data,schema);
   for(const platform of SOCIAL_PLATFORMS)if(data.posts.filter(post=>post.platform===platform).length!==3)throw new OpenAIRequestError('Prepare three posts for each of the six selected networks.','validation');
   if(data.posts.some(post=>post.platform==='x'&&[...post.text].length>230))throw new OpenAIRequestError('X captions must leave room for the campaign link.','validation');
   if(data.posts.some(post=>['youtube','tiktok'].includes(post.platform)&&post.videoScript.length<80))throw new OpenAIRequestError('Video networks require a usable video script.','validation');

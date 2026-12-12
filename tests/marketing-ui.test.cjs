@@ -27,6 +27,11 @@ test('prepared Marketing shows 100% preparation without pause diagnostics, while
 
 test('domain workspace escapes registrar data and requires a fresh budget and explicit purchase review',()=>{
  const context=vm.createContext({window:{},Date,Intl});vm.runInContext(read('domain-workspace.js'),context);
- context.data={registrar:{connected:true,account:'<script>key</script>',sandbox:false,orders:[]}};context.business={params:{website:'<img src=x>'}};context.c={domain:{mode:'buy',budgetCents:2000,expiresAt:Date.now()+600000,checkedAt:Date.now(),quotes:[{id:'q',domain:'robot.com',status:'available',premium:false,priceCents:973,years:1,renewalCents:1099,eligible:true},{id:'unknown',domain:'unknown.com',status:'unknown',priceCents:null,years:null,renewalCents:null,eligible:false}]}};
+ context.data={registrar:{connected:true,account:'<script>key</script>',sandbox:false,orders:[]}};context.business={params:{website:''}};context.c={domain:{mode:'buy',budgetCents:2000,expiresAt:Date.now()+600000,checkedAt:Date.now(),quotes:[{id:'q',domain:'robot.com',status:'available',premium:false,priceCents:973,years:1,renewalCents:1099,eligible:true},{id:'unknown',domain:'unknown.com',status:'unknown',priceCents:null,years:null,renewalCents:null,eligible:false}]}};
  const html=vm.runInContext('window.BusinessDomains.render(data,c,business)',context);assert.match(html,/Review purchase/);assert.match(html,/Unknown means/);assert.match(html,/value="" placeholder="Enter your budget for this search"/);assert.match(html,/&lt;script&gt;key&lt;\/script&gt;/);assert.doesNotMatch(html,/<script>key|<img src=x/);assert.match(html,/9\.73/);assert.match(html,/10\.99/);assert.match(html,/required to purchase|Registrar connection/);
+});
+
+test('initial website prevents a second-site purchase flow and escapes the saved destination',()=>{
+ const context=vm.createContext({window:{},Date,Intl});vm.runInContext(read('domain-workspace.js'),context);context.business={params:{website:'<img src=x>'}};context.c={};context.data={};
+ const html=vm.runInContext('window.BusinessDomains.render(data,c,business)',context);assert.match(html,/&lt;img src=x&gt;/);assert.doesNotMatch(html,/<img src=x|Find a new domain|Review purchase|id="domain-search"/);
 });

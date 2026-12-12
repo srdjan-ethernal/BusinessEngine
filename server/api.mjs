@@ -53,7 +53,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   }
   const liveStage = stage => typeof engine?.isBackgroundStage === 'function' && engine.isBackgroundStage(stage);
   function invalidateResearch(ownerId,id,timestamp,guardValues,fromStage=1) {
-    return liveStage(1)?[statement(`UPDATE pmf_runs SET status='superseded',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND stage>=? AND status!='superseded' AND ${businessGuard}`,timestamp,ownerId,id,fromStage,...guardValues)]:[];
+    return [...(fromStage===1?[statement(`DELETE FROM website_contexts WHERE owner_id=? AND business_id=? AND ${businessGuard}`,ownerId,id,...guardValues)]:[]),...(liveStage(1)?[statement(`UPDATE pmf_runs SET status='superseded',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND stage>=? AND status!='superseded' AND ${businessGuard}`,timestamp,ownerId,id,fromStage,...guardValues)]:[])];
   }
   const enrich = async (record,ownerId) => {const next=typeof engine?.enrichBusiness === 'function' ? await engine.enrichBusiness(record,ownerId) : record;return sales ? sales.enrichBusiness(next,ownerId) : next;};
   // A persisted artifact is private draft work until its exact run is
@@ -264,6 +264,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       let url;
       try { url = new URL(result[key]); } catch { fail(400, `${key} must be an HTTP or HTTPS URL.`); }
       if (!['http:', 'https:'].includes(url.protocol)) fail(400, `${key} must be an HTTP or HTTPS URL.`);
+      if(key==='website'&&(url.protocol!=='https:'||url.username||url.password||url.port||!url.hostname.includes('.')||/^(?:localhost|127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(url.hostname)))fail(400,'Website must be a public HTTPS URL without credentials or a custom port.');
     }
     return result;
   }
@@ -718,6 +719,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
       if (!validId(id)) fail(400, 'Invalid business ID.');
       const suffix = match[2] || '';
+      if(method==='GET'&&suffix==='website-context'){const b=await first('SELECT record_json FROM businesses WHERE owner_id=? AND id=?',ownerId,id);if(!b)fail(404,'Business not found.');const website=JSON.parse(b.record_json).params.website;const saved=website?await first('SELECT snapshot_json FROM website_contexts WHERE owner_id=? AND business_id=? AND website_url=?',ownerId,id,website):null;return json({website:website||null,context:saved?JSON.parse(saved.snapshot_json):null});}
       if(method==='POST'&&suffix==='archive')return await archive(ownerId,id,await body(request));
       if(method!=='GET'&&method!=='DELETE'&&JSON.parse((await findBusiness(ownerId,id)).record_json).archivedAt)fail(409,'This project is archived. Restore it before making changes.');
       if(/^pitches(?:\/|$)/.test(suffix)){if(!pitches)fail(422,'Project pitches require the Node/Hetzner server workspace.');return await pitches.handle(request,ownerId,id,suffix);}

@@ -17,7 +17,7 @@ function compactPlan(concept,sourceIds){
     validationExperiments:Array.from({length:2},(_,i)=>({hypothesis:'Buyers have recurring repairable inventory '+i,test:'Observe five customer workflows and compare a measured repair pilot.',successCriterion:'At least three buyers agree to a qualified pilot discussion.'})),sourceIds,dataGaps:['Actual customer willingness to pay remains unverified.']};
 }
 
-function fixture({provider='openai',concurrency=1,fault,renderPageCount=DOSSIER_PAGE_COUNT}={}){
+function fixture({provider='openai',concurrency=1,fault,renderPageCount=DOSSIER_PAGE_COUNT,expectedReports=100}={}){
   const checkpoints=new Map(),reports=new Map(),calls=[],progress=[],reservations=[],usage=[],renders=[],saved=[],events=[];
   const client={ready:true,async request(options){
     const prompt=JSON.parse(options.input[1].content);
@@ -33,7 +33,7 @@ function fixture({provider='openai',concurrency=1,fault,renderPageCount=DOSSIER_
     else if(options.kind==='plans')data={plans:prompt.concepts.map(concept=>compactPlan(concept,prompt.research.sources.slice(0,2).map(source=>source.id)))};
     else if(['dossier_chapters','dossier_chapter'].includes(options.kind))data=makeDossierPart(prompt);
     else if(options.kind==='agent_review'){
-      assert.equal(reports.size,100,'All detailed PDFs must be persisted before specialist assessments start');
+      assert.equal(reports.size,expectedReports,'All detailed PDFs must be persisted before specialist assessments start');
       data={ratings:prompt.plans.map(plan=>({ideaId:plan.id,score:70+plan.id%10,reasoning:narrative,evidence:['The supplied detailed analysis identifies customer tests and forecast assumptions.'],sourceIds:[prompt.research.sources[0].id],next:'Validate buyer demand through qualified interviews and obtain written supplier quotations.'}))};
     }else throw new Error('Unexpected task '+options.kind);
     const result={data,sources,model:'saved-test-model',responseId:'response-'+calls.length,usage:{inputTokens:100,outputTokens:50,totalTokens:150,webSearchCalls:options.webSearch?1:0}};
@@ -245,4 +245,11 @@ test('persistent invalid chapter citations stop automatic repair after three rej
  await untilFirstReport(f);
  assert.equal(f.reports.size,1);
  assert.ok(f.reports.get(1).report.sections.every(section=>!section.sourceIds.includes('brief')));
+});
+
+test('detailed PDF analysis and specialist reviews retain the existing website and valid W evidence',async()=>{
+ const snapshot={url:'https://existing-company.com',status:'ready',pages:[{id:'W001',url:'https://existing-company.com/services',title:'Inspection service',text:'Published industrial inspection service and manufacturing audience.',retrievedAt:'2026-12-12T10:00:00Z'}],gaps:[]};
+ const f=fixture({expectedReports:1,fault:({options,result})=>{if(['dossier_chapters','dossier_chapter'].includes(options.kind))for(const section of result.data.sections)section.sourceIds=['W001'];}});
+ await f.engine.run({...record,params:{...record.params,planCount:1,website:snapshot.url}},{...f.context,websiteContext:snapshot});
+ const report=f.reports.get(1).report;assert.equal(report.brief.existingWebsite.pages[0].text,snapshot.pages[0].text);assert.ok(report.sources.some(source=>source.id==='W001'&&source.originStage===0));assert.ok(report.sections.every(section=>section.sourceIds.includes('W001')));assert.ok(f.calls.every(call=>call.prompt.brief.existingWebsite.pages.length===1));
 });

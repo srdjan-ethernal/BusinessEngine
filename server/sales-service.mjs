@@ -27,13 +27,18 @@ export function createSalesService({db,now=Date.now,automation=null,delivery=nul
   await writable(w,body);const mutation=randomUUID(),guard='EXISTS(SELECT 1 FROM sales_workspaces WHERE id=? AND mutation_token=?)',args=[w.id,mutation];
   const result=await db.batch([st('UPDATE sales_workspaces SET revision=revision+1,mutation_token=?,updated_at=? WHERE id=? AND revision=? AND '+activeGuard,mutation,now(),w.id,w.revision),...makeQueries(guard,args),event(w,mutation,kind,details,opportunity)]);if(!result[0].meta?.changes)fail('Sales data changed. Refresh before saving.',409);
  }
+ async function candidateWebsites(w,current){
+  const candidates=JSON.parse(w.candidates_json);if(!current)return candidates;
+  const row=await one('SELECT record_json FROM businesses WHERE owner_id=? AND id=?',w.owner_id,w.business_id),website=row?JSON.parse(row.record_json).params.website:null;
+  return website?candidates.map(candidate=>({...candidate,website})):candidates;
+ }
  async function snapshot(owner,business,id){
   const history=await all('SELECT id,status,revision,created_at,finalized_at FROM sales_workspaces WHERE owner_id=? AND business_id=? ORDER BY created_at DESC,id',owner,business),upstream=await source(owner,business),selected=id?history.find(w=>w.id===id):history.find(w=>w.status==='active')||history[0];
   if(id&&!selected)fail('Sales workspace not found.',404);
   const base={enabled:true,eligible:!!upstream,reason:upstream?'':'Finish real Marketing or start from Sales with the required documents and website.',history};if(!selected)return {...base,workspace:null};
   const w=await workspace(owner,business,selected.id),opportunities=await all('SELECT * FROM sales_opportunities WHERE workspace_id=? ORDER BY created_at DESC,id',w.id),quotes=(await all('SELECT * FROM sales_quotes WHERE workspace_id=? ORDER BY created_at DESC,id',w.id)).map(q=>({...q,items:JSON.parse(q.items_json),items_json:undefined})),receipts=await all('SELECT * FROM sales_receipts WHERE workspace_id=? ORDER BY created_at DESC,id',w.id);
   const summary=metrics(opportunities,quotes,receipts),current=!!await one('SELECT id FROM sales_workspaces WHERE id=? AND '+activeGuard,w.id);
-  return {...base,workspace:{id:w.id,revision:w.revision,status:w.status,readOnly:!current,finalizedAt:w.finalized_at,createdAt:w.created_at,candidates:JSON.parse(w.candidates_json),opportunities,quotes,receipts,summary,...(automation?await automation.snapshot(w):{}),...(delivery?await delivery.snapshot(w):{}),activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200',w.id)).map(e=>({...e,details:JSON.parse(e.details_json),details_json:undefined}))}};
+  return {...base,workspace:{id:w.id,revision:w.revision,status:w.status,readOnly:!current,finalizedAt:w.finalized_at,createdAt:w.created_at,candidates:await candidateWebsites(w,current),opportunities,quotes,receipts,summary,...(automation?await automation.snapshot(w):{}),...(delivery?await delivery.snapshot(w):{}),activities:(await all('SELECT * FROM sales_activities WHERE workspace_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200',w.id)).map(e=>({...e,details:JSON.parse(e.details_json),details_json:undefined}))}};
  }
  function metrics(opportunities,quotes,receipts){const accepted=quotes.filter(q=>q.status==='accepted');return {opportunities:opportunities.length,openDeals:opportunities.filter(o=>!['won','lost'].includes(o.stage)).length,wonDeals:opportunities.filter(o=>o.stage==='won').length,lostDeals:opportunities.filter(o=>o.stage==='lost').length,openPipelineCents:opportunities.filter(o=>!['won','lost'].includes(o.stage)).reduce((n,o)=>n+o.estimated_cents,0),acceptedValueCents:accepted.reduce((n,q)=>n+q.total_cents,0),receivedCents:receipts.filter(r=>r.status==='recorded').reduce((n,r)=>n+r.amount_cents,0)};}
  async function start(owner,business,body,row){
@@ -42,7 +47,7 @@ export function createSalesService({db,now=Date.now,automation=null,delivery=nul
   if(body.expectedProjectRevision!==row.revision)fail('The project changed. Refresh before opening Sales.',409);
   const id=randomUUID(),mutation=randomUUID(),record=JSON.parse(row.record_json),timestamp=now(),candidates=[];
   for(const candidateId of src.ids){const idea=src.ideas.find(i=>i.id===candidateId),campaign=src.meta.marketingRunId?await one('SELECT c.id,c.catalogue_json,c.public_token,c.published_at,d.website_url FROM marketing_campaigns c LEFT JOIN campaign_domains d ON d.campaign_id=c.id WHERE c.owner_id=? AND c.business_id=? AND c.run_id=? AND c.idea_id=?',owner,business,src.meta.marketingRunId,candidateId):null;
-   candidates.push({id:candidateId,name:idea.name||record.params.name,website:campaign?.website_url||idea.sourceWebsite||src.meta.sourceWebsite||(campaign?.published_at?'/sites/'+campaign.public_token+'/':''),campaignId:campaign?.id||null,catalogue:campaign?JSON.parse(campaign.catalogue_json):idea.gtm?.catalogue||[]});}
+   candidates.push({id:candidateId,name:idea.name||record.params.name,website:record.params.website||campaign?.website_url||idea.sourceWebsite||src.meta.sourceWebsite||(campaign?.published_at?'/sites/'+campaign.public_token+'/':''),campaignId:campaign?.id||null,catalogue:campaign?JSON.parse(campaign.catalogue_json):idea.gtm?.catalogue||[]});}
   const previous=await one('SELECT * FROM stage_outputs WHERE owner_id=? AND business_id=? AND stage=4',owner,business),guard='EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND mutation_token=?)',args=[owner,business,mutation];
   record.activeStep=4;record.created=true;record.meta={...record.meta,nextAction:'Qualify Sales opportunities, review quotes and record commercial outcomes.'};
   const result=await db.batch([

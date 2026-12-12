@@ -104,6 +104,13 @@
       "breakpoints": true,
       "tag": "0014_public_form_security",
       "idx": 14
+    },
+    {
+      "when": 1797076800000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0015_existing_website",
+      "idx": 15
     }
   ],
   "dialect": "sqlite",

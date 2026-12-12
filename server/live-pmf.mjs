@@ -1,3 +1,4 @@
+import {websiteBrief,websiteSources} from './website-context.mjs';
 import {OpenAIRequestError,validateSchema,safeSourceUrl,throwIfAborted} from './openai-client.mjs';
 import {researchSchema,conceptsSchemaFor,plansSchemaFor,ratingsSchemaFor} from './live-schemas.mjs';
 import {agentDefinitions} from './engine.mjs';
@@ -86,7 +87,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
       if(detailed&&['saveDossier','loadDossier'].some(key=>typeof context[key]!=='function'))throw new OpenAIRequestError('Durable document storage is required for detailed business analyses.','configuration');
       if(['load','save','reserveRequest','recordUsage'].some(key=>typeof context[key]!=='function'))throw new OpenAIRequestError('Durable checkpoints and request-budget accounting are required for real research.','configuration');
       const generatedAt=context.generatedAt||new Date().toISOString();
-      const ideation=ideationSettings(record.params),brief={...record.params,innovationLevel:ideation.innovationLevel,ideaDiversity:ideation.ideaDiversity};
+      const ideation=ideationSettings(record.params),brief={...websiteBrief(record.params,context.websiteContext),innovationLevel:ideation.innovationLevel,ideaDiversity:ideation.ideaDiversity};
       if(detailed)validateDossierCoverLayout({title:'Business analysis',ideaId:1,generatedAt,provider,model:models.planning,brief});
       const usage={inputTokens:0,outputTokens:0,totalTokens:0,webSearchCalls:0,completedRequests:0};
       const completed=new Set(),acceptedChapters=new Set(); let researchCompleted=0,plansCompleted=0,evaluationsCompleted=0,reportsCompleted=0,planResearchCompleted=0;
@@ -145,7 +146,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
       }
       const research = await pool(PMF_RESEARCH_AREAS,concurrency,async(area,index)=>{
         const result=await task('research:'+index,{kind:'research',chosenModel:models.research,schema:researchSchema,webSearch:true,searchQuery:[`${brief.industry} ${brief.region} ${area} ${new Date(generatedAt).getUTCFullYear()}`,publicIdeationKeywords(brief)].filter(Boolean).join(' '),maxOutputTokens:4000,
-          input:JSON.stringify({task:'Search public web sources for this research area. Prefer official data, industry associations, public regulatory documents, current competitor offers and attributable research. Execute web search; distinguish dates and region. Every factual finding must cite URLs from the sources actually consulted. Identify gaps rather than invent facts. Apply the requested novelty and diversity settings to the research focus without treating novelty as evidence.',area,brief,ideation}),
+          input:JSON.stringify({task:'Search public web sources for this research area. Prefer official data, industry associations, public regulatory documents, current competitor offers and attributable research. Execute web search; distinguish dates and region. Every factual finding must cite URLs returned by this web search. The existing website snapshot in the brief is separately retained as W-prefixed evidence; it does not replace independent market research. Identify gaps rather than invent facts. Apply the requested novelty and diversity settings to the research focus without treating novelty as evidence.',area,brief,ideation}),
           validate:result=>{
             if(!Array.isArray(result.sources)||!result.sources.length)fail('A research checkpoint has no retrieved sources.');
             const available=new Set(result.sources.map(source=>safeSourceUrl(source.url)).filter(Boolean));
@@ -160,14 +161,14 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
         sourceMap.set(url,{id:'S'+String(sourceMap.size+1).padStart(3,'0'),url,title:String(source.title||new URL(url).hostname).slice(0,500),retrievedAt:source.retrievedAt||part.researchProvenance?.generatedAt||part.generatedAt,areas:[part.area]});
       }
       if(sourceMap.size<8||new Set([...sourceMap.values()].map(s=>new URL(s.url).hostname.replace(/^www\./,''))).size<3)fail('Research needs at least eight usable public sources from three domains. Refine the brief or resume research later.');
-      const sources=[...sourceMap.values()],registry=new Map(sources.map(source=>[source.id,source]));
+      const sources=[...sourceMap.values(),...websiteSources(context.websiteContext)],registry=new Map(sources.map(source=>[source.id,source]));
       const researchTimes=research.map(part=>Date.parse(part.researchProvenance?.generatedAt||part.generatedAt)).filter(Number.isFinite);
       const researchedAt=new Date(Math.max(...researchTimes)).toISOString();
       const researchStartedAt=new Date(Math.min(...researchTimes)).toISOString();
       const findings=research.flatMap(part=>part.data.findings.map(finding=>({area:part.area,claim:finding.claim,sourceIds:[...new Set(finding.sourceUrls.map(url=>sourceMap.get(safeSourceUrl(url))?.id).filter(Boolean))]}))).filter(finding=>finding.sourceIds.length);
-      const evidence={sources,findings,gaps:research.flatMap(part=>part.data.gaps),coverageLimit:PMF_COVERAGE_LIMIT,...(externalSearch?{searchProvider:'tavily'}:{})};
+      const evidence={sources,findings,gaps:[...research.flatMap(part=>part.data.gaps),...(brief.existingWebsite?.gaps||[])],coverageLimit:PMF_COVERAGE_LIMIT,...(externalSearch?{searchProvider:'tavily'}:{})};
       const reviewEvidence=batch=>{
-        const wanted=new Set(batch.flatMap(plan=>plan.sourceIds));
+        const wanted=new Set([...batch.flatMap(plan=>plan.sourceIds),...websiteSources(context.websiteContext).map(source=>source.id)]);
         // Retain one evidence source per research area as well as every source
         // cited by these ten plans, without repeating the full web corpus for every review.
         for(const area of PMF_RESEARCH_AREAS){const finding=findings.find(item=>item.area===area);if(finding?.sourceIds[0])wanted.add(finding.sourceIds[0]);}

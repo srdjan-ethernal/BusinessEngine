@@ -10,7 +10,7 @@ import {extractText,getDocumentProxy} from 'unpdf';
 import {pitchData,pitchMock} from './fixtures/pitches.mjs';
 async function fixture(options={}){
  const db=options.db||openSqliteDatabase(':memory:'),calls=[];let time=Date.UTC(2026,11,10,10),settings={ready:true,provider:'openai',model:'test-model',tokenLimit:100000,client:pitchMock({calls,...options})};
- const service=createProjectPitches({db,configuration:()=>settings,now:()=>time}),api=createApi({db,engine:simulation,pitches:service,now:()=>time});
+ const service=createProjectPitches({db,websiteResearch:options.websiteResearch,configuration:()=>settings,now:()=>time}),api=createApi({db,engine:simulation,pitches:service,now:()=>time});
  const raw=(path='',method='GET',body,owner='owner',origin='https://pitch.test')=>api.fetch(new Request('https://pitch.test/api'+path,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),owner);
  const call=async(...args)=>{const r=await raw(...args);return {status:r.status,body:await r.json()};};
  if(!options.db)assert.equal((await call('/businesses','POST',{record:{id:'pitch-project',created:false,params:{name:'Robot inspection pilot',industry:'Robotics',region:'Europe',capital:100000,roi:18,notes:'Validate customer demand',advantages:'Engineering team',website:'https://myrobotcompany.com'}}})).status,201);
@@ -77,4 +77,12 @@ test('deleting a project aborts a pending model request and late work cannot rec
  const f=await fixture();t.after(()=>f.close());let entered;const started=new Promise(resolve=>entered=resolve);
  f.settings={...f.settings,client:{ready:true,async request(options){await options.beforeRequest({estimatedInputTokens:100,maxOutputTokens:6500});entered();return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('Deleted','AbortError')),{once:true}));}}};
  await f.request();await f.service.processDue();await started;const p=await f.project();assert.equal((await f.call('/businesses/pitch-project','DELETE',{expectedRevision:p.revision})).status,200);await f.service.drain();assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM project_pitches').first()).n,0);assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM ai_communication_logs').first()).n,0);
+});
+
+test('all three pitch audiences use the same retrieved website baseline without fetching on reads',async t=>{
+ const seen=[],snapshot={url:'https://myrobotcompany.com',status:'ready',pages:[{id:'W001',text:'Published inspection service and existing customer audience.'}],gaps:[]};
+ const f=await fixture({websiteResearch:{async get(...args){seen.push(args);return snapshot;}}});t.after(()=>f.close());
+ await f.call('/businesses/pitch-project/pitches');assert.equal(seen.length,0);
+ for(const kind of PITCH_TYPES){assert.equal((await f.request(kind)).status,202);await f.finish();}
+ assert.equal(seen.length,3);assert.ok(f.calls.every(call=>JSON.parse(call.input[1].content).project.brief.existingWebsite.pages[0].text===snapshot.pages[0].text));
 });

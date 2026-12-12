@@ -1,3 +1,4 @@
+import {websiteBrief} from './website-context.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {validateSchema} from './openai-client.mjs';
 import {createAiLogStore} from './ai-log-store.mjs';
@@ -25,7 +26,7 @@ function excerpt(value,budget={left:160000},depth=0){
  return Object.fromEntries(Object.entries(value).slice(0,60).map(([key,item])=>[key,excerpt(item,budget,depth+1)]));
 }
 
-export function createProjectPitches({db,configuration,now=Date.now,env={},renderPdf=renderPitchPdf}={}){
+export function createProjectPitches({db,configuration,now=Date.now,env={},renderPdf=renderPitchPdf,websiteResearch=null}={}){
  const st=(sql,...args)=>db.prepare(sql).bind(...args),one=(sql,...args)=>st(sql,...args).first(),all=async(sql,...args)=>(await st(sql,...args).all()).results;
  const logs=createAiLogStore({db,now,secrets:Object.entries(env).filter(([key,value])=>/KEY|TOKEN|SECRET|PASSWORD/i.test(key)&&typeof value==='string').map(([,value])=>value)});
  const active=new Map();let closed=false;
@@ -38,7 +39,8 @@ export function createProjectPitches({db,configuration,now=Date.now,env={},rende
   const docs=[];for(const id of [record.params.businessPlanId,record.params.gtmDocumentId].filter(Boolean)){const doc=await one('SELECT kind,filename,text_content FROM starting_documents WHERE owner_id=? AND business_id=? AND id=?',row.owner_id,row.id,id);if(doc)docs.push({kind:doc.kind,filename:doc.filename,text:doc.text_content});}
   const primary=stages.find(stage=>stage.stage===1)?.consideredIdeas[0]?.id;
   const dossier=primary?await one("SELECT d.document_json FROM plan_dossiers d JOIN pmf_runs r ON r.id=d.run_id AND r.owner_id=d.owner_id AND r.business_id=d.business_id AND r.status='complete' JOIN stage_metadata m ON m.owner_id=d.owner_id AND m.business_id=d.business_id AND m.stage=1 AND json_extract(m.metadata_json,'$.dossierRunId')=d.run_id WHERE d.owner_id=? AND d.business_id=? AND d.idea_id=?",row.owner_id,row.id,primary):null;
-  const data=excerpt({brief:record.params,providedDocuments:docs,stages});
+  const websiteContext=record.params.website?await websiteResearch?.get(row.owner_id,row.id,record.params.website):null;
+  const data=excerpt({brief:websiteBrief(record.params,websiteContext),providedDocuments:docs,stages});
   return {...data,...(dossier?{primaryCandidateAnalysis:excerpt({ideaId:primary,...JSON.parse(dossier.document_json)},{left:60000})}:{}),sourceRevision:row.revision,coverage:'Uses the saved brief, supplied document excerpts, up to three selected candidates per available stage in saved selection order, and an excerpt of the primary candidate’s current detailed analysis when available. Candidate businesses remain alternatives; never add their metrics together or present them as one operating company. This is a pitch snapshot, not new market research. Missing data remains unknown. Operational demo values are not evidence of real revenue.'};
  }
  async function requestPitch(request,owner,business,kind,row){

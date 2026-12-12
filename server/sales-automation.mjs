@@ -1,3 +1,4 @@
+import {websiteBrief} from './website-context.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {validateSchema} from './openai-client.mjs';
 import {createAiLogStore} from './ai-log-store.mjs';
@@ -17,7 +18,7 @@ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex
 const price=value=>Number.isFinite(value)&&value>0&&value<=100000000?Math.round(value*100):null;
 const clean=(value,max=5000)=>String(value??'').slice(0,max);
 
-export function createSalesAutomation({db,configuration,now=Date.now,env={}}={}){
+export function createSalesAutomation({db,configuration,now=Date.now,env={},websiteResearch=null}={}){
  const st=(sql,...args)=>db.prepare(sql).bind(...args),one=(sql,...args)=>st(sql,...args).first(),all=async(sql,...args)=>(await st(sql,...args).all()).results;
  const config=()=>configuration?.()||{ready:false,reason:'Configure an AI provider and API key to prepare Sales drafts.'};
  const logs=createAiLogStore({db,now,secrets:Object.entries(env).filter(([key,value])=>/KEY|TOKEN|SECRET|PASSWORD/i.test(key)&&typeof value==='string').map(([,value])=>value)});
@@ -40,7 +41,8 @@ export function createSalesAutomation({db,configuration,now=Date.now,env={}}={})
   const catalogue=campaign?JSON.parse(campaign.catalogue_json):candidate.catalogue||[];
   const offers=baseQuote?JSON.parse(baseQuote.items_json).map((i,n)=>({id:'offer-'+(n+1),description:clean(i.description,500),quantity:i.quantity,unitPriceCents:i.unitPriceCents})):
    catalogue.slice(0,50).map((i,n)=>({id:'offer-'+(n+1),name:clean(i.name,200),description:clean(i.description,1000),unit:clean(i.unit,100),unitPriceCents:price(i.price)})).filter(i=>Number.isSafeInteger(i.unitPriceCents)&&i.unitPriceCents>0);
-  return {business:{name:clean(brief.name,200),industry:clean(brief.industry,200),market:clean(brief.region,200)},candidate:{id:candidate.id,name:clean(candidate.name,200)},contact:{name:clean(o.name,120),company:clean(o.company,160),enquiry:clean(o.notes)},recipient:o.email,opportunityStage:o.stage,offers,baseQuote:baseQuote?{id:baseQuote.id,notes:baseQuote.notes,validUntil:baseQuote.valid_until}:null};
+  const context=websiteBrief(brief,brief.website?await websiteResearch?.get(w.owner_id,w.business_id,brief.website):null);
+  return {business:{name:clean(brief.name,200),industry:clean(brief.industry,200),market:clean(brief.region,200),...(brief.website?{website:brief.website,existingWebsite:context.existingWebsite,websitePolicy:context.websitePolicy}:{})},candidate:{id:candidate.id,name:clean(candidate.name,200)},contact:{name:clean(o.name,120),company:clean(o.company,160),enquiry:clean(o.notes)},recipient:o.email,opportunityStage:o.stage,offers,baseQuote:baseQuote?{id:baseQuote.id,notes:baseQuote.notes,validUntil:baseQuote.valid_until}:null};
  }
  function insertJob(w,o,input,settings,automatic,guard,args){const id=randomUUID();return st(`INSERT INTO sales_ai_jobs(id,workspace_id,owner_id,business_id,opportunity_id,version,status,automatic,input_hash,snapshot_json,provider,model,token_limit,created_at,updated_at) SELECT ?,?,?,?,?,COALESCE((SELECT MAX(version)+1 FROM sales_ai_jobs WHERE workspace_id=? AND opportunity_id=?),1),'queued',?,?,?,?,?,?,?,? WHERE ${guard}`,id,w.id,w.owner_id,w.business_id,o,w.id,o,automatic?1:0,hash(input),JSON.stringify(input),settings.provider,settings.model,settings.tokenLimit||12000000,now(),now(),...args);}
  async function queue(w,body,mutate,opportunityId){

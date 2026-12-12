@@ -1,3 +1,6 @@
+import {createSalesService} from '../server/sales-service.mjs';
+import {createSalesAutomation} from '../server/sales-automation.mjs';
+import {salesDraftMock} from './fixtures/sales-ai.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createApi} from '../server/api.mjs';
@@ -10,20 +13,22 @@ import {brief,pmfOutput,mockGtmClient} from './fixtures/gtm.mjs';
 import {registrarMock} from './fixtures/domains.mjs';
 import {marketingMock,postizMock} from './fixtures/marketing.mjs';
 const origin='https://businessengine.test';
-async function fixture({count=1,fail,mutate,registrar=registrarMock()}={}){
+async function fixture({count=1,fail,mutate,registrar=registrarMock(),website='',websiteResearch=null,withSales=false}={}){
  const db=openSqliteDatabase(':memory:'),calls=[],social=postizMock();let timestamp=Date.UTC(2026,11,9,12);
  const agents=simulation.agentDefinitions.filter(agent=>brief.agentIds.includes(agent.id));
- const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:marketingMock({calls,fail,mutate}),livePmf:{run:async()=>pmfOutput(count)},liveGtm:createLiveGtm({client:mockGtmClient(),agents,config:{provider:'openai',model:'test-model'}}),documentVersion:0,now:()=>timestamp});
- const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,registrarClient:registrar,now:()=>timestamp}),api=createApi({db,engine:runtime,marketing,now:()=>timestamp,durations:[1,1,1,1]});
+ const runtime=createRuntimeEngine({db,websiteResearch,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:marketingMock({calls,fail,mutate}),livePmf:{run:async()=>pmfOutput(count)},liveGtm:createLiveGtm({client:mockGtmClient(),agents,config:{provider:'openai',model:'test-model'}}),documentVersion:0,now:()=>timestamp});
+ const salesCalls=[],automation=withSales?createSalesAutomation({db,websiteResearch,now:()=>timestamp,configuration:()=>({ready:true,provider:'openai',model:'test-model',client:salesDraftMock({calls:salesCalls})})}):null;
+ const sales=withSales?createSalesService({db,automation,now:()=>timestamp}):null;
+ const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,registrarClient:registrar,now:()=>timestamp}),api=createApi({db,engine:runtime,marketing,sales,now:()=>timestamp,durations:[1,1,1,1]});
  const raw=(path,method='GET',body,owner='owner')=>api.fetch(new Request(origin+path,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})}),owner);
  const call=async(...args)=>{const response=await raw(...args);return {status:response.status,body:await response.json()};};
  const project=async()=>(await call('/api/workspace')).body.businesses[0];
  const start=stage=>call('/api/businesses/marketing-project/stages/'+stage+'/start','POST',{});
  const scope='/api/businesses/marketing-project/marketing';
  const snapshot=async()=>(await call(scope)).body;
- await call('/api/businesses','POST',{record:{id:'marketing-project',created:true,activeStep:3,params:{...brief,planCount:count}}});
+ await call('/api/businesses','POST',{record:{id:'marketing-project',created:true,activeStep:3,params:{...brief,website,planCount:count}}});
  for(const stage of [1,2]){assert.equal((await start(stage)).status,200);assert.equal((await api.processDue()).completed,1);}
- return {db,calls,social,registrar,runtime,marketing,api,raw,call,project,start,snapshot,scope,now:()=>timestamp,advance:ms=>timestamp+=ms,async prepare(){await start(3);await api.processDue();},async action(c,action,body={}){return call(scope+'/campaigns/'+c.id+'/'+action,'POST',{expectedRevision:c.revision,...body});},async close(){await marketing.close();await runtime.close();db.close();}};
+ return {db,calls,social,registrar,automation,salesCalls,runtime,marketing,api,raw,call,project,start,snapshot,scope,now:()=>timestamp,advance:ms=>timestamp+=ms,async prepare(){await start(3);await api.processDue();},async action(c,action,body={}){return call(scope+'/campaigns/'+c.id+'/'+action,'POST',{expectedRevision:c.revision,...body});},async close(){await automation?.close();await marketing.close();await runtime.close();db.close();}};
 }
 test('stage three prepares real website and 18 six-network drafts, saves chosen reviews and waits for measured finalization',async t=>{
  const f=await fixture();t.after(()=>f.close());await f.start(3);await f.snapshot();assert.equal(f.calls.length,0);await f.api.processDue();
@@ -160,7 +165,7 @@ test('website edits validate copy, keep prices immutable and require an unpublis
 
 test('website editing stays blocked while automation runs and after a measured experiment is finalized',async t=>{
  const f=await fixture();t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];
- await f.action(c,'domain-existing',{website:'https://external-business.com'});c=(await f.snapshot()).campaigns[0];await f.call(f.scope+'/connection','POST',{apiKey:'synthetic-postiz-key'});assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}})).status,200);c=(await f.snapshot()).campaigns[0];assert.equal((await f.action(c,'website',{website:c.content.website})).status,422);
+ await f.action(c,'publish');c=(await f.snapshot()).campaigns[0];await f.call(f.scope+'/connection','POST',{apiKey:'synthetic-postiz-key'});assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}})).status,200);c=(await f.snapshot()).campaigns[0];assert.equal((await f.action(c,'website',{website:c.content.website})).status,422);
  await f.action(c,'pause');c=(await f.snapshot()).campaigns[0];await f.action(c,'publish');c=(await f.snapshot()).campaigns[0];await f.marketing.publicFetch(new Request(c.publicUrl));const project=await f.project();assert.equal((await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:project.revision})).status,200);c=(await f.snapshot()).campaigns[0];await f.action(c,'unpublish');c=(await f.snapshot()).campaigns[0];const rejected=await f.action(c,'website',{website:c.content.website});assert.equal(rejected.status,422);assert.match(rejected.body.error,/finalized/);
 });
 
@@ -196,4 +201,67 @@ test('unreviewed contacts never raise the marketing score; owner qualification r
  assert.equal((await f.action({...first,revision:first.revision-1},'leads/'+lead.id+'/review',{qualified:true})).status,409);
  await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:(await f.project()).revision});
  assert.ok((await f.project()).results[3].ideas.every(idea=>idea.metricScore===0));
+});
+
+
+test('initial existing website informs GTM and Marketing, prevents replacement generation and becomes the social destination',async t=>{
+ const context={url:'https://existing-business.com/services',status:'ready',capturedAt:'2026-12-12T10:00:00Z',gaps:[],pages:[{id:'W001',url:'https://existing-business.com/services',title:'Existing inspection brand',text:'Published service: supervised industrial inspections with an experienced delivery team.',retrievedAt:'2026-12-12T10:00:00Z'}]},captures=[];
+ const f=await fixture({website:context.url,websiteResearch:{async get(owner,business,url){captures.push({owner,business,url});return context;}}});t.after(()=>f.close());
+ await f.prepare();const c=(await f.snapshot()).campaigns[0],assets=f.calls.find(call=>call.kind==='marketing_assets');
+ assert.equal(c.domain.websiteUrl,context.url);assert.equal(c.content.websiteMode,'existing');assert.equal(c.content.website.headline,undefined);assert.equal(c.content.websiteRecommendations.length,3);assert.equal(c.publishedAt,null);
+ assert.equal(assets.options.schema.properties.website,undefined);assert.equal(assets.input.brief.existingWebsite.pages[0].text,context.pages[0].text);assert.match(assets.input.task,/Do not generate a replacement website/);
+ assert.ok(f.calls.filter(call=>call.kind==='marketing_agent_review').every(call=>call.input.brief.existingWebsite.pages.length===1));
+ const project=await f.project();assert.ok(project.results[2].ideas[0].gtm.research.sources.some(source=>source.id==='W001'));
+ for(const action of ['publish','website','domain-search','domain-purchase','domain-existing'])assert.equal((await f.action(c,action,{website:'https://other.com',budgetCents:5000})).status,422,action);
+ assert.equal((await f.raw(c.previewUrl)).status,422);assert.equal((await f.raw(c.previewUrl.replace(/preview$/,'download'))).status,422);
+ await f.call(f.scope+'/connection','POST',{apiKey:'synthetic-postiz-key'});assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}})).status,200);
+ f.advance(3600001);await f.marketing.processDue();assert.equal(f.social.sent[0].link,context.url);assert.ok(captures.length>=3);
+});
+
+test('external enquiry integration accepts only the configured origin and keeps qualification and Sales gates',async t=>{
+ const f=await fixture({website:'https://existing-business.com/services',withSales:true});t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];
+ assert.equal(c.integration.status,'awaiting_installation');assert.match(c.integration.embedCode,/<iframe src="https:\/\/businessengine.test/);assert.equal(c.integration.allowedOrigin,'https://existing-business.com');
+ const form=await f.marketing.publicFetch(new Request(c.integration.formUrl));assert.equal(form.status,200);assert.match(form.headers.get('content-security-policy'),/frame-ancestors 'self' https:\/\/existing-business.com/);assert.match(await form.text(),/name="consent"/);
+ const redirect=await f.marketing.publicFetch(new Request(c.integration.submitUrl.replace(/lead$/,'')));assert.equal(redirect.status,302);assert.equal(redirect.headers.get('location'),'https://existing-business.com/services');
+ const submit=(source,extra={})=>f.marketing.publicFetch(new Request(c.integration.submitUrl,{method:'POST',headers:{Origin:source,'Sec-Fetch-Site':'cross-site','Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({name:'Existing website buyer',email:' Buyer@Example.org ',message:'Please propose an inspection pilot.',consent:'yes',...extra})}),{address:'external-client'});
+ assert.equal((await submit('https://attacker.com')).status,403);assert.equal((await submit('https://existing-business.com',{consent:''})).status,422);assert.equal((await submit('https://existing-business.com')).status,200);assert.equal((await submit('https://existing-business.com')).status,200);
+ let leads=(await f.call(f.scope+'/campaigns/'+c.id+'/leads')).body.leads;assert.equal(leads.length,1);assert.equal(leads[0].email,'buyer@example.org');assert.equal(leads[0].source,'website');assert.equal(leads[0].qualified,null);assert.equal((await f.snapshot()).campaigns[0].integration.status,'enquiries_received');
+ const snapshot=await f.snapshot();c=snapshot.campaigns[0];assert.equal((await f.action(c,'leads/'+leads[0].id+'/review',{qualified:true})).status,200);
+ const project=await f.project();assert.equal((await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:project.revision})).status,200);
+ const opened=await f.call('/api/businesses/marketing-project/sales/start','POST',{expectedProjectRevision:(await f.project()).revision});assert.equal(opened.status,201,JSON.stringify(opened.body));
+ await f.automation.processDue();await f.automation.drain();const w=(await f.call('/api/businesses/marketing-project/sales')).body.workspace;assert.equal(w.opportunities.length,1);assert.equal(w.opportunities[0].source_lead_id,leads[0].id);assert.equal(w.followups.length,4);assert.equal(w.candidates[0].website,'https://existing-business.com/services');assert.equal(f.salesCalls.length,1);assert.equal(f.salesCalls[0].input.business.website,'https://existing-business.com/services');assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM sales_email_sequences').first()).n,0);
+ const saved=(await f.db.prepare('SELECT * FROM marketing_leads').all()).results;assert.equal(saved.length,1);
+ assert.equal((await f.raw('/api/businesses/marketing-project/website-context','GET',undefined,'other-owner')).status,404);
+ const current=await f.project();assert.equal((await f.call('/api/businesses/marketing-project/archive','POST',{expectedRevision:current.revision,archived:true})).status,200);
+ assert.equal((await submit('https://existing-business.com',{email:'another@example.org'})).status,410);
+});
+
+test('website snapshots are read-only and owner-scoped; PMF restart and input edits invalidate captured context',async t=>{
+ const f=await fixture({website:'https://existing-business.com'});t.after(()=>f.close());
+ const insert=()=>f.db.prepare('INSERT INTO website_contexts(owner_id,business_id,website_url,snapshot_json,created_at) VALUES(?,?,?,?,1)').bind('owner','marketing-project','https://existing-business.com',JSON.stringify({status:'ready',pages:[{id:'W001',text:'Owner website snapshot'}]})).run();
+ await insert();const path='/api/businesses/marketing-project/website-context';assert.equal((await f.call(path)).body.context.pages[0].text,'Owner website snapshot');assert.equal((await f.call(path,'GET',undefined,'other')).status,404);assert.equal(f.calls.length,0);
+ const p=await f.project();assert.equal((await f.call('/api/businesses/marketing-project/stages/1/restart','POST',{expectedRevision:p.revision})).status,200);assert.equal((await f.call(path)).body.context,null);
+ await insert();const current=await f.project();current.params.website='https://another-company.com';assert.equal((await f.call('/api/businesses/marketing-project','PUT',{record:current,expectedRevision:current.revision})).status,200);assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM website_contexts').first()).n,0);
+});
+
+test('historical campaigns automatically use the initial website even before a domain configuration exists',async t=>{
+ const f=await fixture({website:'https://existing-business.com'});t.after(()=>f.close());await f.prepare();let c=(await f.snapshot()).campaigns[0];
+ await f.db.prepare('DELETE FROM campaign_domains WHERE campaign_id=?').bind(c.id).run();c=(await f.snapshot()).campaigns[0];assert.equal(c.domain.fromProject,true);assert.equal(c.integration.website,'https://existing-business.com');assert.equal((await f.action(c,'publish')).status,422);
+ await f.call(f.scope+'/connection','POST',{apiKey:'synthetic-postiz-key'});assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}})).status,200);
+ f.advance(3600001);await f.marketing.processDue();assert.equal(f.social.sent.length,1);assert.equal(f.social.sent[0].link,'https://existing-business.com');
+});
+
+test('www redirects allow the safely captured canonical website origin, without allowing other external origins',async t=>{
+ const f=await fixture({website:'https://www.existing-business.com'});t.after(()=>f.close());await f.prepare();
+ await f.db.prepare('INSERT INTO website_contexts(owner_id,business_id,website_url,snapshot_json,created_at) VALUES(?,?,?,?,1)').bind('owner','marketing-project','https://www.existing-business.com',JSON.stringify({status:'ready',pages:[{url:'https://existing-business.com/home',id:'W001'}]})).run();
+ const c=(await f.snapshot()).campaigns[0];assert.deepEqual(c.integration.allowedOrigins,['https://www.existing-business.com','https://existing-business.com']);
+ const form=await f.marketing.publicFetch(new Request(c.integration.formUrl));assert.match(form.headers.get('content-security-policy'),/frame-ancestors 'self' https:\/\/www.existing-business.com https:\/\/existing-business.com/);
+ const submit=origin=>f.marketing.publicFetch(new Request(c.integration.submitUrl,{method:'POST',headers:{Origin:origin,'Sec-Fetch-Site':'cross-site'},body:new URLSearchParams({name:'Buyer',email:'canonical@example.org',message:'Discuss a pilot.',consent:'yes'})}));
+ assert.equal((await submit('https://other-existing-business.com')).status,403);assert.equal((await submit('https://existing-business.com')).status,200);
+});
+
+test('a campaign change during form submission returns a retryable error rather than falsely confirming a lost enquiry',async t=>{
+ const f=await fixture({website:'https://existing-business.com'});t.after(()=>f.close());await f.prepare();const c=(await f.snapshot()).campaigns[0];
+ const request=new Request(c.integration.submitUrl,{method:'POST',headers:{Origin:'https://existing-business.com'},body:'unused'});request.text=async()=>{await f.db.prepare('UPDATE marketing_campaigns SET revision=revision+1 WHERE id=?').bind(c.id).run();return new URLSearchParams({name:'Buyer',email:'race@example.org',message:'Discuss a pilot.',consent:'yes'}).toString();};
+ const response=await f.marketing.publicFetch(request);assert.equal(response.status,409);assert.match(await response.text(),/Reload this form/);assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM marketing_leads').first()).n,0);
 });

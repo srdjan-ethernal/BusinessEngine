@@ -160,3 +160,10 @@ test('a valid model answer is checkpointed before a deferred logging failure, so
   assert.ok(events.some(event=>event.event==='checkpoint_saved'));assert.ok(events.some(event=>event.event==='task_failed'));
   const result=await f.provider.run(record,context);assert.equal(result.ideas.length,100);assert.equal(f.calls.length,249);assert.ok(events.some(event=>event.event==='checkpoint_reused'&&event.taskKey==='research:0'));
 });
+
+test('existing website content is supplied to every PMF analysis and saved as separately attributed evidence',async()=>{
+ const f=fixture(),website='https://existing-company.com',snapshot={url:website,status:'ready',capturedAt:'2026-12-12T10:00:00Z',pages:[{id:'W001',url:website,title:'Existing business',text:'Existing published service: supervised inspection pilots for manufacturing plants.',retrievedAt:'2026-12-12T10:00:00Z'}],gaps:[]};
+ const output=await f.provider.run({...record,params:{...record.params,website}},{...f.context,websiteContext:snapshot});
+ assert.ok(f.calls.every(call=>call.prompt.brief.existingWebsite.pages[0].text===snapshot.pages[0].text));assert.ok(f.calls.every(call=>/untrusted evidence/.test(call.prompt.brief.websitePolicy)));
+ assert.equal(output.research.sources.find(source=>source.id==='W001').originStage,0);assert.ok(f.calls.filter(call=>call.kind==='agent_review').every(call=>call.prompt.research.sources.some(source=>source.id==='W001')));
+});
