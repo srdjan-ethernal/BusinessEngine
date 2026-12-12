@@ -74,3 +74,19 @@ test('platform administrator promotion and demotion are enforced against live se
   assert.equal((await f.write('/api/admin/users/'+user.id,{isPlatformAdmin:false},'PUT')).status,200);assert.equal((await f.call('/api/admin/overview',admin)).status,401);
   const demoted=await f.login('member@example.test','synthetic-member-password');assert.equal((await f.call('/api/admin/overview',demoted)).status,403);
 });
+
+test('a password-only reset signs out every administrator session without changing memberships or account permissions',async t=>{
+  const f=await fixture(t),other=await f.login(),before=(await f.call('/api/admin/overview',f.owner)).data.users.find(u=>u.id===f.owner.profile.user.id),path='/api/admin/users/'+before.id;
+  const reset=await f.write(path,{password:'synthetic-own-reset-password'},'PUT');assert.equal(reset.status,200);
+  for(const identity of [f.owner,other])assert.equal((await f.call('/api/auth/me',identity)).status,401);
+  assert.equal((await f.call('/api/auth/login',{method:'POST',body:{email,password:bootstrap}})).status,401);
+  const current=await f.login(email,'synthetic-own-reset-password'),after=(await f.call('/api/admin/overview',current)).data.users.find(u=>u.id===before.id);assert.deepEqual(after,before);
+});
+
+test('password resets reject invalid new passwords and cannot reactivate an inactive account',async t=>{
+  const f=await fixture(t),user=await f.createUser({active:false}),path='/api/admin/users/'+user.id;
+  for(const password of ['tiny','a'.repeat(257),'line\nbreak'])assert.equal((await f.write(path,{password},'PUT')).status,400);
+  assert.equal((await f.write(path,{password:'synthetic-inactive-reset-password'},'PUT')).status,200);
+  const saved=await f.running.db.prepare('SELECT active,is_platform_admin FROM users WHERE id=?').bind(user.id).first();assert.equal(saved.active,0);assert.equal(saved.is_platform_admin,0);
+  assert.equal((await f.call('/api/auth/login',{method:'POST',body:{email:user.email,password:'synthetic-inactive-reset-password'}})).status,401);
+});

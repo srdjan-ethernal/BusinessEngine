@@ -3,13 +3,15 @@
   const tenant=window.BusinessTenant;if(!tenant){location.replace('/login');return;}
   const $=selector=>document.querySelector(selector),context=tenant.context;
   if(!context.user.isPlatformAdmin){document.querySelector('main').textContent='Platform administrator access is required.';return;}
-  let data={companies:[],users:[]},tab='companies',editing=null,loading=false,saving=false;
+  let data={companies:[],users:[]},tab='companies',editing=null,loading=false,saving=false,resetUser=null,resetSaving=false;
   const dialog=$('#admin-editor'),status=$('#admin-status');
+  const resetDialog=$('#admin-password-reset'),resetForm=$('#password-reset-form'),resetError=$('#password-reset-error');
   function el(tag,text,className){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;}
   function notice(message,error=false){status.textContent=message;status.className=error?'saas-error':'';}
   function badge(active){return el('span',active?'Active':'Inactive','admin-badge '+(active?'is-active':'is-inactive'));}
   function actions(item,kind){
     const cell=el('td'),edit=el('button','Edit','secondary');edit.type='button';edit.onclick=()=>open(kind,item);cell.append(edit);
+    if(kind==='user'){const reset=el('button','Reset password','secondary');reset.type='button';reset.setAttribute('aria-label','Reset password for '+item.email);reset.onclick=()=>openPasswordReset(item);cell.append(reset);}
     const toggle=el('button',item.active?'Deactivate':'Reactivate',item.active?'admin-danger':'secondary');toggle.type='button';
     toggle.disabled=kind==='user'&&item.id===context.user.id;
     toggle.onclick=()=>open(kind,{...item,active:!item.active},item);cell.append(toggle);return cell;
@@ -31,7 +33,7 @@
   }
   function companyNotes(){const form=$('#company-editor');$('#company-deactivate-note').hidden=form.elements.active.checked;$('#company-reactivate-note').hidden=!(editing?.original&&!editing.original.active&&form.elements.active.checked);}
   function open(kind,item=null,original=item){
-    if(loading||saving)return;
+    if(loading||saving||resetSaving)return;
     editing={kind,id:item?.id||null,original};$('#admin-editor-error').hidden=true;$('#company-editor').hidden=kind!=='company';$('#user-editor').hidden=kind!=='user';$('#admin-editor-title').textContent=(item?'Edit ':'Add ')+kind;
     const form=$(kind==='company'?'#company-editor':'#user-editor');form.reset();form.elements.name.value=item?.name||'';form.elements.active.checked=item?.active??true;
     if(kind==='company'){
@@ -65,6 +67,29 @@
     }catch(error){$('#admin-editor-error').textContent=error.message;$('#admin-editor-error').hidden=false;}
     finally{saving=false;button.disabled=false;}
   }
+  function openPasswordReset(user){
+    if(loading||saving||resetSaving)return;
+    resetUser=user;resetForm.reset();resetError.hidden=true;resetError.textContent='';
+    $('#password-reset-user').textContent=user.name+' · '+user.email;
+    $('#password-reset-note').textContent=user.id===context.user.id?'This resets your own password and signs you out of every session. Sign in again with the new password.':('All existing sessions will be signed out. Give the new password to the user privately; no email is sent.'+(user.active?'':' This account will remain inactive.'));
+    resetDialog.showModal();resetForm.elements.password.focus();
+  }
+  resetForm.onsubmit=async event=>{
+    event.preventDefault();if(resetSaving||!resetUser)return;
+    resetError.hidden=true;
+    if(resetForm.elements.password.value!==resetForm.elements.confirmation.value){resetError.textContent='The passwords do not match.';resetError.hidden=false;resetForm.elements.confirmation.focus();return;}
+    const user=resetUser,button=resetForm.querySelector('button[type="submit"]');resetSaving=true;button.disabled=true;
+    try{
+      await tenant.request('/api/admin/users/'+encodeURIComponent(user.id),{password:resetForm.elements.password.value},'PUT');
+      resetForm.reset();resetDialog.close();
+      if(user.id===context.user.id){tenant.signInAgain();return;}
+      notice('Password reset for '+user.email+'. Existing sessions have been signed out.');
+    }catch(error){resetError.textContent=error.message;resetError.hidden=false;}
+    finally{resetSaving=false;button.disabled=false;}
+  };
+  $('#password-reset-close').onclick=()=>{if(!resetSaving)resetDialog.close();};
+  resetDialog.addEventListener('cancel',event=>{if(resetSaving)event.preventDefault();});
+  resetDialog.addEventListener('close',()=>{resetForm.reset();resetUser=null;resetError.textContent='';resetError.hidden=true;});
   $('#company-editor').onsubmit=save;$('#user-editor').onsubmit=save;$('#admin-close').onclick=()=>{if(!saving)dialog.close();};dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
   $('#company-editor').elements.active.onchange=companyNotes;$('#user-editor').elements.active.onchange=()=>{$('#user-deactivate-note').hidden=$('#user-editor').elements.active.checked;};
   $('#companies-tab').onclick=()=>{tab='companies';render();};$('#users-tab').onclick=()=>{tab='users';render();};$('#admin-search').oninput=render;$('#admin-filter').onchange=render;$('#admin-add').onclick=()=>open(tab==='companies'?'company':'user');$('#admin-refresh').onclick=()=>load();$('#admin-sign-out').onclick=()=>tenant.logout().catch(error=>notice(error.message,true));

@@ -24,7 +24,7 @@
   async function logout(){await request('/api/auth/logout',{});changed('/login');}
   window.addEventListener('storage',event=>{if(event.key==='businessengine-account-change')leave('/');});
   window.addEventListener('pageshow',event=>{if(event.persisted)leave('/');});
-  window.BusinessTenant={context,request,switchCompany,logout};
+  window.BusinessTenant={context,request,switchCompany,logout,signInAgain:()=>changed('/login')};
   const workspace=document.querySelector('.workspace-select');
   if(workspace){
     workspace.replaceChildren();const select=document.createElement('select');select.setAttribute('aria-label','Active company');

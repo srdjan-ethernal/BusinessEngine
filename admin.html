@@ -44,5 +44,16 @@
     </form>
     <p id="admin-editor-error" class="saas-error" role="alert" hidden></p>
   </dialog>
+  <dialog id="admin-password-reset" class="saas-panel admin-editor admin-password-reset">
+    <div class="admin-dialog-heading"><h2>Reset password</h2><button type="button" id="password-reset-close" class="secondary" aria-label="Close password reset">×</button></div>
+    <p id="password-reset-user"></p>
+    <form id="password-reset-form">
+      <label>New password<input name="password" type="password" autocomplete="new-password" minlength="5" maxlength="256" required></label>
+      <label>Confirm new password<input name="confirmation" type="password" autocomplete="new-password" minlength="5" maxlength="256" required></label>
+      <p class="admin-notice" id="password-reset-note">All existing sessions will be signed out. Give the new password to the user privately; no email is sent.</p>
+      <p id="password-reset-error" class="saas-error" role="alert" hidden></p>
+      <button type="submit">Reset password</button>
+    </form>
+  </dialog>
 </body>
 </html>
