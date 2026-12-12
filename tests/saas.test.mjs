@@ -70,7 +70,7 @@ test('session revocation, password changes, inactive users, membership removal a
   await createSaasAuth({db:f.server.db});assert.equal((await f.call('/api/auth/login',{method:'POST',body:{email,password:initialPassword}})).status,401,'startup never resets a password');
   assert.equal((await f.call('/api/auth/logout',{...owner,method:'POST',headers:{Origin:'https://attacker.example'},body:{}})).status,403);
   assert.equal((await f.call('/api/auth/logout',{...owner,method:'POST',body:{}})).status,200);assert.equal((await f.call('/api/auth/me',owner)).status,401);
-  const active=await f.login(email,'changed-password');await f.server.db.prepare('UPDATE users SET active=0 WHERE id=?').bind(active.profile.user.id).run();assert.equal((await f.call('/api/workspace',active)).status,401);
+  const active=await f.login(email,'changed-password');assert.equal((await f.call('/api/admin/users',{...active,method:'POST',body:{name:'Backup admin',email:'backup-admin@example.test',password:'synthetic-backup-password',isPlatformAdmin:true,memberships:[{companyId:active.profile.company.id,role:'owner'}]}})).status,201);await f.server.db.prepare('UPDATE users SET active=0 WHERE id=?').bind(active.profile.user.id).run();assert.equal((await f.call('/api/workspace',active)).status,401);
   await f.server.db.prepare('UPDATE users SET active=1').run();await f.server.db.prepare('DELETE FROM company_memberships WHERE user_id=?').bind(active.profile.user.id).run();assert.equal((await f.call('/api/auth/me',active)).status,401);
 });
 

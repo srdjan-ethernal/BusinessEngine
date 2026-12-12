@@ -13,6 +13,8 @@ export function openSqliteDatabase(filename = ':memory:') {
     connection.exec('BEGIN IMMEDIATE');
     try {
       const installed=connection.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='pmf_runs'").get();
+      const companiesInstalled=connection.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='companies'").get();
+      if(companiesInstalled&&!connection.prepare('PRAGMA table_info(companies)').all().some(column=>column.name==='active'))connection.exec('ALTER TABLE companies ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1));');
       if(installed&&!connection.prepare('PRAGMA table_info(pmf_runs)').all().some(column=>column.name==='stage')){
         connection.exec('ALTER TABLE pmf_runs ADD COLUMN stage INTEGER NOT NULL DEFAULT 1 CHECK(stage BETWEEN 1 AND 4); DROP INDEX IF EXISTS pmf_active_business;');
       }

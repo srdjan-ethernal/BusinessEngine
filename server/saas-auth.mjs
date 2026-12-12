@@ -1,5 +1,6 @@
 import {randomBytes,randomUUID,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
+import {createPlatformAdmin} from './platform-admin.mjs';
 
 const derive=promisify(scrypt),cookieName='businessengine_session',lifetime=7*24*60*60*1000;
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -22,7 +23,7 @@ async function verify(password,hash){
 
 // Existing owner_id columns become company IDs. Reusing the installed workspace
 // ID preserves every project, checkpoint, PDF, public form and integration key.
-export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPassword,now=Date.now}={}){
+export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPassword,now=Date.now,onCompanySuspended}={}){
   const statement=(sql,...values)=>db.prepare(sql).bind(...values),first=(sql,...values)=>statement(sql,...values).first();
   const rows=async(sql,...values)=>(await statement(sql,...values).all()).results;
   const timestamp=now();
@@ -41,11 +42,11 @@ export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPass
   async function current(request){
     const token=(request.headers.get('cookie')||'').split(';').map(value=>value.trim()).find(value=>value.startsWith(cookieName+'='))?.slice(cookieName.length+1);
     if(!/^[a-f0-9]{64}$/.test(token||''))return null;
-    const row=await first(`SELECT s.token_hash,s.company_id,s.expires_at,u.id AS user_id,u.email,u.name,u.is_platform_admin,m.role,c.name AS company_name FROM user_sessions s JOIN users u ON u.id=s.user_id AND u.active=1 JOIN company_memberships m ON m.user_id=s.user_id AND m.company_id=s.company_id JOIN companies c ON c.id=s.company_id WHERE s.token_hash=? AND s.expires_at>?`,digest(token),now());
+    const row=await first(`SELECT s.token_hash,s.company_id,s.expires_at,u.id AS user_id,u.email,u.name,u.is_platform_admin,m.role,c.name AS company_name,c.active AS company_active FROM user_sessions s JOIN users u ON u.id=s.user_id AND u.active=1 JOIN company_memberships m ON m.user_id=s.user_id AND m.company_id=s.company_id JOIN companies c ON c.id=s.company_id AND (c.active=1 OR u.is_platform_admin=1) WHERE s.token_hash=? AND s.expires_at>?`,digest(token),now());
     return row||null;
   }
   async function profile(identity){
-    return {user:{id:identity.user_id,email:identity.email,name:identity.name,isPlatformAdmin:Boolean(identity.is_platform_admin)},company:{id:identity.company_id,name:identity.company_name,role:identity.role},companies:await rows('SELECT c.id,c.name,m.role FROM company_memberships m JOIN companies c ON c.id=m.company_id WHERE m.user_id=? ORDER BY c.name,c.id',identity.user_id)};
+    return {user:{id:identity.user_id,email:identity.email,name:identity.name,isPlatformAdmin:Boolean(identity.is_platform_admin)},company:{id:identity.company_id,name:identity.company_name,active:Boolean(identity.company_active),role:identity.role},companies:await rows('SELECT c.id,c.name,c.active,m.role FROM company_memberships m JOIN companies c ON c.id=m.company_id WHERE m.user_id=? AND (c.active=1 OR ?=1) ORDER BY c.name,c.id',identity.user_id,identity.is_platform_admin)};
   }
   async function newSession(userId,companyId,request,oldHash){
     const token=randomBytes(32).toString('hex'),time=now();
@@ -64,9 +65,11 @@ export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPass
   }
   const requireIdentity=identity=>{if(!identity)failure(401,'Sign in to open your company workspace.');};
   const requireAdmin=identity=>{requireIdentity(identity);if(!['owner','admin'].includes(identity.role))failure(403,'Company administrator access is required.');};
+  const platformAdmin=createPlatformAdmin({db,now,readInput:input,hashPassword:hashUserPassword,onCompanySuspended});
   async function handle(request,identity,{address='unknown'}={}){
     try{
       const path=new URL(request.url).pathname,method=request.method;
+      if(path.startsWith('/api/admin/'))return await platformAdmin.handle(request,identity);
       if(path==='/api/auth/login'&&method==='POST'){
         const data=await input(request),email=normalizeEmail(data.email),time=now(),window=Math.floor(time/900000),keys=['ip:'+digest(address),'email:'+digest(email)];
         await db.batch([statement('DELETE FROM auth_rate_limits WHERE window_id<?',window-1),...keys.map(key=>statement('INSERT INTO auth_rate_limits(key,window_id,attempts) VALUES (?,?,1) ON CONFLICT(key,window_id) DO UPDATE SET attempts=attempts+1',key,window))]);
@@ -74,10 +77,10 @@ export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPass
         const user=validEmail(email)?await first('SELECT * FROM users WHERE email=? AND active=1',email):null;
         const correct=await verify(data.password,user?.password_hash||dummyHash);
         if(!user||!correct)failure(401,'Email or password is incorrect.');
-        const membership=await first('SELECT company_id FROM company_memberships WHERE user_id=? ORDER BY created_at,company_id LIMIT 1',user.id);
+        const membership=await first('SELECT m.company_id,c.active FROM company_memberships m JOIN companies c ON c.id=m.company_id WHERE m.user_id=? AND (c.active=1 OR ?=1) ORDER BY c.active DESC,m.created_at,m.company_id LIMIT 1',user.id,user.is_platform_admin);
         if(!membership)failure(403,'This user does not belong to a company.');
         const old=await current(request),setCookie=await newSession(user.id,membership.company_id,request,old?.token_hash);
-        return json({ok:true},200,{'Set-Cookie':setCookie});
+        return json({ok:true,redirectTo:membership.active?'/':'/admin'},200,{'Set-Cookie':setCookie});
       }
       if(path==='/api/auth/me'&&method==='GET'){requireIdentity(identity);return json(await profile(identity));}
       if(path==='/api/auth/logout'&&method==='POST'){
@@ -92,7 +95,7 @@ export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPass
         return json({ok:true});
       }
       if(path==='/api/auth/company'&&method==='POST'){
-        requireIdentity(identity);const data=await input(request),membership=await first('SELECT company_id FROM company_memberships WHERE user_id=? AND company_id=?',identity.user_id,data.companyId||'');
+        requireIdentity(identity);const data=await input(request),membership=await first('SELECT m.company_id FROM company_memberships m JOIN companies c ON c.id=m.company_id WHERE m.user_id=? AND m.company_id=? AND (c.active=1 OR ?=1)',identity.user_id,typeof data.companyId==='string'?data.companyId:'',identity.is_platform_admin);
         if(!membership)failure(403,'This company is not available to your account.');
         return json({ok:true},200,{'Set-Cookie':await newSession(identity.user_id,membership.company_id,request,identity.token_hash)});
       }

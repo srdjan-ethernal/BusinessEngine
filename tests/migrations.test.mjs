@@ -16,6 +16,7 @@ function applyPreparedMigrations(db){
   for(const migration of historicalMigrations){
     if(migration.tag==='0005_live_gtm'&&db.prepare('PRAGMA table_info(pmf_runs)').all().some(column=>column.name==='stage'))continue;
     for(const sql of migration.sql.split('--> statement-breakpoint')){
+      if(migration.tag==='0018_platform_admin'&&/^\s*ALTER TABLE companies ADD COLUMN active/.test(sql)&&db.prepare('PRAGMA table_info(companies)').all().some(column=>column.name==='active'))continue;
       if(sql.trim())db.prepare(sql).run();
     }
   }

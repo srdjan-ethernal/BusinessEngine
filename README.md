@@ -2,6 +2,8 @@
 
 The Node/Hetzner edition supports company workspaces with email/password sign-in, company memberships and roles. The initial internal-test company is **Ethernal**, with the requested account **srdjan@ethernat.tech** (initial password supplied privately during deployment). Existing server projects stay in Ethernal. Use **Company & team** to manage users and create or switch companies. See [SaaS accounts and upgrade instructions](deploy/SAAS.md).
 
+**Administration** (`/admin`) gives platform administrators a searchable list of all companies and users, with creation, editing, deactivation and reactivation. User forms manage company memberships, roles and optional password resets. Company deactivation retains data and archives projects so work stays paused until explicitly restored.
+
 **AI logs** records external research requests, responses, usage, validation and failures in the database. Open it from the main navigation or a project's PMF page. See [AI communication logging](deploy/AI-LOGS.md) for filtering, payload limits and server updates.
 
 BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.

@@ -125,6 +125,13 @@
       "breakpoints": true,
       "tag": "0017_saas_accounts",
       "idx": 17
+    },
+    {
+      "when": 1797076800003,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0018_platform_admin",
+      "idx": 18
     }
   ],
   "dialect": "sqlite",

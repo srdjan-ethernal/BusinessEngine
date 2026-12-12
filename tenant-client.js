@@ -15,8 +15,8 @@
     if(response.status===409){const body=await response.clone().json().catch(()=>null);if(body?.code==='workspace_changed'){leave();throw new Error(body.error);}}
     return response;
   };
-  async function request(path,body){
-    const response=await fetch(path,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  async function request(path,body,method=body===undefined?'GET':'POST'){
+    const response=await fetch(path,{method,credentials:'same-origin',headers:{'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
     const data=await response.json();if(!response.ok)throw new Error(data.error||'The action could not be completed.');return data;
   }
   function changed(path){try{localStorage.setItem('businessengine-account-change',Date.now()+':'+Math.random());}catch{}leave(path);}
@@ -31,7 +31,9 @@
     for(const company of context.companies){const option=document.createElement('option');option.value=company.id;option.textContent=company.name;option.selected=company.id===context.company.id;select.append(option);}
     select.onchange=async()=>{select.disabled=true;try{await switchCompany(select.value);}catch(error){select.disabled=false;select.value=context.company.id;alert(error.message);}};
     const link=document.createElement('a');link.href='/company';link.textContent='Company & team';workspace.append(select,link);
+    if(context.user.isPlatformAdmin){const admin=document.createElement('a');admin.href='/admin';admin.textContent='Administration';workspace.append(admin);}
   }
+  document.querySelectorAll('[data-platform-admin-link]').forEach(link=>{link.hidden=!context.user.isPlatformAdmin;});
   const profile=document.querySelector('.profile');
   if(profile){profile.replaceChildren();const info=document.createElement('div');info.textContent=context.user.name;const email=document.createElement('small');email.textContent=context.user.email;info.append(email);const button=document.createElement('button');button.type='button';button.textContent='Sign out';button.onclick=()=>logout().catch(error=>alert(error.message));profile.append(info,button);}
   const avatar=document.querySelector('.top-avatar');if(avatar)avatar.textContent=context.user.name.slice(0,2).toUpperCase();

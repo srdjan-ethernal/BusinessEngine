@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Administration · BusinessEngine</title>
+  <link rel="stylesheet" href="/saas.css"><link rel="stylesheet" href="/admin.css">
+  <script src="/runtime-config.js" defer></script><script src="/tenant-client.js" defer></script><script src="/admin.js" defer></script>
+</head>
+<body class="saas-company">
+  <main class="company-main admin-main">
+    <header><a class="saas-brand" href="/">BusinessEngine</a><nav><a href="/company">Company & team</a><a href="/">My businesses</a><button type="button" id="admin-sign-out">Sign out</button></nav></header>
+    <p class="saas-eyebrow">PLATFORM ADMINISTRATION</p><h1>Companies & users</h1>
+    <p>Manage every company, account and company membership from one place.</p>
+    <p id="admin-status" role="status" aria-live="polite"></p>
+    <p id="admin-company-warning" class="admin-notice" hidden>Your current company is inactive. Administration remains available; reactivate the company to use its workspace.</p>
+    <div class="admin-summary" id="admin-summary"></div>
+    <section class="saas-panel">
+      <div class="admin-toolbar"><div class="admin-tabs" role="tablist" aria-label="Administration lists"><button id="companies-tab" role="tab" aria-selected="true" aria-controls="companies-panel">Companies</button><button id="users-tab" role="tab" aria-selected="false" aria-controls="users-panel">Users</button></div><button id="admin-add" type="button">Add company</button></div>
+      <div class="admin-filters"><label>Search<input id="admin-search" type="search" placeholder="Name, email or company"></label><label>Status<select id="admin-filter"><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label><button type="button" id="admin-refresh" class="secondary">Refresh</button></div>
+      <div id="companies-panel" role="tabpanel" aria-labelledby="companies-tab" class="saas-table-wrap"><table><thead><tr><th>Company</th><th>Status</th><th>Users</th><th>Projects</th><th>Actions</th></tr></thead><tbody id="admin-companies"></tbody></table></div>
+      <div id="users-panel" role="tabpanel" aria-labelledby="users-tab" class="saas-table-wrap" hidden><table><thead><tr><th>User</th><th>Companies & roles</th><th>Platform role</th><th>Status</th><th>Actions</th></tr></thead><tbody id="admin-users"></tbody></table></div>
+      <p id="admin-empty" hidden>No results match these filters.</p>
+    </section>
+  </main>
+  <dialog id="admin-editor" class="saas-panel admin-editor">
+    <div class="admin-dialog-heading"><h2 id="admin-editor-title">Add company</h2><button type="button" id="admin-close" class="secondary" aria-label="Close editor">×</button></div>
+    <form id="company-editor" hidden>
+      <label>Company name<input name="name" maxlength="120" required></label>
+      <label id="company-owner-label">Initial owner<select name="ownerId" id="company-owner"></select></label>
+      <label class="admin-check"><input type="checkbox" name="active" checked>Active company</label>
+      <p class="admin-notice" id="company-deactivate-note" hidden>Deactivation signs out company members and archives all its projects, stopping research and future automation. Saved data is retained. After reactivation, restore individual projects and resume work manually.</p>
+      <p class="admin-notice" id="company-reactivate-note" hidden>Reactivation restores company access. Projects remain archived until you restore them individually; automation does not restart automatically.</p>
+      <button type="submit">Save company</button>
+    </form>
+    <form id="user-editor" hidden>
+      <div class="admin-field-pair"><label>Full name<input name="name" maxlength="100" required></label><label>Email address<input name="email" type="email" maxlength="254" required></label></div>
+      <label id="admin-password-label"><span id="admin-password-title">Initial password</span><input name="password" type="password" autocomplete="new-password" minlength="5" maxlength="256"></label>
+      <small id="admin-password-help">Use an initial password for a new account.</small>
+      <div class="admin-field-pair"><label class="admin-check"><input name="active" type="checkbox" checked>Active user</label><label class="admin-check"><input name="isPlatformAdmin" type="checkbox">Platform administrator</label></div>
+      <p class="admin-notice" id="user-deactivate-note" hidden>Deactivation signs this user out of every company. Their projects and memberships are retained.</p>
+      <fieldset class="admin-memberships"><legend>Company memberships</legend><p>Select each company and the user's role. Active accounts need at least one company.</p><div id="admin-memberships"></div></fieldset>
+      <small>Email, password and platform-role changes sign the user out. You cannot deactivate your own account or remove your own platform administrator access.</small>
+      <button type="submit">Save user</button>
+    </form>
+    <p id="admin-editor-error" class="saas-error" role="alert" hidden></p>
+  </dialog>
+</body>
+</html>

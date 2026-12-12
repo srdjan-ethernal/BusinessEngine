@@ -3,7 +3,8 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS companies (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -23,6 +24,14 @@ CREATE TABLE IF NOT EXISTS company_memberships (
   created_at INTEGER NOT NULL,
   PRIMARY KEY(company_id,user_id)
 );
+
+CREATE TRIGGER IF NOT EXISTS users_keep_last_platform_admin
+BEFORE UPDATE OF active,is_platform_admin ON users
+WHEN OLD.active=1 AND OLD.is_platform_admin=1 AND (NEW.active=0 OR NEW.is_platform_admin=0)
+AND NOT EXISTS(SELECT 1 FROM users WHERE id!=OLD.id AND active=1 AND is_platform_admin=1)
+BEGIN
+  SELECT RAISE(ABORT,'last_platform_admin');
+END;
 CREATE INDEX IF NOT EXISTS company_memberships_user ON company_memberships(user_id,company_id);
 
 CREATE TABLE IF NOT EXISTS user_sessions (
@@ -452,3 +461,18 @@ CREATE TABLE IF NOT EXISTS marketing_media_jobs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS marketing_media_active_post ON marketing_media_jobs(post_id) WHERE status IN ('queued','running');
 CREATE INDEX IF NOT EXISTS marketing_media_due ON marketing_media_jobs(status,created_at);
+
+CREATE TRIGGER IF NOT EXISTS inactive_company_no_new_projects
+BEFORE INSERT ON businesses
+WHEN EXISTS(SELECT 1 FROM companies WHERE id=NEW.owner_id AND active=0)
+BEGIN
+  SELECT RAISE(ABORT,'company_inactive');
+END;
+
+CREATE TRIGGER IF NOT EXISTS inactive_company_projects_stay_archived
+BEFORE UPDATE OF record_json ON businesses
+WHEN COALESCE(json_extract(NEW.record_json,'$.archivedAt'),0)=0
+AND EXISTS(SELECT 1 FROM companies WHERE id=NEW.owner_id AND active=0)
+BEGIN
+  SELECT RAISE(ABORT,'company_inactive');
+END;

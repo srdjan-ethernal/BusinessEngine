@@ -40,7 +40,10 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     try{
       const needsInitialPassword=!await db.prepare('SELECT id FROM users LIMIT 1').first();
       const initialPassword=needsInitialPassword&&runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD_FILE?(await readFile(runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD_FILE,'utf8')).replace(/\r?\n$/,''):runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD;
-      saas=await createSaasAuth({db,legacyOwner,initialPassword});
+      saas=await createSaasAuth({db,legacyOwner,initialPassword,onCompanySuspended:async companyId=>{
+        const projects=(await db.prepare('SELECT id FROM businesses WHERE owner_id=?').bind(companyId).all()).results;
+        for(const project of projects){pitches.cancelDeleted(companyId,project.id);salesAutomation.cancelDeleted(companyId,project.id);salesEmail.cancelDeleted(companyId,project.id);await engine.cancel?.(companyId,project.id,{staleOnly:true,unfinishedOnly:true});}
+      }});
     }catch(error){db.close();throw error;}
   }
   const websiteResearch=injectedWebsiteResearch??(stageEngine?null:createWebsiteResearch({db}));
@@ -96,7 +99,12 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
       const reply=async response=>{outgoing.writeHead(response.status,{...Object.fromEntries(response.headers),...securityHeaders});outgoing.end(incoming.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));};
       if(saas&&!publicSite&&!publicEmail){
         identity=await saas.current(new Request(url,{headers:incoming.headers}));
-        const accountRoute=/^\/api\/(?:auth(?:\/|$)|company(?:\/|$)|companies$)/.test(url.pathname);
+        const accountRoute=/^\/api\/(?:admin(?:\/|$)|auth(?:\/|$)|company(?:\/|$)|companies$)/.test(url.pathname);
+        const adminPage=['/admin','/admin.html','/admin.js','/admin.css'].includes(url.pathname);
+        if(identity&&adminPage&&!identity.is_platform_admin){await reply(new Response('Platform administrator access is required.',{status:403}));return;}
+        if(identity&&!identity.company_active&&!url.pathname.startsWith('/api/admin/')&&!url.pathname.startsWith('/api/auth/')&&!['/admin','/admin.html','/admin.js','/admin.css','/runtime-config.js','/tenant-client.js','/saas.css'].includes(url.pathname)){
+          await reply(url.pathname.startsWith('/api/')?Response.json({error:'This company is inactive. Reactivate it from administration before using its workspace.'},{status:403}):new Response(null,{status:302,headers:{Location:'/admin'}}));return;
+        }
         const scope=identity?identity.company_id+'/'+identity.user_id:null;
         const authRoute=url.pathname.startsWith('/api/auth/');
         if(identity&&url.pathname.startsWith('/api/')&&!authRoute){
@@ -149,7 +157,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         // caller-supplied platform/forwarded identity headers.
         response = await api.fetch(request, ownerId);
       } else {
-        const file = url.pathname === '/' ? 'index.html' : url.pathname==='/login'?'login.html':url.pathname==='/company'?'company.html':decodeURIComponent(url.pathname.slice(1));
+        const file = url.pathname === '/' ? 'index.html' : url.pathname==='/login'?'login.html':url.pathname==='/company'?'company.html':url.pathname==='/admin'?'admin.html':decodeURIComponent(url.pathname.slice(1));
         if (!['GET','HEAD'].includes(incoming.method)) response = new Response('Method not allowed', {status:405});
         else if (!assets.includes(file)) response = new Response('Not found', {status:404});
         else response = new Response(await readFile(resolve(root, file)), {headers:{'Content-Type':contentType(file)}});
