@@ -26,7 +26,7 @@ async function fixture(t,options={}){
 }
 
 test('SaaS seeds Ethernal once, uses a real login page, hashes passwords and sessions, and ignores forged identities',async t=>{
-  const f=await fixture(t);assert.equal((await f.call('/')).status,302);assert.equal((await f.call('/login')).status,200);
+  const f=await fixture(t);assert.equal((await f.call('/')).status,200);assert.equal((await f.call('/app')).status,302);assert.equal((await f.call('/login')).status,200);
   assert.equal((await f.call('/api/workspace',{headers:{'oai-authenticated-user-id':'hetzner-owner','X-Forwarded-User':'hetzner-owner',Authorization:'Basic '+Buffer.from(email+':'+initialPassword).toString('base64')}})).status,401);
   assert.equal((await f.call('/api/auth/login',{method:'POST',body:{email,password:'wrong'}})).status,401);
   const login=await f.call('/api/auth/login',{method:'POST',body:{email:email.toUpperCase(),password:initialPassword}});assert.equal(login.status,200);assert.match(login.headers.get('set-cookie'),/HttpOnly; SameSite=Lax/);assert.ok(!login.headers.get('set-cookie').includes(initialPassword));

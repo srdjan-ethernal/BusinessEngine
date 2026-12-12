@@ -25,7 +25,9 @@ The old Basic authorizer remains available only by explicitly setting `BUSINESS_
 
 ## Public product pages
 
-`/marketing.html` is the SaaS product landing page with Log in buttons pointing to `https://5.222.85.53/login`. The marketing page, investment page and their shared `project-pages.css` stylesheet are public static brochure assets. The workspace, runtime configuration, company/admin screens and account/project APIs still require authentication. The same landing page is published through GitHub Pages; its optional browser-demo link explicitly points to the separate static demo.
+On the SaaS server, `/` is the public product landing page. `/marketing.html` remains an alias, and Log in buttons point to `https://5.222.85.53/login`. Successful sign-in opens `/app` (or `/admin` when the platform administrator's selected company is inactive). The workspace stays protected at `/app`; `/index.html` remains a protected compatibility URL. `/app/` redirects to `/app` so relative asset URLs resolve correctly. Company and admin links back to My businesses also use `/app`.
+
+The root landing page, marketing page, investment page and their shared `project-pages.css` stylesheet are public static brochure assets. The workspace, runtime configuration, company/admin screens and account/project APIs still require authentication. The same landing content is published through GitHub Pages; the GitHub Pages root remains the separate browser demo. The explicit legacy Basic-auth mode retains its earlier protected root workspace for rollback compatibility.
 
 ## Platform administration
 

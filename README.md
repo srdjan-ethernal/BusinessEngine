@@ -36,6 +36,8 @@ Existing completed plans keep their original content. They do not gain a detaile
 
 The public [SaaS landing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) presents research, PDFs, selected AI reviewers, GTM, websites/domains, approved Postiz media and campaigns, Sales/Resend, pitches and company administration. Its Log in buttons open the server's sign-in page. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes product hypotheses, proposed milestones and an illustrative development budget. Its figures are planning examples, not commercial traction or an active fundraising offer.
 
+On the SaaS server, the initial address (`https://5.222.85.53/`) serves the public landing page. `/login` signs users in and opens their protected workspace at `/app`. Company and platform administration remain authenticated. The GitHub Pages root continues to serve the separate browser demo.
+
 ## Run the local server
 
 From this directory, with Node.js 24 or newer:

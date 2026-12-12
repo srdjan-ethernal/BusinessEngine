@@ -80,7 +80,7 @@ export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPass
         const membership=await first('SELECT m.company_id,c.active FROM company_memberships m JOIN companies c ON c.id=m.company_id WHERE m.user_id=? AND (c.active=1 OR ?=1) ORDER BY c.active DESC,m.created_at,m.company_id LIMIT 1',user.id,user.is_platform_admin);
         if(!membership)failure(403,'This user does not belong to a company.');
         const old=await current(request),setCookie=await newSession(user.id,membership.company_id,request,old?.token_hash);
-        return json({ok:true,redirectTo:membership.active?'/':'/admin'},200,{'Set-Cookie':setCookie});
+        return json({ok:true,redirectTo:membership.active?'/app':'/admin'},200,{'Set-Cookie':setCookie});
       }
       if(path==='/api/auth/me'&&method==='GET'){requireIdentity(identity);return json(await profile(identity));}
       if(path==='/api/auth/logout'&&method==='POST'){

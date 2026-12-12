@@ -94,7 +94,8 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         outgoing.end(incoming.method === 'HEAD' ? undefined : 'ok\n'); return;
       }
       const publicSite=url.pathname.startsWith('/sites/'),publicEmail=url.pathname.startsWith('/sales-email/');
-      const publicProduct=['/marketing.html','/investment.html','/project-pages.css'].includes(url.pathname);
+      const productHome=Boolean(saas)&&url.pathname==='/';
+      const publicProduct=productHome||['/marketing.html','/investment.html','/project-pages.css'].includes(url.pathname);
       let ownerId = 'local-owner';
       let identity=null;
       const reply=async response=>{outgoing.writeHead(response.status,{...Object.fromEntries(response.headers),...securityHeaders});outgoing.end(incoming.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));};
@@ -158,8 +159,9 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         // caller-supplied platform/forwarded identity headers.
         response = await api.fetch(request, ownerId);
       } else {
-        const file = url.pathname === '/' ? 'index.html' : url.pathname==='/login'?'login.html':url.pathname==='/company'?'company.html':url.pathname==='/admin'?'admin.html':decodeURIComponent(url.pathname.slice(1));
+        const file = productHome?'marketing.html':url.pathname==='/'||url.pathname==='/app'?'index.html':url.pathname==='/login'?'login.html':url.pathname==='/company'?'company.html':url.pathname==='/admin'?'admin.html':decodeURIComponent(url.pathname.slice(1));
         if (!['GET','HEAD'].includes(incoming.method)) response = new Response('Method not allowed', {status:405});
+        else if(url.pathname==='/app/')response=new Response(null,{status:308,headers:{Location:'/app'}});
         else if (!assets.includes(file)) response = new Response('Not found', {status:404});
         else response = new Response(await readFile(resolve(root, file)), {headers:{'Content-Type':contentType(file)}});
       }

@@ -48,7 +48,7 @@ test('company deactivation archives saved projects and pauses jobs, blocks compa
   assert.equal((await f.write('/api/admin/companies/'+companyId,{name:'Ethernal renamed',active:false},'PUT')).status,200);
   const saved=await f.running.db.prepare('SELECT record_json FROM businesses WHERE owner_id=?').bind(companyId).first();assert.ok(JSON.parse(saved.record_json).archivedAt);assert.equal((await f.running.db.prepare('SELECT status FROM jobs WHERE owner_id=? AND stage=1').bind(companyId).first()).status,'paused');
   assert.equal((await f.call('/api/workspace',member)).status,401);assert.equal((await f.call('/api/workspace',f.owner)).status,403);
-  assert.equal((await f.call('/',f.owner)).headers.get('location'),'/admin');assert.equal((await f.call('/admin',f.owner)).status,200);assert.equal((await f.call('/admin.css',f.owner)).status,200);
+  assert.equal((await f.call('/app',f.owner)).headers.get('location'),'/admin');assert.equal((await f.call('/',f.owner)).status,200);assert.equal((await f.call('/admin',f.owner)).status,200);assert.equal((await f.call('/admin.css',f.owner)).status,200);
   const admin=await f.login();assert.equal(admin.redirectTo,'/admin');assert.equal((await f.call('/api/admin/overview',admin)).status,200);
   assert.equal((await f.call('/api/auth/login',{method:'POST',body:{email:'member@example.test',password:'synthetic-member-password'}})).status,403);
   const row=await f.running.db.prepare('SELECT * FROM businesses WHERE owner_id=?').bind(companyId).first();await assert.rejects(f.running.db.prepare('UPDATE businesses SET record_json=? WHERE owner_id=? AND id=?').bind(JSON.stringify({...JSON.parse(row.record_json),archivedAt:null}),companyId,record.id).run(),/company_inactive/);

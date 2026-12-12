@@ -3,7 +3,7 @@
   const context=window.BUSINESS_ENGINE_TENANT;if(!context)return;
   const scope=context.company.id+'/'+context.user.id,originalFetch=window.fetch.bind(window);
   let leaving=false;
-  function leave(path='/'){if(leaving)return;leaving=true;document.body.style.visibility='hidden';location.replace(path);}
+  function leave(path='/app'){if(leaving)return;leaving=true;document.body.style.visibility='hidden';location.replace(path);}
   window.fetch=async(input,options={})=>{
     const url=new URL(input instanceof Request?input.url:String(input),location.href);
     if(url.origin!==location.origin||!url.pathname.startsWith('/api/'))return originalFetch(input,options);
@@ -11,7 +11,7 @@
     const headers=new Headers(options.headers||(input instanceof Request?input.headers:undefined));headers.set('X-BusinessEngine-Scope',scope);
     const response=await originalFetch(input,{...options,headers});
     const returned=response.headers.get('X-BusinessEngine-Scope');
-    if(response.status===401||returned&&returned!==scope){leave(response.status===401?'/login':'/');throw new Error('Your account changed. Reload this page.');}
+    if(response.status===401||returned&&returned!==scope){leave(response.status===401?'/login':'/app');throw new Error('Your account changed. Reload this page.');}
     if(response.status===409){const body=await response.clone().json().catch(()=>null);if(body?.code==='workspace_changed'){leave();throw new Error(body.error);}}
     return response;
   };
@@ -20,10 +20,10 @@
     const data=await response.json();if(!response.ok)throw new Error(data.error||'The action could not be completed.');return data;
   }
   function changed(path){try{localStorage.setItem('businessengine-account-change',Date.now()+':'+Math.random());}catch{}leave(path);}
-  async function switchCompany(companyId){await request('/api/auth/company',{companyId});changed('/');}
+  async function switchCompany(companyId){await request('/api/auth/company',{companyId});changed('/app');}
   async function logout(){await request('/api/auth/logout',{});changed('/login');}
-  window.addEventListener('storage',event=>{if(event.key==='businessengine-account-change')leave('/');});
-  window.addEventListener('pageshow',event=>{if(event.persisted)leave('/');});
+  window.addEventListener('storage',event=>{if(event.key==='businessengine-account-change')leave('/app');});
+  window.addEventListener('pageshow',event=>{if(event.persisted)leave('/app');});
   window.BusinessTenant={context,request,switchCompany,logout,signInAgain:()=>changed('/login')};
   const workspace=document.querySelector('.workspace-select');
   if(workspace){
