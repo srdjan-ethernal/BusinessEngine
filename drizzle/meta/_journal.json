@@ -132,6 +132,13 @@
       "breakpoints": true,
       "tag": "0018_platform_admin",
       "idx": 18
+    },
+    {
+      "when": 1797076800004,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0019_initial_owner_email",
+      "idx": 19
     }
   ],
   "dialect": "sqlite",

@@ -1,6 +1,6 @@
 # BusinessEngine
 
-The Node/Hetzner edition supports company workspaces with email/password sign-in, company memberships and roles. The initial internal-test company is **Ethernal**, with the requested account **srdjan@ethernat.tech** (initial password supplied privately during deployment). Existing server projects stay in Ethernal. Use **Company & team** to manage users and create or switch companies. See [SaaS accounts and upgrade instructions](deploy/SAAS.md).
+The Node/Hetzner edition supports company workspaces with email/password sign-in, company memberships and roles. The initial internal-test company is **Ethernal**, with the requested account **srdjan@ethernal.tech** (initial password supplied privately during deployment). Existing server projects stay in Ethernal. Use **Company & team** to manage users and create or switch companies. See [SaaS accounts and upgrade instructions](deploy/SAAS.md).
 
 **Administration** (`/admin`) gives platform administrators a searchable list of all companies and users, with creation, editing, deactivation and reactivation. User forms manage company memberships, roles and optional password resets. Company deactivation retains data and archives projects so work stays paused until explicitly restored.
 

@@ -33,8 +33,8 @@ export async function createSaasAuth({db,legacyOwner='hetzner-owner',initialPass
     if(!initialPassword)throw new Error('Configure BUSINESS_ENGINE_INITIAL_PASSWORD or its private file for the first SaaS startup.');
     const id=randomUUID(),passwordHash=await hashUserPassword(initialPassword);
     await db.batch([
-      statement('INSERT OR IGNORE INTO users(id,email,name,password_hash,is_platform_admin,active,created_at) VALUES (?,?,?,?,1,1,?)',id,'srdjan@ethernat.tech','Srdjan',passwordHash,timestamp),
-      statement("INSERT OR IGNORE INTO company_memberships(company_id,user_id,role,created_at) SELECT ?,id,'owner',? FROM users WHERE email=?",legacyOwner,timestamp,'srdjan@ethernat.tech')
+      statement('INSERT OR IGNORE INTO users(id,email,name,password_hash,is_platform_admin,active,created_at) VALUES (?,?,?,?,1,1,?)',id,'srdjan@ethernal.tech','Srdjan',passwordHash,timestamp),
+      statement("INSERT OR IGNORE INTO company_memberships(company_id,user_id,role,created_at) SELECT ?,id,'owner',? FROM users WHERE email=?",legacyOwner,timestamp,'srdjan@ethernal.tech')
     ]);
   }
   const dummyHash=await hashUserPassword(randomBytes(24).toString('hex'));

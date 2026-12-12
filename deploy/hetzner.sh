@@ -278,7 +278,7 @@ main() {
   local initial_password_file="$config_dir/initial-password" bootstrap_password=''
   if [[ ! -e "$initial_password_file" ]]; then
     [[ -r /dev/tty ]] || die 'Create /etc/businessengine/initial-password privately before a non-interactive first SaaS update.'
-    read -r -s -p 'Initial password for srdjan@ethernat.tech: ' bootstrap_password </dev/tty
+    read -r -s -p 'Initial password for srdjan@ethernal.tech: ' bootstrap_password </dev/tty
     printf '\n' >/dev/tty
     [[ ${#bootstrap_password} -ge 5 && ${#bootstrap_password} -le 256 ]] || die 'Initial password must contain 5–256 characters.'
     (umask 077; printf '%s' "$bootstrap_password" > "$initial_password_file")
@@ -317,7 +317,7 @@ main() {
   stopped=0
   trap - ERR
   printf '\nBusinessEngine updated to %s\n' "$(git -C "$app_dir" rev-parse --short HEAD)"
-  printf 'Company sign-in: srdjan@ethernat.tech (use the private initial password; existing password changes are preserved).\nBackup: %s\n' "$backup_dir"
+  printf 'Company sign-in: srdjan@ethernal.tech (use the private initial password; existing password changes are preserved).\nBackup: %s\n' "$backup_dir"
   if [[ "$mode" == ip ]]; then
     printf 'Open https://%s (trusted IP certificate verified; Caddy 2.10.1+; public TCP 80/443 required).\n' "$ip"
   elif [[ "$mode" == https ]]; then

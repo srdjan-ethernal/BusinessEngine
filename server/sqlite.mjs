@@ -21,6 +21,7 @@ export function openSqliteDatabase(filename = ':memory:') {
       const logsInstalled=connection.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='ai_communication_logs'").get();
       if(logsInstalled&&connection.prepare('PRAGMA foreign_key_list(ai_communication_logs)').all().some(key=>key.table==='pmf_runs'))connection.exec(readFileSync(new URL('./migrate-pitch-logs.sql',import.meta.url),'utf8'));
       connection.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+      connection.exec(readFileSync(new URL('./migrate-initial-email.sql',import.meta.url),'utf8'));
       const {sql} = connection.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='plan_dossiers'").get();
       if (!sql.includes("'munito'")) connection.exec(readFileSync(new URL('./migrate-munito.sql', import.meta.url), 'utf8'));
       const dossierSql=connection.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='plan_dossiers'").get().sql;

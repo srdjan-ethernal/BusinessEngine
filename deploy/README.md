@@ -21,7 +21,7 @@ ssh -L 4173:127.0.0.1:4173 YOUR_USER@YOUR_SERVER_IP
 
 Open `http://localhost:4173`. Keep the local tunnel port at 4173 to match the application's Host checks.
 
-On the first SaaS startup, the server creates **Ethernal** and the test account **srdjan@ethernat.tech** using the initial password entered privately during deployment. Updates preserve users and password changes. Sign in through the application; the previous `owner` Basic-auth credentials are no longer used in the default mode. Do not publish port 4173 to the Internet.
+On the first SaaS startup, the server creates **Ethernal** and the test account **srdjan@ethernal.tech** using the initial password entered privately during deployment. Updates preserve users and password changes. Sign in through the application; the previous `owner` Basic-auth credentials are no longer used in the default mode. Do not publish port 4173 to the Internet.
 
 ## HTTPS directly on 5.222.85.53
 

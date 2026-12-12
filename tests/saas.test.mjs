@@ -8,7 +8,7 @@ import {createSaasAuth} from '../server/saas-auth.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
 import * as simulation from '../server/engine.mjs';
 
-const email='srdjan@ethernat.tech',initialPassword='synthetic-bootstrap-test-password';
+const email='srdjan@ethernal.tech',initialPassword='synthetic-bootstrap-test-password';
 const record=id=>({id,created:true,activeStep:1,params:{name:'Private robot project',industry:'Robotics',region:'Europe',capital:150000,roi:18,advantages:'Engineering',notes:'',website:'',linkedin:''}});
 async function fixture(t,options={}){
   const server=await startHetznerServer({env:{BUSINESS_ENGINE_INITIAL_PASSWORD:initialPassword},port:0,database:':memory:',stageEngine:simulation,...options});t.after(()=>server.close());

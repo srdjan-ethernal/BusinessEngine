@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {startHetznerServer} from '../server/hetzner.mjs';
 import * as simulation from '../server/engine.mjs';
-const bootstrap='synthetic-admin-bootstrap-password',email='srdjan@ethernat.tech';
+const bootstrap='synthetic-admin-bootstrap-password',email='srdjan@ethernal.tech';
 const record={id:'retained-project',created:true,activeStep:1,params:{name:'Company robotics project',industry:'Robotics',region:'Europe',capital:150000,roi:18,advantages:'Engineering',website:'',linkedin:'',notes:''}};
 
 async function fixture(t){
