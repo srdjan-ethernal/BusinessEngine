@@ -13,12 +13,14 @@ services:
       NODE_ENV: production
       PORT: "4173"
       BUSINESS_ENGINE_DB: /data/business-engine.sqlite
+      BUSINESS_ENGINE_INITIAL_PASSWORD_FILE: /run/secrets/businessengine-initial-password
       BUSINESS_ENGINE_USERNAME: "${BUSINESS_ENGINE_USERNAME:?Run deploy/hetzner.sh first}"
       BUSINESS_ENGINE_PASSWORD_HASH: "${BUSINESS_ENGINE_PASSWORD_HASH:?Run deploy/hetzner.sh first}"
       BUSINESS_ENGINE_PROXY_TOKEN: "${BUSINESS_ENGINE_PROXY_TOKEN:-}"
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
     volumes:
       - /var/lib/businessengine/data:/data
+      - /etc/businessengine/initial-password:/run/secrets/businessengine-initial-password:ro
     expose: ["4173"]
     stop_grace_period: 30s
     healthcheck:

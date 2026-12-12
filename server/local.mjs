@@ -1,4 +1,5 @@
 import {createWebsiteResearch} from './website-context.mjs';
+import {createSaasAuth} from './saas-auth.mjs';
 import {createServer} from 'node:http';
 import {createClientAddressResolver} from './client-address.mjs';
 import {readFile, mkdir} from 'node:fs/promises';
@@ -23,7 +24,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
 const securityHeaders = {'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'same-origin', 'Cache-Control':'no-store'};
 
-export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null,registrarClient = null,emailClient=null,websiteResearch:injectedWebsiteResearch} = {}) {
+export async function startServer({port = Number(process.env.PORT || 4173), database = process.env.BUSINESS_ENGINE_DB || resolve(root, 'data/business-engine.sqlite'), backgroundInterval = 1000, durations = simulation.phaseDurations, host = '127.0.0.1', publicOrigin = null, authorize = null, multiTenant=false,legacyOwner='local-owner',healthcheck = false, runtimeEnv = process.env, stageEngine = null,marketingClient = null,registrarClient = null,emailClient=null,websiteResearch:injectedWebsiteResearch} = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
   let canonical = null;
   if (publicOrigin) {
@@ -34,6 +35,14 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   if (database !== ':memory:') await mkdir(dirname(resolve(database)), {recursive:true});
   const addressOf=createClientAddressResolver(runtimeEnv);
   const db = openSqliteDatabase(database);
+  let saas=null;
+  if(multiTenant){
+    try{
+      const needsInitialPassword=!await db.prepare('SELECT id FROM users LIMIT 1').first();
+      const initialPassword=needsInitialPassword&&runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD_FILE?(await readFile(runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD_FILE,'utf8')).replace(/\r?\n$/,''):runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD;
+      saas=await createSaasAuth({db,legacyOwner,initialPassword});
+    }catch(error){db.close();throw error;}
+  }
   const websiteResearch=injectedWebsiteResearch??(stageEngine?null:createWebsiteResearch({db}));
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation,websiteResearch});
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
@@ -83,7 +92,30 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
       }
       const publicSite=url.pathname.startsWith('/sites/'),publicEmail=url.pathname.startsWith('/sales-email/');
       let ownerId = 'local-owner';
-      if (authorize&&!publicSite&&!publicEmail) {
+      let identity=null;
+      const reply=async response=>{outgoing.writeHead(response.status,{...Object.fromEntries(response.headers),...securityHeaders});outgoing.end(incoming.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));};
+      if(saas&&!publicSite&&!publicEmail){
+        identity=await saas.current(new Request(url,{headers:incoming.headers}));
+        const accountRoute=/^\/api\/(?:auth(?:\/|$)|company(?:\/|$)|companies$)/.test(url.pathname);
+        const scope=identity?identity.company_id+'/'+identity.user_id:null;
+        const authRoute=url.pathname.startsWith('/api/auth/');
+        if(identity&&url.pathname.startsWith('/api/')&&!authRoute){
+          const expected=incoming.headers['x-businessengine-scope'];
+          if((expected&&expected!==scope)||(!['GET','HEAD'].includes(incoming.method)&&expected!==scope)){
+            await reply(Response.json({error:'Your active company or account changed. Reload this page before continuing.',code:'workspace_changed'},{status:409}));return;
+          }
+        }
+        if(accountRoute){
+          const chunks=[];let size=0;for await(const chunk of incoming){size+=chunk.length;if(size>16000){await reply(Response.json({error:'Account request is too large.'},{status:413}));return;}chunks.push(chunk);}
+          await reply(await saas.handle(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}),identity,{address:addressOf(incoming)}));return;
+        }
+        const loginAsset=['/login','/login.html','/login.js','/saas.css'].includes(url.pathname);
+        if(!identity&&!loginAsset){
+          await reply(url.pathname.startsWith('/api/')?Response.json({error:'Sign in to open your company workspace.'},{status:401}):new Response(null,{status:302,headers:{Location:'/login'}}));return;
+        }
+        if(identity)ownerId=identity.company_id;
+      }
+      if (!saas&&authorize&&!publicSite&&!publicEmail) {
         const authorization = await authorize(new Request(url, {method:incoming.method, headers:incoming.headers}));
         if (authorization instanceof Response) {
           outgoing.writeHead(authorization.status, {...Object.fromEntries(authorization.headers), ...securityHeaders});
@@ -100,7 +132,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         const chunks=[];let size=0;for await(const chunk of incoming){size+=chunk.length;if(size>12000){outgoing.writeHead(413,securityHeaders);outgoing.end('Request too large');return;}chunks.push(chunk);}
         response=await marketing.publicFetch(new Request(url,{method:incoming.method,headers:incoming.headers,...(!['GET','HEAD'].includes(incoming.method)?{body:Buffer.concat(chunks)}:{})}),{address:addressOf(incoming)});
       } else if (url.pathname === '/runtime-config.js') {
-        response = new Response(runtime, {headers:{'Content-Type':'text/javascript; charset=utf-8'}});
+        response = new Response(runtime+(identity?'window.BUSINESS_ENGINE_TENANT = '+JSON.stringify(await saas.profile(identity))+';\n':''), {headers:{'Content-Type':'text/javascript; charset=utf-8'}});
       } else if (url.pathname.startsWith('/api/')) {
         const chunks = []; let bytes = 0;
         for await (const chunk of incoming) {
@@ -117,12 +149,12 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         // caller-supplied platform/forwarded identity headers.
         response = await api.fetch(request, ownerId);
       } else {
-        const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+        const file = url.pathname === '/' ? 'index.html' : url.pathname==='/login'?'login.html':url.pathname==='/company'?'company.html':decodeURIComponent(url.pathname.slice(1));
         if (!['GET','HEAD'].includes(incoming.method)) response = new Response('Method not allowed', {status:405});
         else if (!assets.includes(file)) response = new Response('Not found', {status:404});
         else response = new Response(await readFile(resolve(root, file)), {headers:{'Content-Type':contentType(file)}});
       }
-      outgoing.writeHead(response.status, {...Object.fromEntries(response.headers), ...securityHeaders});
+      outgoing.writeHead(response.status, {...Object.fromEntries(response.headers), ...securityHeaders,...(identity?{'X-BusinessEngine-Scope':identity.company_id+'/'+identity.user_id}:{})});
       if(incoming.method!=='HEAD'&&url.pathname.replace(/\/$/,'')==='/api/ai-logs/export'&&response.ok&&response.body){
         // Preserve the export's bounded database reads and network backpressure
         // instead of buffering every request/response payload in server memory.
@@ -151,7 +183,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const running = await startServer();
+    const running = await startServer({multiTenant:true});
   console.log(`BusinessEngine server: ${running.url}`);
   console.log('Persistent workspace. Provider readiness is shown in the application.');
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal, async () => {await running.close(); process.exit(0);});

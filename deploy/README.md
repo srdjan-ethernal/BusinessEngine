@@ -1,6 +1,6 @@
 # Deploy BusinessEngine on Hetzner
 
-The script installs or updates the application from `srdjan-ethernal/BusinessEngine`, branch `main`, on an Ubuntu or Debian server. It runs Node.js 24 and SQLite in Docker Compose. This is one password-protected owner workspace; Hetzner does not use the ChatGPT sign-in from the Sites edition.
+The script installs or updates the application from `srdjan-ethernal/BusinessEngine`, branch `main`, on an Ubuntu or Debian server. It runs Node.js 24 and SQLite in Docker Compose with company workspaces and email/password sign-in. See [companies and accounts](SAAS.md). Hetzner does not use the ChatGPT sign-in from the Sites edition.
 
 ## First installation
 
@@ -19,13 +19,9 @@ Without `--domain` or `--ip`, the application is available only through an SSH t
 ssh -L 4173:127.0.0.1:4173 YOUR_USER@YOUR_SERVER_IP
 ```
 
-Open `http://localhost:4173`. Keep the local tunnel port at 4173 to match the application's Host checks. Retrieve the generated login on the server:
+Open `http://localhost:4173`. Keep the local tunnel port at 4173 to match the application's Host checks.
 
-```sh
-sudo cat /etc/businessengine/credentials.txt
-```
-
-The username is `owner`. A random password is created once; updates preserve it. HTTP authentication is protected by the SSH tunnel in private mode and by TLS in either public mode. Do not publish port 4173 to the Internet.
+On the first SaaS startup, the server creates **Ethernal** and the test account **srdjan@ethernat.tech** using the initial password entered privately during deployment. Updates preserve users and password changes. Sign in through the application; the previous `owner` Basic-auth credentials are no longer used in the default mode. Do not publish port 4173 to the Internet.
 
 ## HTTPS directly on 5.222.85.53
 
@@ -35,9 +31,9 @@ No domain is needed when this is the public IPv4 address assigned to your server
 sudo bash /tmp/businessengine-hetzner.sh --install-docker --ip 5.222.85.53
 ```
 
-Open `https://5.222.85.53` and use the generated owner credentials. Caddy obtains a publicly trusted, short-lived IP certificate from Let's Encrypt and handles renewal. TCP 80 must remain reachable for HTTP validation and TCP 443 for the application. This mode requires Caddy **2.10.1 or newer**; the script pulls the image and checks its version before stopping the existing application.
+Open `https://5.222.85.53` and sign in with the company account. Caddy obtains a publicly trusted, short-lived IP certificate from Let's Encrypt and handles renewal. TCP 80 must remain reachable for HTTP validation and TCP 443 for the application. This mode requires Caddy **2.10.1 or newer**; the script pulls the image and checks its version before stopping the existing application.
 
-The script accepts canonical IPv4 addresses only: four decimal octets, each from 0 to 255, without leading zeros, a port or a path. Use the actual public server address. It parses the Caddy configuration before downtime, then checks `https://IP/` through the local TLS listener using normal certificate validation and expects a protected `401` response without credentials. It retries certificate readiness for a bounded period; it never disables TLS verification. If issuance or the check fails, recovery restores the previous deployment when one exists. A successful container start alone is not reported as working IP HTTPS.
+The script accepts canonical IPv4 addresses only: four decimal octets, each from 0 to 255, without leading zeros, a port or a path. Use the actual public server address. It parses the Caddy configuration before downtime, then checks `https://IP/api/config` through the local TLS listener using normal certificate validation and expects a protected `401` response without credentials. It retries certificate readiness for a bounded period; it never disables TLS verification. If issuance or the check fails, recovery restores the previous deployment when one exists. A successful container start alone is not reported as working IP HTTPS.
 
 IP mode keeps the Node port internal to Docker. There is no DNS setup or self-signed browser exception.
 
@@ -76,7 +72,7 @@ sudo bash /opt/businessengine/deploy/hetzner.sh --private
 | --- | --- |
 | `/opt/businessengine` | Git checkout; avoid local edits in this deployment checkout |
 | `/etc/businessengine/.env` | Username, password hash, origin, mode and domain/IP; root-readable only |
-| `/etc/businessengine/credentials.txt` | Initial generated username/password; root-readable only |
+| `/etc/businessengine/credentials.txt` | Legacy Basic-auth credentials retained for rollback; not the SaaS login |
 | `/etc/businessengine/ai.env` | AI provider, private API key and run limits; root-readable only |
 | `/var/lib/businessengine/data` | Persistent SQLite database, outside Git and the container image |
 | `/var/lib/businessengine/backups` | Timestamped stopped-app backups and deployment configuration |

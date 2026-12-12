@@ -118,6 +118,13 @@
       "breakpoints": true,
       "tag": "0016_marketing_media",
       "idx": 16
+    },
+    {
+      "when": 1797076800002,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0017_saas_accounts",
+      "idx": 17
     }
   ],
   "dialect": "sqlite",

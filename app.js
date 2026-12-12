@@ -57,7 +57,8 @@ const LEGACY_DEMO_BUSINESSES = [
 ];
 
 const LEGACY_COPY={"Robotika i automatizacija": "Robotics and automation", "E-commerce i dropshipping": "E-commerce and dropshipping", "Industrijska proizvodnja": "Industrial manufacturing", "Logistika i skladi\u0161tenje": "Logistics and warehousing", "Zdravstvena tehnologija": "Healthcare technology", "Druga industrija": "Other industry", "Srbija i DACH": "Serbia and DACH", "Novi biznis u pripremi.": "New business in preparation.", "Unesite parametre i pokrenite evaluaciju.": "Enter your parameters and start the evaluation.", "Sa\u010duvan projekat iz prethodne verzije.": "Saved project from the previous version.", "Biznis u pripremi.": "Business in preparation.", "Pratite prodaju, tro\u0161kove i prve kupce.": "Track sales, costs and your first customers.", "Demo poslovanje pokrenuto": "Demo business launched", "Validacija je zavr\u0161ena. Operativna zarada po\u010dinje od 0 \u20ac.": "Validation is complete. Operating revenue starts at \u20ac0.", "Validacija zavr\u0161ena. Spremno za demo poslovanje.": "Validation complete. Ready to launch the demo business.", "EU i Srbija": "EU and Serbia", "Maj": "May", "Avg": "Aug", "Okt": "Oct"};
-const STORAGE='forge-businesses-v2';
+const tenantContext=window.BUSINESS_ENGINE_TENANT;
+const STORAGE=tenantContext?'businessengine:'+tenantContext.company.id+':'+tenantContext.user.id:'forge-businesses-v2';
 const LEGACY_STORAGE='forge-business-engine-v1';
 const serverConfigured=Boolean(window.BUSINESS_ENGINE_API&&window.BusinessServer);
 let serverReady=!serverConfigured,serverBusy=false,serverSyncing=false,serverFailure='',serverEvaluationError=null;
@@ -93,12 +94,12 @@ function translateSavedRecord(record){
 }
 function parameterDefaults(params={}){return {...DEFAULT_PARAMS,...params,region:params.region===undefined?'Europe':params.region,innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity,planCount:params.planCount===undefined?100:params.planCount,startStep:params.startStep??2,businessPlanId:params.businessPlanId||'',gtmDocumentId:params.gtmDocumentId||'',agentIds:params.agentIds===undefined?[...DEFAULT_PARAMS.agentIds]:Array.isArray(params.agentIds)?[...params.agentIds]:params.agentIds};}
 function normalizeRecord(d){return translateSavedRecord({...d,params:parameterDefaults(d.params),meta:{...freshMeta(),...d.meta},activeStep:Math.max(0,Math.min(4,Number(d.activeStep)||0))});}
-let portfolio={version:2,businesses:JSON.parse(JSON.stringify(window.DEMO_BUSINESSES||[])),activeId:null,draft:null},storageOK=true;
+let portfolio={version:2,businesses:tenantContext?[]:JSON.parse(JSON.stringify(window.DEMO_BUSINESSES||[])),activeId:null,draft:null},storageOK=true;
 try {
   const saved=JSON.parse(localStorage.getItem(STORAGE));
   if(saved&&saved.version===2&&Array.isArray(saved.businesses)&&saved.businesses.every(validRecord)) portfolio={...portfolio,...saved,businesses:saved.businesses.map(normalizeRecord),draft:validRecord(saved.draft)?normalizeRecord(saved.draft):null};
   else {
-    const legacy=JSON.parse(localStorage.getItem(LEGACY_STORAGE));
+    const legacy=tenantContext?null:JSON.parse(localStorage.getItem(LEGACY_STORAGE));
     if(legacy&&legacy.created&&legacy.params?.name&&legacy.params.name!=='Robotics Venture Lab'&&Array.isArray(legacy.phases)&&legacy.phases.length===4) {
       portfolio.businesses.push(normalizeRecord({...legacy,id:'previous-project',meta:{...freshMeta(),description:'Saved project from the previous version.',status:legacy.phases.every(p=>p.status==='complete')?'validation':'planning'}}));
     }
@@ -501,7 +502,7 @@ async function bootServer(){
  if(serverSyncing)return;
  serverSyncing=true;serverFailure='';renderServerOpening();
  try{
-   const data=await window.BusinessServer.bootstrap(portfolio.businesses);
+   const data=await window.BusinessServer.bootstrap(tenantContext?[]:portfolio.businesses);
    if(Array.isArray(data.config?.durations))data.config.durations.forEach((duration,i)=>{if(PHASES[i]&&Number.isFinite(duration)&&duration>0)PHASES[i].demo=duration;});
    mergeServerWorkspace(data,true);serverReady=true;setServerConnection('Server connected');changeRoute();
  }catch(error){serverFailure=error.message||'The server could not be reached.';serverReady=false;renderServerOpening();}

@@ -59,7 +59,7 @@ verify_ip_https() {
     # Verify the public-IP certificate through this host's TLS listener. Do not
     # bypass certificate validation, and do not send the owner's credentials.
     if code=$(curl --noproxy '*' --silent --show-error --connect-timeout 3 --max-time 5 \
-      --resolve "$address:443:127.0.0.1" --output /dev/null --write-out '%{http_code}' "https://$address/"); then
+      --resolve "$address:443:127.0.0.1" --output /dev/null --write-out '%{http_code}' "https://$address/api/config"); then
       if [[ "$code" == 401 ]]; then return 0; fi
       printf 'Waiting for protected IP HTTPS (%s/12; HTTP %s).\n' "$attempt" "$code" >&2
     else
@@ -274,6 +274,19 @@ main() {
     chmod 0600 "$config_dir/credentials.txt"
     unset password
   fi
+  # Bootstrap secrets stay on the server and are never stored in Git.
+  local initial_password_file="$config_dir/initial-password" bootstrap_password=''
+  if [[ ! -e "$initial_password_file" ]]; then
+    [[ -r /dev/tty ]] || die 'Create /etc/businessengine/initial-password privately before a non-interactive first SaaS update.'
+    read -r -s -p 'Initial password for srdjan@ethernat.tech: ' bootstrap_password </dev/tty
+    printf '\n' >/dev/tty
+    [[ ${#bootstrap_password} -ge 5 && ${#bootstrap_password} -le 256 ]] || die 'Initial password must contain 5–256 characters.'
+    (umask 077; printf '%s' "$bootstrap_password" > "$initial_password_file")
+    unset bootstrap_password
+  fi
+  [[ -f "$initial_password_file" && ! -L "$initial_password_file" ]] || die 'Initial password must be a regular private file.'
+  chown 1000:1000 "$initial_password_file"
+  chmod 0400 "$initial_password_file"
   local origin=''
   if [[ "$mode" == https ]]; then origin="https://$domain"; elif [[ "$mode" == ip ]]; then origin="https://$ip"; fi
   # Single quotes preserve literal dollar signs in the scrypt hash. Never source this file.
@@ -304,13 +317,13 @@ main() {
   stopped=0
   trap - ERR
   printf '\nBusinessEngine updated to %s\n' "$(git -C "$app_dir" rev-parse --short HEAD)"
-  printf 'Credentials: sudo cat %s/credentials.txt\nBackup: %s\n' "$config_dir" "$backup_dir"
+  printf 'Company sign-in: srdjan@ethernat.tech (use the private initial password; existing password changes are preserved).\nBackup: %s\n' "$backup_dir"
   if [[ "$mode" == ip ]]; then
     printf 'Open https://%s (trusted IP certificate verified; Caddy 2.10.1+; public TCP 80/443 required).\n' "$ip"
   elif [[ "$mode" == https ]]; then
     printf 'Open https://%s (DNS and inbound ports 80/443 must reach this server).\n' "$domain"
   else
-    printf 'Private mode. On your computer: ssh -L 4173:127.0.0.1:4173 YOUR_USER@YOUR_SERVER_IP\nThen open http://localhost:4173 and use the generated credentials.\n'
+    printf 'Private mode. On your computer: ssh -L 4173:127.0.0.1:4173 YOUR_USER@YOUR_SERVER_IP\nThen open http://localhost:4173 and sign in with your company account.\n'
   fi
 }
 

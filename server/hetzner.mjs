@@ -43,10 +43,11 @@ export function createBasicAuthorizer(username, passwordHash) {
 }
 
 export async function startHetznerServer({env = process.env, ...options} = {}) {
-  const authorize = createBasicAuthorizer(env.BUSINESS_ENGINE_USERNAME, env.BUSINESS_ENGINE_PASSWORD_HASH);
+  const legacy=env.BUSINESS_ENGINE_AUTH_MODE==='legacy-basic';
+  const authorize = legacy?createBasicAuthorizer(env.BUSINESS_ENGINE_USERNAME, env.BUSINESS_ENGINE_PASSWORD_HASH):null;
   const publicOrigin = env.PUBLIC_ORIGIN || null;
   if (publicOrigin && new URL(publicOrigin).protocol !== 'https:') throw new Error('PUBLIC_ORIGIN must use HTTPS');
-  return startServer({port:Number(env.PORT || 4173), database:env.BUSINESS_ENGINE_DB || '/data/business-engine.sqlite', host:'0.0.0.0', publicOrigin, healthcheck:true, runtimeEnv:env, ...options, authorize});
+  return startServer({port:Number(env.PORT || 4173), database:env.BUSINESS_ENGINE_DB || '/data/business-engine.sqlite', host:'0.0.0.0', publicOrigin, healthcheck:true, runtimeEnv:env, ...options, authorize,multiTenant:!legacy,legacyOwner:'hetzner-owner'});
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -4,7 +4,7 @@ import {request as httpRequest} from 'node:http';
 import {hashPassword, createBasicAuthorizer, startHetznerServer} from '../server/hetzner.mjs';
 
 const password = 'integration-only-password-2026';
-const env = {BUSINESS_ENGINE_USERNAME:'owner', BUSINESS_ENGINE_PASSWORD_HASH:hashPassword(password)};
+const env = {BUSINESS_ENGINE_AUTH_MODE:'legacy-basic',BUSINESS_ENGINE_USERNAME:'owner', BUSINESS_ENGINE_PASSWORD_HASH:hashPassword(password)};
 const authorization = 'Basic '+Buffer.from('owner:'+password).toString('base64');
 const record = id => ({id,created:true,activeStep:1,params:{name:'Hosted robotics',industry:'Robotics and automation',capital:150000,roi:18,region:'Serbia',advantages:'Engineering team',linkedin:'',website:'',notes:''}});
 
@@ -18,7 +18,7 @@ function rawCall(running, path, {method='GET', headers={}, body}={}) {
 }
 
 test('production refuses missing credentials and malformed password hashes', async () => {
-  await assert.rejects(startHetznerServer({env:{},port:0,database:':memory:'}),/Configure BUSINESS_ENGINE/);
+  await assert.rejects(startHetznerServer({env:{BUSINESS_ENGINE_AUTH_MODE:'legacy-basic'},port:0,database:':memory:'}),/Configure BUSINESS_ENGINE/);
   assert.throws(()=>createBasicAuthorizer('owner','plaintext'),/valid BUSINESS_ENGINE_PASSWORD_HASH/);
   assert.throws(()=>hashPassword('short'),/12–256/);
   await assert.rejects(startHetznerServer({env:{...env,PUBLIC_ORIGIN:'http://business.example.com'},port:0,database:':memory:'}),/HTTPS/);

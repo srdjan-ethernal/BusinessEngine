@@ -1,5 +1,7 @@
 # BusinessEngine
 
+The Node/Hetzner edition supports company workspaces with email/password sign-in, company memberships and roles. The initial internal-test company is **Ethernal**, with the requested account **srdjan@ethernat.tech** (initial password supplied privately during deployment). Existing server projects stay in Ethernal. Use **Company & team** to manage users and create or switch companies. See [SaaS accounts and upgrade instructions](deploy/SAAS.md).
+
 **AI logs** records external research requests, responses, usage, validation and failures in the database. Open it from the main navigation or a project's PMF page. See [AI communication logging](deploy/AI-LOGS.md) for filtering, payload limits and server updates.
 
 BusinessEngine is a guided workspace for preparing and comparing businesses. **My business** includes Robot factory, Dropshipping, and Amazon referrals as sample projects. **New business** collects a project brief, then runs four stages: Product Market Fit, Go-To-Market, Marketing, and Sales.
@@ -27,7 +29,7 @@ Existing completed plans keep their original content. They do not gain a detaile
 
 - [Public browser demo](https://srdjan-ethernal.github.io/BusinessEngine/): a static GitHub Pages site. Projects and progress use that browser's `localStorage` and do not sync between devices.
 - [Private server edition](https://forge-business-engine.srdjan149404.chatgpt.site): the existing owner-private Site. Signed-in users have separate persisted workspaces in D1. Access remains controlled by the Site's audience settings.
-- **Local server:** Node.js 24 or newer with SQLite, running as a single-user development workspace on `127.0.0.1`.
+- **Local server:** Node.js 24 or newer with SQLite and company sign-in on `127.0.0.1`.
 - **Hetzner server:** authenticated Node/SQLite deployment with resumable real PMF jobs when configured. A missing key blocks real PMF instead of producing demo results.
 
 The [marketing page](https://srdjan-ethernal.github.io/BusinessEngine/marketing.html) presents the workflow. The [investment brief](https://srdjan-ethernal.github.io/BusinessEngine/investment.html) describes product hypotheses, proposed milestones and an illustrative development budget. Its figures are planning examples, not commercial traction or an active fundraising offer.
