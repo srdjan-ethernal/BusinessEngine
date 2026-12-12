@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+import {MarketingError} from '../server/postiz-client.mjs';
 import {createSalesService} from '../server/sales-service.mjs';
 import {createSalesAutomation} from '../server/sales-automation.mjs';
 import {salesDraftMock} from './fixtures/sales-ai.mjs';
@@ -264,4 +266,76 @@ test('a campaign change during form submission returns a retryable error rather 
  const f=await fixture({website:'https://existing-business.com'});t.after(()=>f.close());await f.prepare();const c=(await f.snapshot()).campaigns[0];
  const request=new Request(c.integration.submitUrl,{method:'POST',headers:{Origin:'https://existing-business.com'},body:'unused'});request.text=async()=>{await f.db.prepare('UPDATE marketing_campaigns SET revision=revision+1 WHERE id=?').bind(c.id).run();return new URLSearchParams({name:'Buyer',email:'race@example.org',message:'Discuss a pilot.',consent:'yes'}).toString();};
  const response=await f.marketing.publicFetch(request);assert.equal(response.status,409);assert.match(await response.text(),/Reload this form/);assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM marketing_leads').first()).n,0);
+});
+
+
+async function mediaFixture(t){const f=await fixture({website:'https://existing-business.com'});t.after(()=>f.close());await f.prepare();await f.call(f.scope+'/connection','POST',{apiKey:'postiz-media-test-key'});return f;}
+const mediaPost=(f,c,p,action,body={})=>f.action(c,'posts/'+p.id+'/media/'+action,body);
+const generationInput=(kind='image')=>({requestId:randomUUID(),kind,prompt:'Show a supervised robotic inspection pilot on a clearly labelled demonstration production line.',orientation:'vertical',useCredits:true});
+async function completeMedia(f){await f.marketing.processDue();await f.marketing.drain();return (await f.snapshot()).campaigns[0];}
+async function approveMedia(f,c,p){const job=p.generations[0],review=await f.call(f.scope+'/campaigns/'+c.id+'/posts/'+p.id+'/media/'+job.id+'/review');assert.equal(review.status,200);return mediaPost(f,c,p,job.id+'/approve',{reviewed:true,fingerprint:review.body.fingerprint});}
+
+test('generated images are durable review-only versions until exact approval, then publish with AI disclosure',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts.find(p=>p.platform==='instagram'),input=generationInput();
+ assert.equal((await mediaPost(f,c,p,'generate',input)).status,202);assert.equal(f.social.generated.length,0);assert.equal((await mediaPost(f,c,p,'generate',input)).status,202,'A lost response retry must not create another request');
+ c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);assert.equal(f.social.generated.length,1);assert.equal(p.generations[0].status,'ready');assert.equal(p.mediaApproved,false);assert.deepEqual(p.media,[]);assert.equal(c.automationEnabled,false);
+ assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{instagram:'account-instagram'}})).status,422);
+ assert.equal((await mediaPost(f,c,p,p.generations[0].id+'/approve',{reviewed:true,fingerprint:'wrong'})).status,409);
+ assert.equal((await approveMedia(f,c,p)).status,200);c=(await f.snapshot()).campaigns[0];p=c.posts.find(item=>item.id===p.id);assert.equal(p.mediaApproved,true);assert.equal(p.media[0].aiGenerated,true);assert.equal(p.media[0].generationId,input.requestId);
+ assert.equal((await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{instagram:'account-instagram'}})).status,200);f.advance(3600001);await f.marketing.processDue();assert.equal(f.social.sent.length,1);assert.equal(f.social.sent[0].aiGenerated,true);
+ assert.equal(JSON.stringify(await f.snapshot()).includes('postiz-media-test-key'),false);
+});
+
+test('video generation stores orientation, preview URL and versions, with no implicit publishing or generation on reads',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts.find(p=>p.platform==='youtube');
+ assert.equal((await mediaPost(f,c,p,'generate',generationInput('image'))).status,422);assert.equal((await mediaPost(f,c,p,'generate',{...generationInput('video'),orientation:'horizontal'})).status,202);
+ c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);assert.equal(p.generations[0].kind,'video');assert.match(p.generations[0].url,/\.mp4$/);assert.equal(f.social.generated[0].input.orientation,'horizontal');assert.equal(f.social.generated[0].input.generator,'veo3');
+ await f.snapshot();await f.call(f.scope+'/campaigns/'+c.id+'/posts/'+p.id+'/media');assert.equal(f.social.generated.length,1);assert.equal(f.social.sent.length,0);
+ assert.equal((await approveMedia(f,c,p)).status,200);c=(await f.snapshot()).campaigns[0];p=c.posts.find(item=>item.id===p.id);
+ assert.equal((await mediaPost(f,c,p,'generate',generationInput('video'))).status,202);c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);assert.deepEqual(p.generations.map(j=>j.version),[2,1]);assert.equal(p.mediaApproved,false,'An old attachment cannot bypass review of the requested replacement');
+ assert.equal((await mediaPost(f,c,p,p.generations[0].id+'/reject')).status,200);c=(await f.snapshot()).campaigns[0];p=c.posts.find(item=>item.id===p.id);assert.equal(p.mediaApproved,true,'Rejecting the replacement preserves the previously approved attachment');
+});
+
+test('post edits invalidate generated-media approval without spending another credit; review can approve the same asset again',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts.find(p=>p.platform==='instagram');await mediaPost(f,c,p,'generate',generationInput());c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);await approveMedia(f,c,p);c=(await f.snapshot()).campaigns[0];p=c.posts.find(item=>item.id===p.id);
+ assert.equal((await f.action(c,'posts/'+p.id,{title:p.content.title,text:p.content.text,media:p.media})).status,200);c=(await f.snapshot()).campaigns[0];p=c.posts.find(item=>item.id===p.id);assert.equal(p.mediaApproved,true,'An unchanged save keeps exact approval');
+ assert.equal((await f.action(c,'posts/'+p.id,{title:p.content.title,text:p.content.text+' Updated owner copy.',media:[{...p.media[0],aiGenerated:false}]})).status,200);c=(await f.snapshot()).campaigns[0];p=c.posts.find(item=>item.id===p.id);assert.equal(p.generations[0].status,'ready');assert.equal(p.mediaApproved,false);assert.equal(p.media[0].aiGenerated,true);assert.equal(f.social.generated.length,1);
+ assert.equal((await approveMedia(f,c,p)).status,200);assert.equal((await f.snapshot()).campaigns[0].posts.find(item=>item.id===p.id).mediaApproved,true);
+});
+
+test('media requests require credit consent, current revision, paused campaign and owner scope',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts[0],input=generationInput();
+ assert.equal((await mediaPost(f,c,p,'generate',{...input,useCredits:false})).status,422);assert.equal((await mediaPost(f,{...c,revision:c.revision-1},p,'generate',input)).status,409);
+ const path=f.scope+'/campaigns/'+c.id+'/posts/'+p.id+'/media/generate';assert.equal((await f.call(path,'POST',{...input,expectedRevision:c.revision},'other-owner')).status,404);
+ const cross=await f.api.fetch(new Request(origin+path,{method:'POST',headers:{Origin:'https://foreign.example'},body:JSON.stringify({...input,expectedRevision:c.revision})}),'owner');assert.equal(cross.status,403);
+ await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{linkedin:'account-linkedin'}});c=(await f.snapshot()).campaigns[0];assert.equal((await mediaPost(f,c,p,'generate',input)).status,422);assert.equal(f.social.generated.length,0);assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM marketing_media_jobs').first()).n,0);
+});
+
+test('quota errors and ambiguous generation outcomes never automatically consume another credit',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts[0],calls=0;f.social.generateImage=async()=>{calls++;throw Object.assign(new MarketingError('Postiz image credits exhausted.'),{confirmed:true,httpStatus:402});};
+ await mediaPost(f,c,p,'generate',generationInput());c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);assert.equal(p.generations[0].status,'failed');f.advance(1200001);await completeMedia(f);assert.equal(calls,1);
+ f.social.generateImage=async()=>{calls++;throw Error('PRIVATE_PROVIDER_SECRET');};await mediaPost(f,c,p,'generate',generationInput());c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);assert.equal(p.generations[0].status,'uncertain');assert.ok(!JSON.stringify(p).includes('PRIVATE_PROVIDER_SECRET'));assert.equal(p.mediaApproved,false);await completeMedia(f);assert.equal(calls,2);
+});
+
+test('two media workers claim each request once and archiving fences late results without restarting on restore',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts[0],release,startedResolve,calls=0;const started=new Promise(resolve=>startedResolve=resolve),wait=new Promise(resolve=>release=resolve);
+ f.social.generateImage=async()=>{calls++;startedResolve();await wait;return {id:'late-image',url:'https://cdn.example.org/late.png'};};await mediaPost(f,c,p,'generate',generationInput());
+ const other=createMarketingService({db:f.db,key:Buffer.alloc(32,1),client:f.social,env:{PUBLIC_ORIGIN:origin},now:f.now});t.after(()=>other.close());await Promise.all([f.marketing.processDue(),other.processDue()]);await started;assert.equal(calls,1);
+ const project=await f.project();assert.equal((await f.call('/api/businesses/marketing-project/archive','POST',{expectedRevision:project.revision,archived:true})).status,200);release();await Promise.all([f.marketing.drain(),other.drain()]);assert.equal((await f.db.prepare('SELECT status FROM marketing_media_jobs').first()).status,'cancelled');
+ const archived=await f.project();await f.call('/api/businesses/marketing-project/archive','POST',{expectedRevision:archived.revision,archived:false});f.advance(1200001);await completeMedia(f);assert.equal(calls,1);
+});
+
+test('a stale approved hash cannot reach the publishing provider, even when a post was previously scheduled',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts.find(p=>p.platform==='instagram');await mediaPost(f,c,p,'generate',generationInput());c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);await approveMedia(f,c,p);c=(await f.snapshot()).campaigns[0];await f.action(c,'enable',{approved:true,startAt:new Date(f.now()+60000).toISOString(),accounts:{instagram:'account-instagram'}});
+ await f.db.prepare("UPDATE marketing_media_jobs SET approved_hash='tampered' WHERE post_id=?").bind(p.id).run();f.advance(3600001);await f.marketing.processDue();assert.equal(f.social.sent.length,0);assert.equal((await f.snapshot()).campaigns[0].posts.find(item=>item.id===p.id).status,'draft');
+});
+
+test('queued media survives a service restart, but an expired running job is held without automatic regeneration',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts[0];await mediaPost(f,c,p,'generate',generationInput());
+ const restarted=createMarketingService({db:f.db,key:Buffer.alloc(32,1),client:f.social,env:{PUBLIC_ORIGIN:origin},now:f.now});t.after(()=>restarted.close());await restarted.processDue();await restarted.drain();assert.equal(f.social.generated.length,1);c=(await f.snapshot()).campaigns[0];p=c.posts.find(item=>item.id===p.id);
+ await mediaPost(f,c,p,'generate',generationInput());await f.db.prepare("UPDATE marketing_media_jobs SET status='running',lease_expires=0,lease_token='dead-worker' WHERE status='queued'").run();await restarted.processDue();await restarted.drain();assert.equal(f.social.generated.length,1);assert.equal((await f.snapshot()).campaigns[0].posts.find(item=>item.id===p.id).generations[0].status,'uncertain');
+});
+
+test('changing Postiz credentials before queued generation prevents spending against either account',async t=>{
+ const f=await mediaFixture(t);let c=(await f.snapshot()).campaigns[0],p=c.posts[0];await mediaPost(f,c,p,'generate',generationInput());await f.call(f.scope+'/connection','POST',{apiKey:'another-postiz-test-key'});c=await completeMedia(f);p=c.posts.find(item=>item.id===p.id);assert.equal(p.generations[0].status,'failed');assert.match(p.generations[0].error,/connection changed/);assert.equal(f.social.generated.length,0);
 });

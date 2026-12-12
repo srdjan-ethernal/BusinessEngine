@@ -107,7 +107,7 @@ main() {
   local role model_override
   # Preserve operator-selected social connector endpoints when AI settings change.
   local social_setting social_value
-  for social_setting in POSTIZ_BASE_URL POSTIZ_DASHBOARD_URL;do
+  for social_setting in POSTIZ_BASE_URL POSTIZ_DASHBOARD_URL POSTIZ_MCP_URL;do
     social_value=$(read_saved "$social_setting")
     if [[ -n "$social_value" ]];then
       [[ "$social_value" =~ ^https?://[A-Za-z0-9._:-]+(/[A-Za-z0-9._~/-]*)?$ ]]||{ printf 'Invalid saved Postiz endpoint.\n' >&2;return 1; }

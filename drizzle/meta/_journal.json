@@ -111,6 +111,13 @@
       "breakpoints": true,
       "tag": "0015_existing_website",
       "idx": 15
+    },
+    {
+      "when": 1797076800001,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0016_marketing_media",
+      "idx": 16
     }
   ],
   "dialect": "sqlite",

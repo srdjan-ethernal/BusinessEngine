@@ -1,3 +1,4 @@
+import {createMarketingMedia} from './marketing-media.mjs';
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {createDomainService} from './domain-service.mjs';
 import {SOCIAL_PLATFORMS,marketingSchema} from './marketing-spec.mjs';
@@ -11,7 +12,7 @@ import {createPublicFormSecurity,normalizedEmail} from './public-form-security.m
 export function createMarketingService({db,key,env={},now=Date.now,client:injectedClient,registrarClient}={}){
  if(!Buffer.isBuffer(key)||key.length!==32)throw new Error('A persistent 32-byte marketing encryption key is required.');
  const publicSecurity=createPublicFormSecurity({db,key,now});
- const client=injectedClient||createPostizClient({baseUrl:env.POSTIZ_BASE_URL||'https://api.postiz.com/public/v1'});
+ const client=injectedClient||createPostizClient({baseUrl:env.POSTIZ_BASE_URL||'https://api.postiz.com/public/v1',mcpUrl:env.POSTIZ_MCP_URL});
  const statement=(sql,...values)=>db.prepare(sql).bind(...values),one=(sql,...values)=>statement(sql,...values).first(),all=async(sql,...values)=>(await statement(sql,...values).all()).results||[];
  const visible=`FROM marketing_campaigns c JOIN pmf_runs r ON r.id=c.run_id AND r.stage=3 AND r.status='complete' JOIN stage_metadata m ON m.owner_id=c.owner_id AND m.business_id=c.business_id AND m.stage=3 AND json_extract(m.metadata_json,'$.marketingRunId')=c.run_id JOIN jobs j ON j.owner_id=c.owner_id AND j.business_id=c.business_id AND j.stage=3 AND j.status IN ('paused','complete') JOIN stage_outputs o ON o.owner_id=c.owner_id AND o.business_id=c.business_id AND o.stage=3 WHERE EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=c.idea_id)`;
  const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -27,6 +28,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
  function readyMedia(platform,items){return !['instagram','tiktok','youtube'].includes(platform)||items.length===1&&(!['tiktok','youtube'].includes(platform)||items[0].type==='video');}
  async function verifyRevision(c,body){if(body.expectedRevision!==c.revision)fail('This campaign changed. Refresh before continuing.',409);}
  async function mutate(c,body,assign,values,extra=[]){await verifyRevision(c,body);const result=await db.batch([statement(`UPDATE marketing_campaigns SET ${assign},revision=revision+1,updated_at=?,mutation_token=? WHERE id=? AND revision=? AND EXISTS(SELECT 1 ${visible} AND c.id=?)`,...values,now(),c.operationToken,c.id,c.revision,c.id),...extra]);if(!result[0].meta?.changes)fail('This campaign changed. Refresh before continuing.',409);}
+ const generatedMedia=createMarketingMedia({db,client,now,getConnection,decodeSecret,campaign,mutate,event,visible});
  const domains=createDomainService({db,key,now,mutate,campaign,...(registrarClient?{client:registrarClient}:{})});
  async function existingSite(c){const d=await domains.settings(c);return d.mode==='existing'?d.websiteUrl:null;}
  async function websiteOrigins(c,website){
@@ -47,7 +49,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
  async function snapshot(owner,business,origin){
    const connection=await getConnection(owner,business),campaigns=await all('SELECT c.* '+visible+' AND c.owner_id=? AND c.business_id=? ORDER BY c.idea_id',owner,business);
    return {registrar:await domains.snapshot(owner,business),connector:{provider:'postiz',baseUrl:client.baseUrl,connected:!!connection,accounts:connection?JSON.parse(connection.accounts_json):[],verifiedAt:connection?.updated_at||null,dashboardUrl:env.POSTIZ_DASHBOARD_URL||'https://platform.postiz.com'},platforms:SOCIAL_PLATFORMS,campaigns:await Promise.all(campaigns.map(async c=>({integration:await integration(c,origin),domain:await domains.settings(c),id:c.id,ideaId:c.idea_id,revision:c.revision,content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),publishedAt:c.published_at,publicUrl:c.published_at?origin+'/sites/'+c.public_token+'/':null,previewUrl:'/api/businesses/'+encodeURIComponent(business)+'/marketing/campaigns/'+c.id+'/preview',automationEnabled:!!c.automation_enabled,
-     posts:(await all('SELECT * FROM marketing_posts WHERE campaign_id=? ORDER BY ordinal',c.id)).map(post=>({id:post.id,platform:post.platform,content:JSON.parse(post.content_json),media:JSON.parse(post.media_json),account:JSON.parse(post.account_json),scheduledAt:post.scheduled_at,status:post.status,remoteId:post.remote_id,remoteUrl:post.remote_url,lastError:post.last_error,attempts:post.attempts})),
+     posts:await Promise.all((await all('SELECT * FROM marketing_posts WHERE campaign_id=? ORDER BY ordinal',c.id)).map(async post=>({generations:await generatedMedia.list(post),mediaApproved:await generatedMedia.canPublish(post),id:post.id,platform:post.platform,content:JSON.parse(post.content_json),media:JSON.parse(post.media_json),account:JSON.parse(post.account_json),scheduledAt:post.scheduled_at,status:post.status,remoteId:post.remote_id,remoteUrl:post.remote_url,lastError:post.last_error,attempts:post.attempts}))),
      metrics:{qualifiedLeads:Number((await one('SELECT COUNT(*) AS n FROM marketing_lead_reviews WHERE campaign_id=? AND qualified=1',c.id))?.n)||0,requests:Number((await one('SELECT SUM(requests) AS n FROM marketing_traffic WHERE campaign_id=?',c.id))?.n)||0,leads:Number((await one('SELECT COUNT(DISTINCT lower(trim(email))) AS n FROM marketing_leads WHERE campaign_id=?',c.id))?.n)||0},events:await all('SELECT event,details_json,created_at FROM marketing_events WHERE campaign_id=? ORDER BY created_at DESC LIMIT 30',c.id)
    })))};
  }
@@ -58,6 +60,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      if(!await one('SELECT id FROM businesses WHERE owner_id=? AND id=?',owner,business))fail('Business not found.',404);
      if(method==='GET'&&suffix==='marketing')return json(await snapshot(owner,business,url.origin));
      if(method!=='GET')sameOrigin(request);
+     const mediaResponse=await generatedMedia.handle(request,owner,business,suffix,input);if(mediaResponse)return mediaResponse;
      if(method==='POST'&&['marketing/connection','marketing/connection/refresh'].includes(suffix)){
        const body=await input(request),old=await getConnection(owner,business),secret=suffix.endsWith('/refresh')?(old?decodeSecret(old):''):body.apiKey;
        if(typeof secret!=='string'||secret.length<8||secret.length>1000||/[\r\n]/.test(secret))fail('Enter a Postiz API key.');
@@ -111,8 +114,8 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
        const chosen=Object.entries(body.accounts).map(([platform,id])=>{const account=accounts.find(item=>item.id===id&&item.platform===platform&&!item.disabled);if(!account)fail('A selected social account is unavailable. Refresh connections.');return account;});
        if(!chosen.length)fail('Choose at least one connected social account.');
        const posts=await all("SELECT * FROM marketing_posts WHERE campaign_id=? AND status IN ('draft','failed','cancelled') ORDER BY ordinal",c.id),updates=[];
-       for(const post of posts){const account=chosen.find(item=>item.platform===post.platform);if(!account||!readyMedia(post.platform,JSON.parse(post.media_json)))continue;const value=JSON.parse(post.content_json),date=start+(value.day-1)*86400000+(post.ordinal%6)*3600000;updates.push(statement("UPDATE marketing_posts SET status='scheduled',account_json=?,scheduled_at=?,last_error=NULL,updated_at=? WHERE id=? AND status IN ('draft','failed','cancelled') AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=? AND automation_enabled=1)",JSON.stringify(account),date,now(),post.id,c.id,c.operationToken));}
-       if(!updates.length)fail('No posts are ready for the selected accounts. Attach image/video media where required.');
+       for(const post of posts){const account=chosen.find(item=>item.platform===post.platform);if(!account||!readyMedia(post.platform,JSON.parse(post.media_json))||!await generatedMedia.canPublish(post))continue;const value=JSON.parse(post.content_json),date=start+(value.day-1)*86400000+(post.ordinal%6)*3600000;updates.push(statement("UPDATE marketing_posts SET status='scheduled',account_json=?,scheduled_at=?,last_error=NULL,updated_at=? WHERE id=? AND status IN ('draft','failed','cancelled') AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=? AND automation_enabled=1)",JSON.stringify(account),date,now(),post.id,c.id,c.operationToken));}
+       if(!updates.length)fail('No posts are ready for the selected accounts. Attach image/video media where required and approve generated media before publishing.');
        const scheduledCount=updates.length;
        if(existing)updates.unshift(statement("INSERT INTO campaign_domains(campaign_id,mode,website_url) SELECT ?,'existing',? WHERE EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?) ON CONFLICT(campaign_id) DO UPDATE SET mode='existing',website_url=excluded.website_url",c.id,existing,c.id,c.operationToken));
        await mutate(c,body,'automation_enabled=1',[],updates);await event(c.id,null,'automation_enabled',{scheduled:scheduledCount,platforms:chosen.map(item=>item.platform)});
@@ -123,8 +126,8 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
        if(!['draft','failed','cancelled','scheduled'].includes(post.status))fail('Submitted or uncertain posts cannot be edited or resent. Check their status in Postiz.');
        const value=JSON.parse(post.content_json),text=body.text,title=body.title;
        if(typeof text!=='string'||text.length<10||text.length>1800||post.platform==='x'&&[...text].length>230||typeof title!=='string'||title.length<2||title.length>90)fail('Check the post title and text length.');
-       const attached=media(body.media||[]);value.text=text;value.title=title;
-       await mutate(c,body,'automation_enabled=0',[],[statement("UPDATE marketing_posts SET content_json=?,media_json=?,status='draft',last_error=NULL,updated_at=? WHERE id=? AND campaign_id=? AND status IN ('draft','failed','cancelled','scheduled') AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",JSON.stringify(value),JSON.stringify(attached),now(),post.id,c.id,c.id,c.operationToken)]);
+       const attached=await generatedMedia.normalize(post,media(body.media||[]));value.text=text;value.title=title;
+       await mutate(c,body,'automation_enabled=0',[],[statement("UPDATE marketing_posts SET content_json=?,media_json=?,status='draft',last_error=NULL,updated_at=? WHERE id=? AND campaign_id=? AND status IN ('draft','failed','cancelled','scheduled') AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",JSON.stringify(value),JSON.stringify(attached),now(),post.id,c.id,c.id,c.operationToken),statement("UPDATE marketing_media_jobs SET status='ready',approved_hash=NULL,approved_at=NULL,updated_at=? WHERE post_id=? AND status='approved' AND ?=1 AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",now(),post.id,post.content_json!==JSON.stringify(value)||post.media_json!==JSON.stringify(attached)?1:0,c.id,c.operationToken)]);
      }else fail('Marketing action not found.',404);
      return json({ok:true,...await snapshot(owner,business,url.origin)});
    }catch(error){return json({error:error instanceof MarketingError?error.message:'The marketing action could not finish. Refresh and try again.'},error instanceof MarketingError?error.status:500);}
@@ -184,7 +187,8 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
  let closed=false,lastDispatch=-Infinity;
  const controller=new AbortController();
  async function processDue(){
-   if(closed||now()-lastDispatch<60000)return;lastDispatch=now();
+   if(closed)return;await generatedMedia.processDue();
+   if(now()-lastDispatch<60000)return;lastDispatch=now();
    // An expired in-flight POST has an unknown delivery outcome. Never replay it.
    await statement("UPDATE marketing_posts SET status='uncertain',last_error='The worker stopped before delivery was confirmed. Check Postiz before resending.',claim_token='',lease_expires=0 WHERE status='publishing' AND lease_expires<=?",now()).run();
    // Selecting the post separately keeps publication visibility fencing reusable.
@@ -193,6 +197,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
    if(pending){try{await sync(pending);}catch{await statement('UPDATE marketing_campaigns SET last_sync_at=? WHERE id=?',now(),pending.id).run();}}
    const c=eligible[0];if(!c)return;
    const post=await one("SELECT * FROM marketing_posts WHERE campaign_id=? AND status='scheduled' AND scheduled_at<=? ORDER BY scheduled_at,ordinal LIMIT 1",c.id,now());if(!post)return;
+   if(!await generatedMedia.canPublish(post)){await statement("UPDATE marketing_posts SET status='draft',last_error='Review and approve generated media before scheduling this post.',updated_at=? WHERE id=? AND status='scheduled'",now(),post.id).run();return;}
    const claim=randomUUID(),acquired=await statement("UPDATE marketing_posts SET status='publishing',claim_token=?,lease_expires=?,attempts=attempts+1,updated_at=? WHERE id=? AND status='scheduled' AND EXISTS(SELECT 1 "+visible+" AND c.id=? AND c.automation_enabled=1 AND (c.published_at IS NOT NULL OR EXISTS(SELECT 1 FROM campaign_domains d WHERE d.campaign_id=c.id AND d.mode='existing' AND d.website_url IS NOT NULL)))",claim,now()+120000,now(),post.id,c.id).run();if(!acquired.meta?.changes)return;
    let sending=false;
    try{
@@ -201,6 +206,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      if(!account.id||account.platform!==post.platform||!readyMedia(post.platform,attached))fail('The selected account or media is not ready.');
      const uploaded=[];for(const item of attached)uploaded.push(await client.upload(secret,item.url,controller.signal));
      if(!await campaign(c.owner_id,c.business_id,c.id)||!await one("SELECT c.id FROM marketing_campaigns c WHERE c.id=? AND c.automation_enabled=1 AND (c.published_at IS NOT NULL OR EXISTS(SELECT 1 FROM campaign_domains d WHERE d.campaign_id=c.id AND d.mode='existing' AND d.website_url IS NOT NULL))",c.id))throw new MarketingError('Campaign was paused before dispatch.');
+     const latestPost=await one('SELECT * FROM marketing_posts WHERE id=? AND claim_token=?',post.id,claim);if(!latestPost||latestPost.content_json!==post.content_json||latestPost.media_json!==post.media_json||!await generatedMedia.canPublish(latestPost))fail('Post media changed or requires a new approval.');
      const origin=env.PUBLIC_ORIGIN;if(!origin||!/^https:\/\//.test(origin))fail('Configure the public HTTPS website origin before social publishing.');
      sending=true;await event(c.id,post.id,'post_dispatch_started',{platform:post.platform});
      const result=await client.publish(secret,{account,content,media:uploaded,link:await domains.destination(c,origin.replace(/\/$/,'')+'/sites/'+c.public_token+'/?utm_source='+post.platform),aiGenerated:attached.some(item=>item.aiGenerated)},controller.signal);
@@ -210,5 +216,5 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      await statement("UPDATE marketing_posts SET status=?,scheduled_at=CASE WHEN ? THEN ? ELSE scheduled_at END,last_error=?,claim_token='',lease_expires=0,updated_at=? WHERE id=? AND claim_token=?",status,retry?1:0,now()+1200000,message,now(),post.id,claim).run();await event(c.id,post.id,'post_'+status,{platform:post.platform,message});
    }
  }
- return {handle,publicFetch,processDue,async close(){closed=true;controller.abort();}};
+ return {handle,publicFetch,processDue,drain:()=>generatedMedia.drain(),async close(){closed=true;controller.abort();await generatedMedia.close();}};
 }
