@@ -57,6 +57,12 @@ test('static mode starts without API requests and keeps browser simulation', () 
   assert.equal(app.calls.length, 0);
 });
 
+test('comparative pilot links select the intended project and malformed/foreign project links retain existing route guards',()=>{
+ const app=harness(false,()=>{throw Error('Static navigation cannot fetch');});
+ app.run('location.hash="#pilots/robot-factory";changeRoute()');assert.equal(app.run('route'),'pilots');assert.equal(app.run('state.id'),'robot-factory');
+ app.run('location.hash="#pilots/unknown-project";changeRoute()');assert.equal(app.run('route'),'businesses');assert.match(app.run('window.lastToast'),/not found/);assert.equal(app.calls.length,0);
+});
+
 test('research preflight blocks only the selected research action and never starts a job on a failed read',async()=>{
  const app=harness(true,()=>{throw Error('Unexpected network request');});
  app.run(`selectBusiness('amazon-referrals');state.created=true;serverReady=true;serverCapabilities={pmf:{provider:'simulation',ready:true},operations:{enabled:true}};window.started=[];serverMutation=async action=>{try{await action();}catch(error){window.preflightError=error.message;}};window.BusinessServer.stage=async(...args)=>window.started.push(args);`);

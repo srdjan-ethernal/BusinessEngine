@@ -1,3 +1,4 @@
+import {createComparativePilots} from './comparative-pilots.mjs';
 import {createProjectOperations} from './project-operations.mjs';
 import {createProjectInsights} from './project-insights.mjs';
 import {createWebsiteResearch} from './website-context.mjs';
@@ -55,7 +56,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const pitches=createProjectPitches({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesAutomation=createSalesAutomation({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesEmail=createSalesEmail({db,env:runtimeEnv,...(emailClient?{client:emailClient}:{})});
-  const api = createApi({db, engine, insights:createProjectInsights({db}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
+  const api = createApi({db, engine,pilots:createComparativePilots({db}), insights:createProjectInsights({db}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;

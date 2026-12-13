@@ -1,3 +1,6 @@
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createProjectOperations} from '../server/project-operations.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -88,5 +91,28 @@ for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1
   assert.equal(p.results[4].ideas[0].id,winner.ideaId);
   const exported=await call(`${scope}/sales/workspaces/${w.id}/export`);assert.equal(exported.receipts.length,1);assert.equal(exported.opportunities.length,1);
   const operations=await call(scope+'/operations');assert.equal(operations.readiness.actions.find(a=>a.id==='send-email').state,'review_required');assert.ok(operations.usage.runs.some(r=>r.operation==='sales'));
+  if(count===1&&!website){
+    const archived=await call('/api/businesses','POST',{record:{id:'archived-restore',created:true,params:{...brief,name:'Archived restoration fixture'}}});
+    await call('/api/businesses/archived-restore/archive','POST',{archived:true,expectedRevision:archived.business.revision});
+    const approvals=(await db.prepare('SELECT * FROM sales_email_approvals ORDER BY sequence_id').all()).results;
+    const jobs=(await db.prepare('SELECT * FROM jobs ORDER BY business_id,stage').all()).results;
+    const checkpoints=(await db.prepare('SELECT * FROM pmf_checkpoints ORDER BY run_id,task_key').all()).results;
+    const folder=await mkdtemp(join(tmpdir(),'businessengine-restore-')),backup=join(folder,'restored.sqlite');
+    await db.prepare('VACUUM INTO ?').bind(backup).run();
+    const restoredDb=openSqliteDatabase(backup),restoredEmail=emailMock(),restoredDelivery=createSalesEmail({db:restoredDb,client:restoredEmail,now}),restoredSocial=postizMock(),restoredMarketing=createMarketingService({db:restoredDb,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:restoredSocial,now});
+    try{
+      const restoredApi=createApi({db:restoredDb,engine:simulation,marketing:restoredMarketing,sales:createSalesService({db:restoredDb,delivery:restoredDelivery,now}),now});
+      await restoredApi.processDue();await restoredMarketing.processDue();await restoredMarketing.drain();await restoredDelivery.processDue();await restoredDelivery.drain();
+      assert.equal(restoredEmail.sent.length,0,'Restoring approved/sent records cannot resend stopped messages');assert.equal(restoredSocial.sent.length,0);
+      assert.deepEqual((await restoredDb.prepare('SELECT * FROM sales_email_approvals ORDER BY sequence_id').all()).results,approvals);
+      assert.deepEqual((await restoredDb.prepare('SELECT * FROM jobs ORDER BY business_id,stage').all()).results,jobs);
+      assert.deepEqual((await restoredDb.prepare('SELECT * FROM pmf_checkpoints ORDER BY run_id,task_key').all()).results,checkpoints);
+      assert.equal((await restoredDb.prepare("SELECT COUNT(*) n FROM sales_email_outbox WHERE status='accepted'").first()).n,2);
+      assert.equal((await restoredDb.prepare("SELECT status FROM sales_email_sequences LIMIT 1").first()).status,'stopped');
+      assert.ok(JSON.parse((await restoredDb.prepare("SELECT record_json FROM businesses WHERE id='archived-restore'").first()).record_json).archivedAt);
+      assert.equal((await restoredDb.prepare('SELECT amount_cents FROM sales_receipts').first()).amount_cents,200000);
+      assert.deepEqual((await restoredDb.prepare('PRAGMA foreign_key_check').all()).results,[]);
+    }finally{await restoredDelivery.close();await restoredMarketing.close();restoredDb.close();await rm(folder,{recursive:true,force:true});}
+  }
   const pilot=(await call(scope+'/pilot/export')).pilot;assert.equal(pilot.events.length,1);assert.equal(pilot.source,'owner-recorded');assert.ok(pilot.transitions.some(e=>e.stage===3&&e.kind==='prepared'));assert.ok(pilot.stages[0].startedAt);assert.equal(pilot.manualHelpMinutes,0);
 });

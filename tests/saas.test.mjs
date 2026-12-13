@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
@@ -42,6 +43,7 @@ test('company scope isolates identical project IDs, logs, documents, members and
   const f=await fixture(t);let owner=await f.login();
   assert.equal((await f.call('/api/businesses',{...owner,method:'POST',body:{record:record('same-id')}})).status,201);
   assert.equal((await f.call('/api/company/users',{...owner,method:'POST',body:{email:'member@example.test',name:'Member',password:'member-password',role:'member'}})).status,201);
+  const comparison=await f.call('/api/businesses/same-id/pilots',{...owner,method:'POST',body:{requestId:randomUUID(),name:'Private Ethernal comparison'}});assert.equal(comparison.status,201);const comparisonId=comparison.data.pilot.id;
   const observation={id:'saas-pilot-observation',kind:'decision',stage:1,usage:'internal_pilot',note:'Private team decision'};
   assert.equal((await f.call('/api/businesses/same-id/pilot/events',{...owner,method:'POST',body:observation})).status,201);
   const pilot=await f.call('/api/businesses/same-id/pilot/export',owner);assert.equal(pilot.data.pilot.events[0].actorId,owner.profile.user.id);
@@ -61,6 +63,12 @@ test('company scope isolates identical project IDs, logs, documents, members and
   assert.equal((await f.call('/api/workspace',owner)).data.businesses[0].params.name,'Second company only');assert.equal((await f.call('/api/workspace',member)).data.businesses[0].params.name,'Private robot project');
   assert.equal((await f.call('/api/businesses/same-id/pilot/export',owner)).data.pilot.events.length,0);
   assert.equal((await f.call('/api/businesses/same-id/operations/export',owner)).data.usage.totals.requests,0);
+  assert.equal((await f.call('/api/businesses/same-id/pilots',owner)).data.pilots.length,0);
+  for(const suffix of ['', '/export?mode=operator','/reports/'+randomUUID()+'/markdown?mode=operator'])assert.equal((await f.call('/api/businesses/same-id/pilots/'+comparisonId+suffix,owner)).status,404);
+  assert.equal((await f.call('/api/businesses/same-id/pilots/'+comparisonId,member)).status,200);
+  assert.equal((await f.call('/api/businesses/same-id/pilots')).status,401);
+  assert.equal((await f.call('/api/businesses/same-id/pilots/'+comparisonId+'/tools',{...owner,scope:old.scope,method:'POST',body:{requestId:randomUUID(),expectedRevision:1,name:'Wrong context',version:'v1'}})).status,409);
+
   assert.equal((await f.call('/api/businesses/same-id/operations/limits',{...owner,scope:old.scope,method:'PUT',body:{expectedRevision:0,requestLimit:2,tokenLimit:null,mediaLimit:null}})).status,409);
   assert.equal((await f.call('/api/businesses/same-id/operations/export')).status,401);
 
