@@ -1,7 +1,7 @@
 'use strict';
 
 window.BusinessViews = (() => {
-  const phaseLabels = ['Product Market Fit', 'Go-To-Market', 'Marketing', 'Sales'];
+  const phaseLabels = ['PMF preparation', 'Go-To-Market', 'Marketing', 'Sales'];
   const profiles = {
     robot: {
       label: 'ROBOTICS & AUTOMATION', icon: 'robot', color: 'robot',
@@ -87,7 +87,7 @@ window.BusinessViews = (() => {
     const date = new Date(parts[0], parts[1] - 1, parts[2]);
     return Number.isNaN(date.getTime()) ? esc(value) : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
   };
-  const status = record => record.archivedAt?['Archived','']:isOperating(record) ? ['Operating', 'complete'] : record.meta?.status === 'validation' ? ['Validated', ''] : ['Not started', ''];
+  const status = record => record.archivedAt?['Archived','']:isOperating(record) ? ['Operating', 'complete'] : record.meta?.status === 'validation' ? ['Preparation complete', ''] : ['Not started', ''];
   const phaseStatus = value => ({ complete: 'Complete', running: 'In progress', paused: 'Paused', idle: 'Not started' })[value] || 'Not started';
   const safeMoney = value => money(Number(value) || 0);
 
@@ -168,7 +168,7 @@ window.BusinessViews = (() => {
 
   function activities(record) {
     const m = values(record), activity = m.activity || [];
-    return `<section class="panel business-activity-panel"><div class="business-panel-heading"><div><div class="eyebrow">BUSINESS ACTIVITY LOG</div><h2>Recent activity</h2></div>${ico('clock')}</div><ol class="business-activity">${activity.length ? activity.map((a, i) => `<li class="business-activity-item"><span class="business-activity-dot ${i === 0 ? 'current' : ''}"></span><div><span class="business-activity-date">${dateLabel(a.date)}</span><h3>${esc(a.label)}</h3><p>${esc(a.description)}</p></div></li>`).join('') : `<li class="business-activity-item"><span class="business-activity-dot current"></span><div><span class="business-activity-date">${dateLabel(m.preparedOn)}</span><h3>Project preparation</h3><p>Input parameters are ready. Product Market Fit is the next step.</p></div></li>`}</ol></section>`;
+    return `<section class="panel business-activity-panel"><div class="business-panel-heading"><div><div class="eyebrow">BUSINESS ACTIVITY LOG</div><h2>Recent activity</h2></div>${ico('clock')}</div><ol class="business-activity">${activity.length ? activity.map((a, i) => `<li class="business-activity-item"><span class="business-activity-dot ${i === 0 ? 'current' : ''}"></span><div><span class="business-activity-date">${dateLabel(a.date)}</span><h3>${esc(a.label)}</h3><p>${esc(a.description)}</p></div></li>`).join('') : `<li class="business-activity-item"><span class="business-activity-dot current"></span><div><span class="business-activity-date">${dateLabel(m.preparedOn)}</span><h3>Project preparation</h3><p>Input parameters are ready. Opportunity research / PMF preparation is the next step.</p></div></li>`}</ol></section>`;
   }
 
   function nextAction(record) {

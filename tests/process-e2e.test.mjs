@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac,randomUUID} from 'node:crypto';
+import {createProjectInsights} from '../server/project-insights.mjs';
 import {createApi} from '../server/api.mjs';
 import {openSqliteDatabase} from '../server/sqlite.mjs';
 import {createRuntimeEngine} from '../server/live-runtime.mjs';
@@ -17,7 +18,7 @@ import {emailMock} from './fixtures/sales-email.mjs';
 
 const origin='https://businessengine.test',scope='/api/businesses/process-project',DAY=86400000;
 
-for(const count of [1,7])test(`complete ${count}-plan workflow preserves candidates, enquiries, proposals and receipts across stage boundaries`,async t=>{
+for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1,website:'https://factory.example.org/'}])test(`complete ${count}-plan ${website?'existing-website':'generated-website'} workflow preserves candidates, enquiries, proposals and receipts across stage boundaries`,async t=>{
   let timestamp=Date.UTC(2026,11,11,10);
   const now=()=>timestamp,db=openSqliteDatabase(':memory:'),social=postizMock(),email=emailMock(),draftCalls=[];
   const agents=simulation.agentDefinitions.filter(agent=>brief.agentIds.includes(agent.id));
@@ -26,12 +27,12 @@ for(const count of [1,7])test(`complete ${count}-plan workflow preserves candida
   const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,now});
   const automation=createSalesAutomation({db,configuration:()=>({ready:true,provider:'openai',model:'test-model',tokenLimit:100000,client:salesDraftMock({calls:draftCalls})}),now});
   const delivery=createSalesEmail({db,client:email,now}),sales=createSalesService({db,automation,delivery,now});
-  const api=createApi({db,engine:runtime,marketing,sales,now,durations:[1,1,1,1]});
+  const api=createApi({db,engine:runtime,marketing,sales,insights:createProjectInsights({db,now}),now,durations:[1,1,1,1]});
   t.after(async()=>{await delivery.close();await automation.close();await marketing.close();await runtime.close();db.close();});
   const request=(path,method='GET',body)=>api.fetch(new Request(origin+path,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'owner');
   const call=async(path,method='GET',body)=>{const response=await request(path,method,body),data=await response.json();assert.ok(response.ok,`${method} ${path}: ${JSON.stringify(data)}`);return data;};
   const project=async()=>(await call('/api/workspace')).businesses[0];
-  await call('/api/businesses','POST',{record:{id:'process-project',created:true,params:{...brief,planCount:count}}});
+  await call('/api/businesses','POST',{record:{id:'process-project',created:true,params:{...brief,website,planCount:count}}});
   for(const stage of [1,2,3]){
     await call(`${scope}/stages/${stage}/start`,'POST',{});
     await api.processDue();
@@ -40,12 +41,13 @@ for(const count of [1,7])test(`complete ${count}-plan workflow preserves candida
   assert.deepEqual([p.results[1].ideas.length,p.results[2].ideas.length,p.results[3].ideas.length],[count,Math.ceil(count/2),Math.ceil(Math.ceil(count/2)/2)]);
   assert.equal(p.phases[2].prepared,true);
   let campaigns=(await call(scope+'/marketing')).campaigns;
-  for(const campaign of campaigns)await call(`${scope}/marketing/campaigns/${campaign.id}/publish`,'POST',{expectedRevision:campaign.revision});
+  for(const campaign of campaigns)if(!website)await call(`${scope}/marketing/campaigns/${campaign.id}/publish`,'POST',{expectedRevision:campaign.revision});
   campaigns=(await call(scope+'/marketing')).campaigns;
-  for(const campaign of campaigns)assert.equal((await marketing.publicFetch(new Request(campaign.publicUrl))).status,200);
+  for(const campaign of campaigns){assert.equal((await marketing.publicFetch(new Request(website?campaign.integration.formUrl:campaign.publicUrl))).status,200);if(website){assert.equal(campaign.domain.websiteUrl,website);assert.equal(campaign.publicUrl,null);assert.ok(campaign.integration.embedCode.includes(campaign.integration.formUrl));assert.equal((await request(`${scope}/marketing/campaigns/${campaign.id}/publish`,'POST',{expectedRevision:campaign.revision})).status,422);}}
   const winner=campaigns[0];
-  const lead=await marketing.publicFetch(new Request(winner.publicUrl+'lead',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({name:'Factory buyer',email:'buyer@example.org',message:'Please quote a supervised robotic inspection pilot.',consent:'yes',source:'linkedin'})}));
+  const lead=await marketing.publicFetch(new Request(website?winner.integration.submitUrl:winner.publicUrl+'lead',{method:'POST',headers:{Origin:website?new URL(website).origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({name:'Factory buyer',email:'buyer@example.org',message:'Please quote a supervised robotic inspection pilot.',consent:'yes',source:'linkedin'})}));
   assert.equal(lead.status,200);
+  await call(scope+'/pilot/events','POST',{id:'workflow-useful-01',kind:'useful_result',stage:3,note:'Received the first test enquiry'});
   const savedEnquiries=await call(scope+'/marketing/campaigns/'+winner.id+'/leads');
   await call(scope+'/marketing/campaigns/'+winner.id+'/leads/'+savedEnquiries.leads[0].id+'/review','POST',{expectedRevision:winner.revision,qualified:true});
   await call(scope+'/marketing/finalize','POST',{expectedProjectRevision:(await project()).revision});
@@ -83,4 +85,5 @@ for(const count of [1,7])test(`complete ${count}-plan workflow preserves candida
   assert.equal(p.salesSummary.receivedCents,200000);assert.equal(p.salesSummary.wonDeals,1);
   assert.equal(p.results[4].ideas[0].id,winner.ideaId);
   const exported=await call(`${scope}/sales/workspaces/${w.id}/export`);assert.equal(exported.receipts.length,1);assert.equal(exported.opportunities.length,1);
+  const pilot=(await call(scope+'/pilot/export')).pilot;assert.equal(pilot.events.length,1);assert.equal(pilot.source,'owner-recorded');assert.ok(pilot.transitions.some(e=>e.stage===3&&e.kind==='prepared'));assert.ok(pilot.stages[0].startedAt);assert.equal(pilot.manualHelpMinutes,0);
 });

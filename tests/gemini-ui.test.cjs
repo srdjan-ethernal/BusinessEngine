@@ -9,7 +9,7 @@ const clone=value=>JSON.parse(JSON.stringify(value));
 function fixture({provider='gemini',searchProvider='tavily',ready=true,reason='',staticDemo=false,fetchHandler}={}){
   const calls=[],nodes=new Map(),storage=new Map();
   const node=selector=>{
-    if(!nodes.has(selector))nodes.set(selector,{innerHTML:'',textContent:'',style:{},dataset:{},open:false,
+    if(!nodes.has(selector))nodes.set(selector,{insertAdjacentHTML(){},innerHTML:'',textContent:'',style:{},dataset:{},open:false,
       classList:{add(){},remove(){},toggle(){}},querySelector:node,querySelectorAll:()=>[],setAttribute(){},removeAttribute(){},addEventListener(){},close(){this.open=false;},showModal(){this.open=true;}});
     return nodes.get(selector);
   };

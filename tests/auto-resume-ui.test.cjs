@@ -10,7 +10,7 @@ const nextAttempt=Date.UTC(2026,11,9,12,30);
 function fixture({staticDemo=false,fetchHandler}={}){
   const calls=[],nodes=new Map(),storage=new Map(),intervals=[];
   const node=selector=>{
-    if(!nodes.has(selector))nodes.set(selector,{innerHTML:'',textContent:'',style:{},dataset:{},open:false,
+    if(!nodes.has(selector))nodes.set(selector,{insertAdjacentHTML(){},innerHTML:'',textContent:'',style:{},dataset:{},open:false,
       classList:{add(){},remove(){},toggle(){}},querySelector:node,querySelectorAll:()=>[],setAttribute(){},removeAttribute(){},addEventListener(){},close(){this.open=false;},showModal(){this.open=true;}});
     return nodes.get(selector);
   };

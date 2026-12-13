@@ -135,6 +135,12 @@
   }
 
   window.BusinessServer = {
+    projectInsights(id){return request('/businesses/'+encodeURIComponent(id)+'/insights');},
+    savedWork(id,offset=0){return request('/businesses/'+encodeURIComponent(id)+'/saved-work?offset='+encodeURIComponent(offset));},
+    savedCheckpoint(id,item){return request('/businesses/'+encodeURIComponent(id)+'/saved-work/artifact?'+new URLSearchParams({runId:item.runId,key:item.key}));},
+    savedArtifactUrl(id,item){if(!configured||!base.startsWith('/')||base.startsWith('//'))throw new Error('Use the same-origin API.');return base+'/businesses/'+encodeURIComponent(id)+'/saved-work/artifact?'+new URLSearchParams({runId:item.runId,ideaId:item.ideaId});},
+    recordPilotObservation(id,body){return request('/businesses/'+encodeURIComponent(id)+'/pilot/events',{method:'POST',body});},
+    exportPilot(id){return request('/businesses/'+encodeURIComponent(id)+'/pilot/export');},
     pitches(id){return request('/businesses/'+encodeURIComponent(id)+'/pitches');},
     requestPitch(id,kind,body){return request('/businesses/'+encodeURIComponent(id)+'/pitches/'+encodeURIComponent(kind)+'/requests',{method:'POST',body});},
     pitch(id,pitchId){return request('/businesses/'+encodeURIComponent(id)+'/pitches/'+encodeURIComponent(pitchId));},

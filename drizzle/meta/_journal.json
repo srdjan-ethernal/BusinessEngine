@@ -139,6 +139,13 @@
       "breakpoints": true,
       "tag": "0019_initial_owner_email",
       "idx": 19
+    },
+    {
+      "when": 1797159600000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0020_project_pilot_events",
+      "idx": 20
     }
   ],
   "dialect": "sqlite",

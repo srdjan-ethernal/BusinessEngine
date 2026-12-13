@@ -1,6 +1,6 @@
 // Shared request service for the local SQLite server and the hosted D1 Worker.
 // Authentication is supplied by the host; owner IDs never come from request JSON.
-export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
+export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, insights=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
   const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
@@ -35,7 +35,8 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   const notArchived = "COALESCE(json_extract(record_json,'$.archivedAt'),0)=0";
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
-  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales}});
+  const insightTransition=(owner,id,stage,kind,fence,timestamp)=>insights?.transitionStatement?[insights.transitionStatement(owner,id,stage,kind,fence,timestamp)]:[];
+  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales},insights:{enabled:!!insights}});
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
   const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
@@ -382,7 +383,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     record.phases = durations.map((duration, index) => {
       const job = jobRows.find(item => item.stage === index + 1);
       const autoResume = liveStage(index+1)?{enabled:!record.archivedAt&&(job?.status==='running'||job?.status==='paused'&&!!job.last_error),intervalMs:AUTO_RESUME_INTERVAL,nextAttemptAt:!record.archivedAt&&job?.status==='paused'&&job.last_error?job.updated_at+AUTO_RESUME_INTERVAL:null}:undefined;
-      return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, ...(job.last_error ? { error: job.last_error } : {}),...(autoResume?{autoResume}:{}) }
+      return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, updatedAt:job.updated_at, ...(job.last_error ? { error: job.last_error } : {}),...(autoResume?{autoResume}:{}) }
         : { status: 'idle', started: 0, elapsed: 0, duration };
     });
     record.results = Object.fromEntries(outputRows.map(output => {
@@ -392,7 +393,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     }));
     if (!record.meta.startedOn && record.phases.every(phase => phase.status === 'complete')) {
       record.meta.status = 'validation';
-      record.meta.nextAction = record.results?.[4]?.provider==='sales'?'Sales validation complete. Review recorded outcomes and launch when ready.':'Validation complete. Ready to launch the demo business.';
+      record.meta.nextAction = record.results?.[4]?.provider==='sales'?'Commercial review complete. Review owner-recorded outcomes and receipts.':'Demo preparation complete. Review simulated results before planning a real test.';
     }
     return record;
   }
@@ -431,7 +432,8 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       const queries = [
         statement("UPDATE jobs SET status=?,started_at=0,elapsed_ms=duration_ms,token=?,last_error=NULL,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running'", output.marketingPrepared===true?'paused':'complete',fence, timestamp, job.owner_id, job.business_id, job.stage, job.token),
         statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, job.owner_id, job.business_id, ...guardValues),
-        ...outputStatements(job.owner_id, job.business_id, job.stage, output, generatedAt, jobGuard, guardValues)
+        ...outputStatements(job.owner_id, job.business_id, job.stage, output, generatedAt, jobGuard, guardValues),
+        ...insightTransition(job.owner_id,job.business_id,job.stage,output.marketingPrepared===true?'prepared':'completed',fence,timestamp)
       ];
       const result = await db.batch(queries);
       return !!result[0]?.meta?.changes;
@@ -443,7 +445,8 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       const publicError=generationError(error);
       await db.batch([
         statement("UPDATE jobs SET status='paused',started_at=0,elapsed_ms=?,token=?,last_error=?,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running'", elapsed, fence, publicError, timestamp, job.owner_id, job.business_id, job.stage, job.token),
-        statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, job.owner_id, job.business_id, job.owner_id, job.business_id, job.stage, fence)
+        statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, job.owner_id, job.business_id, job.owner_id, job.business_id, job.stage, fence),
+        ...insightTransition(job.owner_id,job.business_id,job.stage,'paused',fence,timestamp)
       ]);
       return false;
     } finally { activeCompletions.delete(key);activeJobs.delete(key); }
@@ -614,7 +617,8 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     const elapsed = action === 'pause'&&job.status==='running' ? Math.max(0, Math.min(job.duration_ms, job.elapsed_ms + Math.max(0, timestamp - job.started_at))) : job.elapsed_ms;
     const result = await db.batch([
       statement('UPDATE jobs SET status=?,started_at=?,elapsed_ms=?,token=?,last_error=NULL,updated_at=? WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status=? AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND revision=?)', action === 'start' ? 'running' : 'paused', action === 'start' ? timestamp : 0, elapsed, fence, timestamp, ownerId, id, stage, job.token, job.status, ownerId, id, row.revision),
-      statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, ownerId, id, ownerId, id, stage, fence)
+      statement(`UPDATE businesses SET revision=revision+1,updated_at=? WHERE owner_id=? AND id=? AND ${jobGuard}`, timestamp, ownerId, id, ownerId, id, stage, fence),
+      ...insightTransition(ownerId,id,stage,action==='start'?'started':'paused',fence,timestamp)
     ]);
     if (!result[0]?.meta?.changes) {
       const latest = await business(ownerId, id);
@@ -695,7 +699,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     return json(await workspace(ownerId));
   }
 
-  async function fetch(request, ownerId) {
+  async function fetch(request, ownerId, actorId=null) {
     try {
       if (typeof ownerId !== 'string' || !ownerId || ownerId.length > 256) fail(401, 'Sign in to open your workspace.');
       const url = new URL(request.url);
@@ -720,6 +724,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
       if (!validId(id)) fail(400, 'Invalid business ID.');
       const suffix = match[2] || '';
+      if(/^(?:insights$|saved-work(?:\/|$)|pilot(?:\/|$))/.test(suffix)){if(!insights)fail(422,'Project insights require the Node/Hetzner server workspace.');try{return await insights.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}
       if(method==='GET'&&suffix==='website-context'){const b=await first('SELECT record_json FROM businesses WHERE owner_id=? AND id=?',ownerId,id);if(!b)fail(404,'Business not found.');const website=JSON.parse(b.record_json).params.website;const saved=website?await first('SELECT snapshot_json FROM website_contexts WHERE owner_id=? AND business_id=? AND website_url=?',ownerId,id,website):null;return json({website:website||null,context:saved?JSON.parse(saved.snapshot_json):null});}
       if(method==='POST'&&suffix==='archive')return await archive(ownerId,id,await body(request));
       if(method!=='GET'&&method!=='DELETE'&&JSON.parse((await findBusiness(ownerId,id)).record_json).archivedAt)fail(409,'This project is archived. Restore it before making changes.');

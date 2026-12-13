@@ -42,6 +42,10 @@ test('company scope isolates identical project IDs, logs, documents, members and
   const f=await fixture(t);let owner=await f.login();
   assert.equal((await f.call('/api/businesses',{...owner,method:'POST',body:{record:record('same-id')}})).status,201);
   assert.equal((await f.call('/api/company/users',{...owner,method:'POST',body:{email:'member@example.test',name:'Member',password:'member-password',role:'member'}})).status,201);
+  const observation={id:'saas-pilot-observation',kind:'decision',stage:1,usage:'internal_pilot',note:'Private team decision'};
+  assert.equal((await f.call('/api/businesses/same-id/pilot/events',{...owner,method:'POST',body:observation})).status,201);
+  const pilot=await f.call('/api/businesses/same-id/pilot/export',owner);assert.equal(pilot.data.pilot.events[0].actorId,owner.profile.user.id);
+  assert.equal((await f.call('/api/businesses/same-id/insights')).status,401);
   const member=await f.login('member@example.test','member-password');assert.equal((await f.call('/api/workspace',member)).data.businesses.length,1);
   assert.equal((await f.call('/api/company/users',member)).status,403);assert.equal((await f.call('/api/companies',{...member,method:'POST',body:{name:'Forbidden'}})).status,403);
   const company=await f.call('/api/companies',{...owner,method:'POST',body:{name:'Second tenant'}});assert.equal(company.status,201);
@@ -55,6 +59,9 @@ test('company scope isolates identical project IDs, logs, documents, members and
   assert.equal((await f.call('/api/businesses',{...owner,scope:null,method:'POST',body:{record:record('missing-scope')}})).status,409);
   const second=record('same-id');second.params.name='Second company only';assert.equal((await f.call('/api/businesses',{...owner,method:'POST',body:{record:second,ownerId:'hetzner-owner',companyId:'hetzner-owner'}})).status,201);
   assert.equal((await f.call('/api/workspace',owner)).data.businesses[0].params.name,'Second company only');assert.equal((await f.call('/api/workspace',member)).data.businesses[0].params.name,'Private robot project');
+  assert.equal((await f.call('/api/businesses/same-id/pilot/export',owner)).data.pilot.events.length,0);
+  assert.equal((await f.call('/api/businesses/same-id/pilot/export',member)).data.pilot.events[0].note,'Private team decision');
+  assert.equal((await f.call('/api/businesses/same-id/pilot/events',{...owner,scope:old.scope,method:'POST',body:observation})).status,409);
   assert.equal((await f.call('/api/company/users',owner)).data.users.length,1);
   await f.call('/api/company/users',{...owner,method:'POST',body:{email:'member@example.test',name:'Overwritten?',password:'hijacked-password',role:'member'}});
   await f.login('member@example.test','member-password');assert.equal((await f.call('/api/auth/login',{method:'POST',body:{email:'member@example.test',password:'hijacked-password'}})).status,401);

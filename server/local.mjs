@@ -1,3 +1,4 @@
+import {createProjectInsights} from './project-insights.mjs';
 import {createWebsiteResearch} from './website-context.mjs';
 import {createSaasAuth} from './saas-auth.mjs';
 import {publicDemoFetch} from './public-demo.mjs';
@@ -53,7 +54,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const pitches=createProjectPitches({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesAutomation=createSalesAutomation({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesEmail=createSalesEmail({db,env:runtimeEnv,...(emailClient?{client:emailClient}:{})});
-  const api = createApi({db, engine, marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
+  const api = createApi({db, engine, insights:createProjectInsights({db}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;
@@ -160,7 +161,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
           ...(!['GET','HEAD'].includes(incoming.method) ? {body:Buffer.concat(chunks)} : {})});
         // Identity comes from the host's authorizer, never from client JSON or
         // caller-supplied platform/forwarded identity headers.
-        response = await api.fetch(request, ownerId);
+        response = await api.fetch(request, ownerId, identity?.user_id);
       } else {
         const file = productHome?'marketing.html':url.pathname==='/'||url.pathname==='/app'?'index.html':url.pathname==='/login'?'login.html':url.pathname==='/company'?'company.html':url.pathname==='/admin'?'admin.html':decodeURIComponent(url.pathname.slice(1));
         if (!['GET','HEAD'].includes(incoming.method)) response = new Response('Method not allowed', {status:405});
