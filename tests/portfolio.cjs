@@ -9,7 +9,7 @@ const LEGACY = 'forge-business-engine-v1';
 const INITIAL_TIME = Date.UTC(2026, 9, 11, 10, 0);
 const defaultedParameters=params=>({...params,startStep:params.startStep??2,businessPlanId:params.businessPlanId||'',gtmDocumentId:params.gtmDocumentId||'',innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity,planCount:params.planCount??100,agentIds:params.agentIds??['technical','research','pmf','product','market','finance','economics','vc','angel','exit','gtm','marketing','sales','pricing','content','partnerships','legal','operations','delivery','support','data','risk']});
 
-function boot(initialStorage = {}) {
+function boot(initialStorage = {}, windowOptions = {}) {
   let now = INITIAL_TIME;
   const stored = { ...initialStorage };
   class DemoClock extends Date {
@@ -34,7 +34,7 @@ function boot(initialStorage = {}) {
       getItem: key => stored[key] || null,
       setItem: (key, value) => { stored[key] = value; },
     },
-    document, window: { scrollTo() {} }, location: { hash: '#businesses' },
+    document, window: { scrollTo() {}, ...windowOptions }, location: { hash: '#businesses' },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
   });
   const run = code => vm.runInContext(code, context);
@@ -54,6 +54,21 @@ function boot(initialStorage = {}) {
 }
 
 const app = boot();
+// A public demo ignores prior browser workspaces, legacy caches and signed-in identity.
+const privateStorage={
+  [STORAGE]:JSON.stringify({version:2,businesses:[],activeId:null}),
+  [LEGACY]:JSON.stringify({created:true,params:{name:'Private legacy project'},phases:[{},{},{},{}]}),
+  'businessengine:private-company:private-user':'private tenant cache'
+};
+const demo=boot(privateStorage,{BUSINESS_ENGINE_DEMO:true,BUSINESS_ENGINE_TENANT:{company:{id:'private-company'},user:{id:'private-user'}},BUSINESS_ENGINE_API:'/api',BusinessServer:{}});
+assert.equal(demo.run('tenantContext'),null);
+assert.equal(demo.run('serverConfigured'),false);
+assert.deepEqual(demo.json('portfolio.businesses.map(b=>b.params.name)'),['Robot factory','Dropshipping','Amazon referrals']);
+demo.run('persist()');
+assert.equal(JSON.parse(demo.stored['businessengine-public-demo-v1']).businesses.length,3);
+for(const [key,value] of Object.entries(privateStorage))assert.equal(demo.stored[key],value);
+const revisited=boot(demo.stored,{BUSINESS_ENGINE_DEMO:true});
+assert.equal(revisited.run('portfolio.businesses.length'),3);
 const { run, json } = app;
 assert.deepEqual(json('portfolio.businesses.map(b=>b.params.name)'), [
   'Robot factory', 'Dropshipping', 'Amazon referrals',

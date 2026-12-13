@@ -1,5 +1,6 @@
 import {createWebsiteResearch} from './website-context.mjs';
 import {createSaasAuth} from './saas-auth.mjs';
+import {publicDemoFetch} from './public-demo.mjs';
 import {createServer} from 'node:http';
 import {createClientAddressResolver} from './client-address.mjs';
 import {readFile, mkdir} from 'node:fs/promises';
@@ -99,6 +100,8 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
       let ownerId = 'local-owner';
       let identity=null;
       const reply=async response=>{outgoing.writeHead(response.status,{...Object.fromEntries(response.headers),...securityHeaders});outgoing.end(incoming.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));};
+      const demoResponse=await publicDemoFetch(url,incoming.method);
+      if(demoResponse){await reply(demoResponse);return;}
       if(saas&&!publicSite&&!publicEmail&&!publicProduct){
         identity=await saas.current(new Request(url,{headers:incoming.headers}));
         const accountRoute=/^\/api\/(?:admin(?:\/|$)|auth(?:\/|$)|company(?:\/|$)|companies$)/.test(url.pathname);

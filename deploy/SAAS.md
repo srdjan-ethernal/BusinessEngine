@@ -25,6 +25,8 @@ The old Basic authorizer remains available only by explicitly setting `BUSINESS_
 
 ## Public product pages
 
+`/demo/` is a public interactive browser demo with three sample businesses, accessible through **Try demo** without sign-in. The demo uses simulated stages, a separate browser cache and a runtime with no API or company identity, even for signed-in visitors. It cannot import browser samples into a company, read private projects or start provider calls. `/demo` redirects to `/demo/`; only explicitly listed demo frontend assets are public under that prefix.
+
 On the SaaS server, `/` is the public product landing page. `/marketing.html` remains an alias, and Log in buttons point to `https://5.222.85.53/login`. Successful sign-in opens `/app` (or `/admin` when the platform administrator's selected company is inactive). The workspace stays protected at `/app`; `/index.html` remains a protected compatibility URL. `/app/` redirects to `/app` so relative asset URLs resolve correctly. Company and admin links back to My businesses also use `/app`.
 
 The root landing page, marketing page, investment page and their shared `project-pages.css` stylesheet are public static brochure assets. The workspace, runtime configuration, company/admin screens and account/project APIs still require authentication. The same landing content is published through GitHub Pages; the GitHub Pages root remains the separate browser demo. The explicit legacy Basic-auth mode retains its earlier protected root workspace for rollback compatibility.

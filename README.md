@@ -94,6 +94,8 @@ The hosted Worker remains a simulation: it persists elapsed time and finalizes d
 
 ## Static demo
 
+The SaaS server also serves the public interactive demo at **`/demo/`**, linked from **Try demo** on the landing page. No account is required. It includes Robot factory, Dropshipping and Amazon referrals, with simulated stages and browser-local changes. Its separate demo cache ignores existing browser and company workspaces; it never loads a company session or calls the project APIs.
+
 Open `index.html` directly, or serve this directory with any static HTTP server. The checked-in `runtime-config.js` sets `window.BUSINESS_ENGINE_API` to `null`, so static mode keeps the existing browser-local behavior and makes no backend requests.
 
 The local server and hosted Worker serve a runtime configuration pointing to their same-origin `/api`. Server mode shows connection errors and retries rather than silently treating failed server writes as saved browser data.
