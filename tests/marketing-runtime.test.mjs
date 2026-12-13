@@ -32,6 +32,24 @@ async function fixture({count=1,fail,mutate,registrar=registrarMock(),website=''
  for(const stage of [1,2]){assert.equal((await start(stage)).status,200);assert.equal((await api.processDue()).completed,1);}
  return {db,calls,social,registrar,automation,salesCalls,runtime,marketing,api,raw,call,project,start,snapshot,scope,now:()=>timestamp,advance:ms=>timestamp+=ms,async prepare(){await start(3);await api.processDue();},async action(c,action,body={}){return call(scope+'/campaigns/'+c.id+'/'+action,'POST',{expectedRevision:c.revision,...body});},async close(){await automation?.close();await marketing.close();await runtime.close();db.close();}};
 }
+test('project media cap admits one version, preserves retry identity and blocks a second credit request',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();await f.call(f.scope+'/connection','POST',{apiKey:'mock-postiz-key'});let c=(await f.snapshot()).campaigns[0];
+ await f.db.prepare("INSERT INTO project_limits(owner_id,business_id,media_limit,updated_at) VALUES('owner','marketing-project',1,1)").run();
+ const [first,second]=c.posts.filter(p=>p.platform==='linkedin'),requestId=randomUUID(),body={requestId,kind:'image',prompt:'A supervised robotic inspection pilot in a factory.',useCredits:true};
+ const generate=(post,extra={})=>f.call(f.scope+'/campaigns/'+c.id+'/posts/'+post.id+'/media/generate','POST',{expectedRevision:c.revision,...body,...extra});
+ assert.equal((await generate(first)).status,202);c=(await f.snapshot()).campaigns[0];assert.equal((await generate(first)).status,202);
+ const denied=await generate(second,{requestId:randomUUID()});assert.equal(denied.status,422);assert.match(denied.body.error,/cap/);
+ await f.marketing.processDue();await f.marketing.drain();assert.equal(f.social.generated.length,1);
+ const readiness=await f.marketing.readiness('owner','marketing-project');assert.equal(readiness.connected,true);assert.equal(readiness.accountCount,6);assert.equal(readiness.campaigns.length,1);
+});
+
+test('lowering a media cap before dispatch holds queued generations without another provider call',async t=>{
+ const f=await fixture();t.after(()=>f.close());await f.prepare();await f.call(f.scope+'/connection','POST',{apiKey:'mock-postiz-key'});let c=(await f.snapshot()).campaigns[0];
+ for(const post of c.posts.filter(p=>p.platform==='linkedin').slice(0,2)){assert.equal((await f.call(f.scope+'/campaigns/'+c.id+'/posts/'+post.id+'/media/generate','POST',{expectedRevision:c.revision,requestId:randomUUID(),kind:'image',prompt:'A supervised robotic inspection pilot in a factory.',useCredits:true})).status,202);c=(await f.snapshot()).campaigns[0];}
+ await f.db.prepare("INSERT INTO project_limits(owner_id,business_id,media_limit,updated_at) VALUES('owner','marketing-project',1,1)").run();await f.marketing.processDue();await f.marketing.drain();assert.equal(f.social.generated.length,0);
+ assert.equal((await f.db.prepare("SELECT COUNT(*) n FROM marketing_media_jobs WHERE status='failed'").first()).n,2);
+});
+
 test('stage three prepares real website and 18 six-network drafts, saves chosen reviews and waits for measured finalization',async t=>{
  const f=await fixture();t.after(()=>f.close());await f.start(3);await f.snapshot();assert.equal(f.calls.length,0);await f.api.processDue();
  const project=await f.project();assert.equal(project.phases[2].status,'paused');assert.equal(project.phases[2].prepared,true);assert.equal(project.phases[2].progress,100);assert.equal(project.phases[2].autoResume.enabled,false);assert.equal(project.results[3].provider,'openai');assert.deepEqual(project.results[3].selectedIds,[]);assert.equal(project.results[3].ideas[0].metricScore,null);

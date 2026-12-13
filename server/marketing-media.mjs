@@ -1,3 +1,4 @@
+import {mediaBudgetGuard} from './project-budget.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {MarketingError,publicMediaUrl} from './postiz-client.mjs';
 const hash=value=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
@@ -46,10 +47,11 @@ export function createMarketingMedia({db,client,now=Date.now,getConnection,decod
    if(!client[body.kind==='image'?'generateImage':'generateVideo'])fail('Media generation is unavailable on this Postiz connector.');
    const connection=await getConnection(owner,business);if(!connection)fail('Connect Postiz before generating media.');
    if(await one("SELECT id FROM marketing_media_jobs WHERE post_id=? AND status IN ('queued','running')",post.id))fail('This post already has a generation in progress. Wait for it to finish.',409);
+   const budget=mediaBudgetGuard(owner,business);if(!await one(`SELECT 1 WHERE ${budget.sql}`,...budget.args))fail('Project media request cap reached. Review Usage and limits.');
    c.operationToken=randomUUID();await mutate(c,body,'last_sync_at=last_sync_at',[],[
-    st("INSERT INTO marketing_media_jobs(id,post_id,campaign_id,kind,version,status,input_json,input_hash,connection_hash,content_hash,created_at,updated_at) SELECT ?,?,?,?,COALESCE((SELECT MAX(version)+1 FROM marketing_media_jobs WHERE post_id=?),1),'queued',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",body.requestId,post.id,c.id,body.kind,post.id,encoded,digest,connectionHash(connection),postHash(post),now(),now(),c.id,c.operationToken),
-    st("UPDATE marketing_posts SET status='draft',updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",now(),post.id,c.id,c.operationToken)
-   ]);await event(c.id,post.id,'media_generation_requested',{generationId:body.requestId,kind:body.kind});return json({generation:metadata(await one('SELECT * FROM marketing_media_jobs WHERE id=?',body.requestId))},202);
+    st(`INSERT INTO marketing_media_jobs(id,post_id,campaign_id,kind,version,status,input_json,input_hash,connection_hash,content_hash,created_at,updated_at) SELECT ?,?,?,?,COALESCE((SELECT MAX(version)+1 FROM marketing_media_jobs WHERE post_id=?),1),'queued',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?) AND ${budget.sql}`,body.requestId,post.id,c.id,body.kind,post.id,encoded,digest,connectionHash(connection),postHash(post),now(),now(),c.id,c.operationToken,...budget.args),
+    st("UPDATE marketing_posts SET status='draft',updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?) AND EXISTS(SELECT 1 FROM marketing_media_jobs WHERE id=?)",now(),post.id,c.id,c.operationToken,body.requestId)
+   ]);if(!await one('SELECT id FROM marketing_media_jobs WHERE id=?',body.requestId))fail('Project media request cap reached. Refresh the campaign and review Usage and limits.',409);await event(c.id,post.id,'media_generation_requested',{generationId:body.requestId,kind:body.kind});return json({generation:metadata(await one('SELECT * FROM marketing_media_jobs WHERE id=?',body.requestId))},202);
   }
   if(!job)fail('Media generation not found.',404);
   if(match[5]==='approve'){
@@ -57,12 +59,14 @@ export function createMarketingMedia({db,client,now=Date.now,getConnection,decod
    if(body.reviewed!==true||body.fingerprint!==fingerprint(job,post))fail('Review this exact media result and current post before approving it.',409);
    const latest=await one('SELECT id FROM marketing_media_jobs WHERE post_id=? ORDER BY version DESC LIMIT 1',post.id);if(latest?.id!==job.id)fail('Review the latest generation for this post.',409);
    const attached=[{url:job.media_url,type:job.kind,aiGenerated:true,generationId:job.id}];
+   const budget=mediaBudgetGuard(owner,business);if(!await one(`SELECT 1 WHERE ${budget.sql}`,...budget.args))fail('Project media request cap reached. Review Usage and limits.');
    c.operationToken=randomUUID();await mutate(c,body,'last_sync_at=last_sync_at',[],[
     st("UPDATE marketing_media_jobs SET status='approved',approved_hash=?,approved_at=?,updated_at=? WHERE id=? AND status='ready' AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",postHash(post,attached),now(),now(),job.id,c.id,c.operationToken),
     st("UPDATE marketing_posts SET media_json=?,status='draft',updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",JSON.stringify(attached),now(),post.id,c.id,c.operationToken)
    ]);await event(c.id,post.id,'generated_media_approved',{generationId:job.id,kind:job.kind});return json({ok:true});
   }
   if(match[5]==='reject'){
+   const budget=mediaBudgetGuard(owner,business);if(!await one(`SELECT 1 WHERE ${budget.sql}`,...budget.args))fail('Project media request cap reached. Review Usage and limits.');
    c.operationToken=randomUUID();await mutate(c,body,'last_sync_at=last_sync_at',[],[st("UPDATE marketing_media_jobs SET status='rejected',lease_token='',lease_expires=0,updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",now(),job.id,c.id,c.operationToken),st("UPDATE marketing_posts SET media_json='[]',status='draft',updated_at=? WHERE id=? AND json_extract(media_json,'$[0].generationId')=? AND EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=? AND mutation_token=?)",now(),post.id,job.id,c.id,c.operationToken)]);active.get(job.id)?.controller.abort();await event(c.id,post.id,'generated_media_rejected',{generationId:job.id});return json({ok:true});
   }fail('Media action not found.',404);
  }
@@ -74,8 +78,9 @@ export function createMarketingMedia({db,client,now=Date.now,getConnection,decod
    const connection=await getConnection(current.c.owner_id,current.c.business_id);if(!connection||connectionHash(connection)!==job.connection_hash)fail('Postiz connection changed. Request a new version after reconnecting.');
    const secret=decodeSecret(connection),values=JSON.parse(job.input_json);
    if(!await one("SELECT id FROM marketing_media_jobs WHERE id=? AND status='running' AND lease_token=?",job.id,lease))throw new DOMException('Generation stopped.','AbortError');
+   const budget=mediaBudgetGuard(current.c.owner_id,current.c.business_id,false);if(!await one(`SELECT 1 WHERE ${budget.sql}`,...budget.args))fail('Project media cap changed before dispatch. Review Usage and limits.');
    controller.signal.throwIfAborted();sent=true;await event(job.campaign_id,job.post_id,'media_generation_started',{generationId:job.id,kind:job.kind});
-   const result=await client[job.kind==='image'?'generateImage':'generateVideo'](secret,values,controller.signal,async()=>{controller.signal.throwIfAborted();const current=await valid(job),connection=current?await getConnection(current.c.owner_id,current.c.business_id):null;if(!current||connectionHash(connection)!==job.connection_hash||!await one("SELECT id FROM marketing_media_jobs WHERE id=? AND status='running' AND lease_token=?",job.id,lease))throw new DOMException('Generation stopped before provider dispatch.','AbortError');});
+   const result=await client[job.kind==='image'?'generateImage':'generateVideo'](secret,values,controller.signal,async()=>{controller.signal.throwIfAborted();if(!await one(`SELECT 1 WHERE ${budget.sql}`,...budget.args))fail('Project media cap changed before provider dispatch. Review Usage and limits.');const current=await valid(job),connection=current?await getConnection(current.c.owner_id,current.c.business_id):null;if(!current||connectionHash(connection)!==job.connection_hash||!await one("SELECT id FROM marketing_media_jobs WHERE id=? AND status='running' AND lease_token=?",job.id,lease))throw new DOMException('Generation stopped before provider dispatch.','AbortError');});
    if(!result?.id||!publicMediaUrl(result.url))throw new Error('Unconfirmed result');
    const latest=await valid(job),connectionNow=latest?await getConnection(latest.c.owner_id,latest.c.business_id):null;
    if(!latest||connectionHash(connectionNow)!==job.connection_hash)throw new DOMException('Campaign or connection changed.','AbortError');

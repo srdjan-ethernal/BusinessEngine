@@ -1,3 +1,4 @@
+import {projectBudgetGuard} from './project-budget.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {createOpenAIClient, OpenAIRequestError} from './openai-client.mjs';
 import {createGeminiClient} from './gemini-client.mjs';
@@ -227,11 +228,12 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
         async reserveRequest(meta={}){
           await check();const reservation=randomUUID();
           const reserved=Math.ceil(Math.max(0,Number(meta.estimatedInputTokens)||0)+Math.max(0,Number(meta.maxOutputTokens)||0)+(meta.webSearch?25000:1024));
+          const budget=projectBudgetGuard(ownerId,businessId,reserved);
           const results=await db.batch([
-            statement(`INSERT INTO pmf_requests(id,run_id,reserved_tokens,status,created_at) SELECT ?,?,?,'reserved',? WHERE EXISTS(SELECT 1 FROM pmf_runs WHERE ${guard} AND requests<request_limit AND tokens+reserved_tokens+?<=token_limit)`,reservation,run.id,reserved,now(),...args(),reserved),
+            statement(`INSERT INTO pmf_requests(id,run_id,reserved_tokens,status,created_at) SELECT ?,?,?,'reserved',? WHERE EXISTS(SELECT 1 FROM pmf_runs WHERE ${guard} AND requests<request_limit AND tokens+reserved_tokens+?<=token_limit AND ${budget.sql})`,reservation,run.id,reserved,now(),...args(),reserved,...budget.args),
             statement('UPDATE pmf_runs SET requests=requests+1,reserved_tokens=reserved_tokens+?,updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM pmf_requests WHERE id=?)',reserved,now(),run.id,reservation)
           ]);
-          if(!results[0].meta?.changes){await check();const error=new OpenAIRequestError('This research run reached its configured request or token budget. Increase its limit on the server before resuming.','budget');throw error;}
+          if(!results[0].meta?.changes){await check();const error=new OpenAIRequestError('A project-wide or research-run request/token budget limit was reached. Review Usage and limits and the server run settings before resuming.','budget');throw error;}
           return reservation;
         },
         async recordUsage(usage={}){

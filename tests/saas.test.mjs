@@ -60,6 +60,10 @@ test('company scope isolates identical project IDs, logs, documents, members and
   const second=record('same-id');second.params.name='Second company only';assert.equal((await f.call('/api/businesses',{...owner,method:'POST',body:{record:second,ownerId:'hetzner-owner',companyId:'hetzner-owner'}})).status,201);
   assert.equal((await f.call('/api/workspace',owner)).data.businesses[0].params.name,'Second company only');assert.equal((await f.call('/api/workspace',member)).data.businesses[0].params.name,'Private robot project');
   assert.equal((await f.call('/api/businesses/same-id/pilot/export',owner)).data.pilot.events.length,0);
+  assert.equal((await f.call('/api/businesses/same-id/operations/export',owner)).data.usage.totals.requests,0);
+  assert.equal((await f.call('/api/businesses/same-id/operations/limits',{...owner,scope:old.scope,method:'PUT',body:{expectedRevision:0,requestLimit:2,tokenLimit:null,mediaLimit:null}})).status,409);
+  assert.equal((await f.call('/api/businesses/same-id/operations/export')).status,401);
+
   assert.equal((await f.call('/api/businesses/same-id/pilot/export',member)).data.pilot.events[0].note,'Private team decision');
   assert.equal((await f.call('/api/businesses/same-id/pilot/events',{...owner,scope:old.scope,method:'POST',body:observation})).status,409);
   assert.equal((await f.call('/api/company/users',owner)).data.users.length,1);

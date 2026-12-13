@@ -57,6 +57,16 @@ test('static mode starts without API requests and keeps browser simulation', () 
   assert.equal(app.calls.length, 0);
 });
 
+test('research preflight blocks only the selected research action and never starts a job on a failed read',async()=>{
+ const app=harness(true,()=>{throw Error('Unexpected network request');});
+ app.run(`selectBusiness('amazon-referrals');state.created=true;serverReady=true;serverCapabilities={pmf:{provider:'simulation',ready:true},operations:{enabled:true}};window.started=[];serverMutation=async action=>{try{await action();}catch(error){window.preflightError=error.message;}};window.BusinessServer.stage=async(...args)=>window.started.push(args);`);
+ app.run(`window.BusinessServer.projectOperations=async()=>({readiness:{actions:[{id:'research-1',state:'blocked',checks:[{ok:false,detail:'Project cap reached.'}]},{id:'send-email',state:'blocked',checks:[]}]}});`);
+ await app.run('runPhase(0)');assert.equal(app.run('window.started.length'),0);assert.equal(app.run('window.preflightError'),'Project cap reached.');
+ app.run(`window.BusinessServer.projectOperations=async()=>({readiness:{actions:[{id:'research-1',state:'ready',checks:[]},{id:'send-email',state:'blocked',checks:[]},{id:'publish-social',state:'blocked',checks:[]}]}});`);
+ await app.run('runPhase(0)');assert.equal(app.run('window.started.length'),1);assert.equal(app.run('window.started[0][0]'),'amazon-referrals');
+ app.run(`window.BusinessServer.projectOperations=async()=>{throw Error('Server unavailable');};`);await app.run('runPhase(0)');assert.equal(app.run('window.started.length'),1);assert.equal(app.run('window.preflightError'),'Server unavailable');
+});
+
 test('configured mode imports once and then trusts canonical server records', async () => {
   let imported = false, canonical;
   const app = harness(true, async (url, options) => {

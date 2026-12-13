@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {salesFixture} from './fixtures/sales.mjs';
 import {salesDraftMock,marketingSalesInput} from './fixtures/sales-ai.mjs';
+
+test('Sales drafting respects project-wide research usage and requires a new reviewed attempt after raising the cap',async t=>{
+ const {f}=await fixture(t);await marketingSalesInput(f);
+ await f.db.prepare("UPDATE pmf_runs SET requests=1,tokens=500 WHERE id='sales-marketing'").run();
+ await f.db.prepare("INSERT INTO project_limits(owner_id,business_id,request_limit,updated_at) VALUES('owner','sales-project',1,1)").run();
+ await f.start();await f.automation.processDue();await f.automation.drain();await refresh(f);
+ assert.equal(f.snapshot.workspace.quotes.length,0);const job=f.snapshot.workspace.draftJobs[0];assert.equal(job.status,'failed');assert.equal(job.requests,0);assert.match(job.error,/project-wide/);
+ assert.equal((await f.db.prepare("SELECT COUNT(*) n FROM ai_communication_logs WHERE event='request_started'").first()).n,0);
+ await f.db.prepare('UPDATE project_limits SET request_limit=2').run();const opportunity=f.snapshot.workspace.opportunities[0];await f.action('opportunities/'+opportunity.id+'/prepare');await f.automation.processDue();await f.automation.drain();await refresh(f);
+ assert.equal(f.snapshot.workspace.quotes.length,1);assert.equal((await f.db.prepare('SELECT SUM(requests) n FROM sales_ai_jobs').first()).n,1);
+});
 import {createSalesAutomation} from '../server/sales-automation.mjs';
 const contact={candidateId:1,name:'Ada Buyer',email:'ada@example.com',stage:'qualified',notes:'We need a supervised inspection pilot.',estimatedCents:0};
 async function fixture(t,options={}){const calls=[],client=salesDraftMock({calls,...options}),settings={ready:true,client,provider:'openai',model:'test-model',tokenLimit:100000},clock={time:Date.UTC(2026,11,11,8)},f=await salesFixture({configuration:()=>settings,now:()=>clock.time});t.after(async()=>{await f.automation.close();f.close();});return {f,calls,settings,clock};}

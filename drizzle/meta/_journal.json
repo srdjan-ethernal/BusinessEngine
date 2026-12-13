@@ -146,6 +146,13 @@
       "breakpoints": true,
       "tag": "0020_project_pilot_events",
       "idx": 20
+    },
+    {
+      "when": 1797159600001,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0021_project_operations",
+      "idx": 21
     }
   ],
   "dialect": "sqlite",

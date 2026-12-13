@@ -135,6 +135,10 @@
   }
 
   window.BusinessServer = {
+    projectOperations(id){return request('/businesses/'+encodeURIComponent(id)+'/operations');},
+    saveProjectLimits(id,body){return request('/businesses/'+encodeURIComponent(id)+'/operations/limits',{method:'PUT',body});},
+    saveProjectRate(id,body){return request('/businesses/'+encodeURIComponent(id)+'/operations/rates',{method:'POST',body});},
+    exportProjectOperations(id){return request('/businesses/'+encodeURIComponent(id)+'/operations/export');},
     projectInsights(id){return request('/businesses/'+encodeURIComponent(id)+'/insights');},
     savedWork(id,offset=0){return request('/businesses/'+encodeURIComponent(id)+'/saved-work?offset='+encodeURIComponent(offset));},
     savedCheckpoint(id,item){return request('/businesses/'+encodeURIComponent(id)+'/saved-work/artifact?'+new URLSearchParams({runId:item.runId,key:item.key}));},

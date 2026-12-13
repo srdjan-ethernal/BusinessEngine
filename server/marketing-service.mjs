@@ -216,5 +216,12 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
      await statement("UPDATE marketing_posts SET status=?,scheduled_at=CASE WHEN ? THEN ? ELSE scheduled_at END,last_error=?,claim_token='',lease_expires=0,updated_at=? WHERE id=? AND claim_token=?",status,retry?1:0,now()+1200000,message,now(),post.id,claim).run();await event(c.id,post.id,'post_'+status,{platform:post.platform,message});
    }
  }
- return {handle,publicFetch,processDue,drain:()=>generatedMedia.drain(),async close(){closed=true;controller.abort();await generatedMedia.close();}};
+ async function readiness(owner,business){
+  const row=await getConnection(owner,business);let connected=!!row,accounts=[];
+  if(row)try{decodeSecret(row);accounts=JSON.parse(row.accounts_json);}catch{connected=false;}
+  const project=await one('SELECT record_json FROM businesses WHERE owner_id=? AND id=?',owner,business),initialWebsite=project?JSON.parse(project.record_json).params.website:null;
+  const campaigns=(await all('SELECT c.id,c.idea_id,d.website_url,d.mode '+visible.replace(' WHERE ', ' LEFT JOIN campaign_domains d ON d.campaign_id=c.id WHERE ')+' AND c.owner_id=? AND c.business_id=?',owner,business)).map(c=>({id:c.id,ideaId:c.idea_id,existingWebsite:!!initialWebsite||c.mode==='existing'&&!!c.website_url}));
+  return {connected,accountCount:connected&&Array.isArray(accounts)?accounts.filter(a=>a.disabled===false).length:0,verifiedAt:row?.updated_at||null,imageEnabled:typeof client.generateImage==='function',videoEnabled:typeof client.generateVideo==='function',campaigns};
+ }
+ return {readiness,handle,publicFetch,processDue,drain:()=>generatedMedia.drain(),async close(){closed=true;controller.abort();await generatedMedia.close();}};
 }

@@ -20,6 +20,19 @@ async function fixture(options={}){
  return {db,service,api,calls,raw,call,project,request,finish,get settings(){return settings;},set settings(value){settings=value;},advance:ms=>time+=ms,async close(){await service.close();if(!options.db)db.close();}};
 }
 
+test('project allowance includes earlier research and atomically admits only one of two concurrent pitches',async t=>{
+ const f=await fixture();t.after(()=>f.close());
+ await f.db.prepare("INSERT INTO pmf_runs(id,owner_id,business_id,brief_hash,job_token,status,requests,tokens,request_limit,token_limit,created_at,updated_at) VALUES('earlier-work','owner','pitch-project','old','old','superseded',1,500,100,100000,1,1)").run();
+ await f.db.prepare("INSERT INTO project_limits(owner_id,business_id,request_limit,updated_at) VALUES('owner','pitch-project',2,1)").run();
+ await f.request('marketing');await f.request('investor');await f.finish();
+ const pitches=(await f.call('/businesses/pitch-project/pitches')).body.pitches;
+ assert.equal(pitches.filter(p=>p.status==='ready').length,1);assert.equal(pitches.filter(p=>p.status==='failed').length,1);
+ assert.equal((await f.db.prepare('SELECT SUM(requests) n FROM project_pitches').first()).n,1);
+ assert.equal((await f.db.prepare("SELECT COUNT(*) n FROM ai_communication_logs WHERE event='request_started'").first()).n,1);
+ const failed=pitches.find(p=>p.status==='failed');assert.match(failed.error,/project-wide/);
+ await f.db.prepare("UPDATE project_limits SET request_limit=3").run();await f.request(failed.kind);await f.finish();assert.equal((await f.db.prepare('SELECT SUM(requests) n FROM project_pitches').first()).n,2);
+});
+
 test('each pitch can be requested before PMF, saved as a real PDF, read and exported without running a wizard stage',async t=>{
  const f=await fixture();t.after(()=>f.close());const before=await f.project();
  for(const kind of PITCH_TYPES){const r=await f.request(kind);assert.equal(r.status,202,JSON.stringify(r.body));await f.finish();const id=r.body.pitch.id,detail=await f.call('/businesses/pitch-project/pitches/'+id);assert.equal(detail.status,200);assert.equal(detail.body.pitch.status,'ready');assert.equal(detail.body.content.kind,kind);

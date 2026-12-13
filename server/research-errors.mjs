@@ -25,7 +25,7 @@ function taskLabel(key){
 }
 export function publicResearchError(error,{provider='openai',configurationMessage}={}){
   const name=error?.provider==='tavily'?'Tavily':names[provider]||'The model provider';
-  if(error?.code==='budget')return 'Research reached its request or token budget. Increase the server limit before resuming.';
+  if(error?.code==='budget')return 'Research reached a project-wide or per-run request/token budget. Review Usage and limits and the server run settings before resuming.';
   if(error?.code==='communication_log')return 'The AI communication log could not be saved. Check the server database before resuming; completed work is preserved.';
   if(error?.code==='dossier_pdf'&&error.reason==='pdf_source')return 'The PDF source registry contains an unsupported or unavailable reference. Saved chapters are preserved; update the application and resume PDF creation.';
   if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';

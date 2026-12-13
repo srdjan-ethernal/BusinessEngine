@@ -1,3 +1,4 @@
+import {createProjectOperations} from '../server/project-operations.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac,randomUUID} from 'node:crypto';
@@ -27,7 +28,7 @@ for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1
   const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,now});
   const automation=createSalesAutomation({db,configuration:()=>({ready:true,provider:'openai',model:'test-model',tokenLimit:100000,client:salesDraftMock({calls:draftCalls})}),now});
   const delivery=createSalesEmail({db,client:email,now}),sales=createSalesService({db,automation,delivery,now});
-  const api=createApi({db,engine:runtime,marketing,sales,insights:createProjectInsights({db,now}),now,durations:[1,1,1,1]});
+  const api=createApi({db,engine:runtime,marketing,sales,insights:createProjectInsights({db,now}),operations:createProjectOperations({db,engine:runtime,marketing,email:delivery,now}),now,durations:[1,1,1,1]});
   t.after(async()=>{await delivery.close();await automation.close();await marketing.close();await runtime.close();db.close();});
   const request=(path,method='GET',body)=>api.fetch(new Request(origin+path,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'owner');
   const call=async(path,method='GET',body)=>{const response=await request(path,method,body),data=await response.json();assert.ok(response.ok,`${method} ${path}: ${JSON.stringify(data)}`);return data;};
@@ -37,6 +38,7 @@ for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1
     await call(`${scope}/stages/${stage}/start`,'POST',{});
     await api.processDue();
   }
+  const preflight=await call(scope+'/operations');assert.equal(preflight.readiness.actions.find(a=>a.id==='generate-image').state,'blocked');assert.equal(preflight.usage.cost.confirmedBilledUsd,null);assert.equal(preflight.readiness.actions.find(a=>a.id==='publish-website').state,website?'blocked':'review_required');
   let p=await project();
   assert.deepEqual([p.results[1].ideas.length,p.results[2].ideas.length,p.results[3].ideas.length],[count,Math.ceil(count/2),Math.ceil(Math.ceil(count/2)/2)]);
   assert.equal(p.phases[2].prepared,true);
@@ -85,5 +87,6 @@ for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1
   assert.equal(p.salesSummary.receivedCents,200000);assert.equal(p.salesSummary.wonDeals,1);
   assert.equal(p.results[4].ideas[0].id,winner.ideaId);
   const exported=await call(`${scope}/sales/workspaces/${w.id}/export`);assert.equal(exported.receipts.length,1);assert.equal(exported.opportunities.length,1);
+  const operations=await call(scope+'/operations');assert.equal(operations.readiness.actions.find(a=>a.id==='send-email').state,'review_required');assert.ok(operations.usage.runs.some(r=>r.operation==='sales'));
   const pilot=(await call(scope+'/pilot/export')).pilot;assert.equal(pilot.events.length,1);assert.equal(pilot.source,'owner-recorded');assert.ok(pilot.transitions.some(e=>e.stage===3&&e.kind==='prepared'));assert.ok(pilot.stages[0].startedAt);assert.equal(pilot.manualHelpMinutes,0);
 });

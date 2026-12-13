@@ -1,5 +1,7 @@
 # BusinessEngine
 
+**Readiness, usage and limits** checks the services needed for each action and shows project-wide research/pitch/Sales usage, per-run allowances, optional request/token/media caps, sourced manual token estimates and JSON export. Missing prices and invoices stay unknown. See [project operations](deploy/PROJECT-OPERATIONS.md).
+
 **Project overview and pilot measurements** provide a contextual next action, last research activity/checkpoint, read-only access to accepted work before a stage finishes, and persistent observations of useful results, decisions, tests and manual help. The first stage is labelled **Opportunity research / PMF preparation**: research and AI scores are not proof of demand. See [pilot workflow and export](deploy/PILOT.md) and [validation evidence and remaining live pilot](docs/PILOT-VALIDATION.md).
 
 The Node/Hetzner edition supports company workspaces with email/password sign-in, company memberships and roles. The initial internal-test company is **Ethernal**, with the requested account **srdjan@ethernal.tech** (initial password supplied privately during deployment). Existing server projects stay in Ethernal. Use **Company & team** to manage users and create or switch companies. See [SaaS accounts and upgrade instructions](deploy/SAAS.md).
