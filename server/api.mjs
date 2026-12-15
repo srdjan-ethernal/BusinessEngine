@@ -1,6 +1,6 @@
 // Shared request service for the local SQLite server and the hosted D1 Worker.
 // Authentication is supplied by the host; owner IDs never come from request JSON.
-export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, insights=null, operations=null, pilots=null, knowledge=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
+export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, insights=null, operations=null, pilots=null, knowledge=null, crm=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
   const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
@@ -36,7 +36,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
   const insightTransition=(owner,id,stage,kind,fence,timestamp)=>insights?.transitionStatement?[insights.transitionStatement(owner,id,stage,kind,fence,timestamp)]:[];
-  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales},insights:{enabled:!!insights},operations:{enabled:!!operations},pilots:{enabled:!!pilots},knowledge:{enabled:!!knowledge}});
+  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales},insights:{enabled:!!insights},operations:{enabled:!!operations},pilots:{enabled:!!pilots},knowledge:{enabled:!!knowledge},crm:{enabled:!!crm}});
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
   const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
@@ -77,7 +77,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     let cursor;
     if(filters.cursor){const match=/^(\d{1,16})~([1-9]\d{0,15})$/.exec(filters.cursor);if(!match||!match.slice(1).every(value=>Number.isSafeInteger(Number(value))))fail(400,'Invalid AI log cursor.');cursor=match.slice(1).map(Number);}
     if(filters.businessId)await findBusiness(ownerId,filters.businessId);
-    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches UNION ALL SELECT id,owner_id,business_id FROM sales_ai_jobs) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
+    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches UNION ALL SELECT id,owner_id,business_id FROM sales_ai_jobs UNION ALL SELECT id,owner_id,business_id FROM crm_ai_jobs) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
     const conditions=['l.owner_id=?'],values=[ownerId];
     for(const [key,column] of [['businessId','business_id'],['runId','run_id'],['provider','provider'],['event','event'],['callId','call_id'],['taskKey','task_key']])if(filters[key]){conditions.push(`l.${column}=?`);values.push(filters[key]);}
     if(cursor){conditions.push('(l.created_at,l.sequence)<(?,?)');values.push(...cursor);}
@@ -99,7 +99,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     if(filters.provider&&!['openai','gemini','munito','tavily'].includes(filters.provider))fail(400,'Invalid AI log provider.');
     if(filters.taskKey&&!/^[A-Za-z0-9_:.-]{1,200}$/.test(filters.taskKey))fail(400,'Invalid AI log task.');
     if(filters.businessId)await findBusiness(ownerId,filters.businessId);
-    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches UNION ALL SELECT id,owner_id,business_id FROM sales_ai_jobs) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
+    if(filters.runId&&!await first('SELECT id FROM (SELECT id,owner_id,business_id FROM pmf_runs UNION ALL SELECT id,owner_id,business_id FROM project_pitches UNION ALL SELECT id,owner_id,business_id FROM sales_ai_jobs UNION ALL SELECT id,owner_id,business_id FROM crm_ai_jobs) WHERE id=? AND owner_id=?'+(filters.businessId?' AND business_id=?':''),filters.runId,ownerId,...(filters.businessId?[filters.businessId]:[])))fail(404,'AI run not found.');
     // Fence the entire download before selecting calls. Later responses and
     // newly started calls belong to the next export, even during a long read.
     const snapshotSequence=(await first('SELECT COALESCE(MAX(sequence),0) AS sequence FROM ai_communication_logs WHERE owner_id=?',ownerId)).sequence;
@@ -114,6 +114,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     const runRows=selected.length?await rows("SELECT r.id,r.business_id,r.stage,r.status,r.completed,r.progress_json,r.requests,r.tokens,r.reserved_tokens,r.input_tokens,r.output_tokens,r.search_calls,r.request_limit,r.token_limit,r.created_at,r.updated_at FROM pmf_runs r WHERE r.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE r.id=json_extract(chosen.value,'$.runId')) ORDER BY r.created_at,r.id",ownerId,selectedJson):[];
     if(selected.length)runRows.push(...(await rows("SELECT p.id,p.business_id,p.kind,p.status,p.requests,p.input_tokens,p.output_tokens,p.reserved_tokens,p.token_limit,p.created_at,p.updated_at FROM project_pitches p WHERE p.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE p.id=json_extract(chosen.value,'$.runId')) ORDER BY p.created_at,p.id",ownerId,selectedJson)).map(p=>({id:p.id,business_id:p.business_id,stage:null,operation:'pitch',pitchType:p.kind,status:p.status,completed:p.status==='ready'?1:0,progress_json:JSON.stringify({phase:'pitch_'+p.kind}),requests:p.requests,tokens:p.input_tokens+p.output_tokens,reserved_tokens:p.reserved_tokens,input_tokens:p.input_tokens,output_tokens:p.output_tokens,search_calls:0,request_limit:3,token_limit:p.token_limit,created_at:p.created_at,updated_at:p.updated_at})));
     if(selected.length)runRows.push(...(await rows("SELECT s.* FROM sales_ai_jobs s WHERE s.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE s.id=json_extract(chosen.value,'$.runId')) ORDER BY s.created_at,s.id",ownerId,selectedJson)).map(s=>({id:s.id,business_id:s.business_id,stage:4,operation:'sales_draft',status:s.status,completed:s.status==='ready'?1:0,progress_json:JSON.stringify({phase:'sales_draft',opportunityId:s.opportunity_id,version:s.version}),requests:s.requests,tokens:s.input_tokens+s.output_tokens,reserved_tokens:s.reserved_tokens,input_tokens:s.input_tokens,output_tokens:s.output_tokens,search_calls:0,request_limit:3,token_limit:s.token_limit,created_at:s.created_at,updated_at:s.updated_at})));
+    if(selected.length)runRows.push(...(await rows("SELECT s.id,s.business_id,s.status,s.requests,s.input_tokens,s.output_tokens,s.reserved_tokens,s.created_at,s.updated_at FROM crm_ai_jobs s WHERE s.owner_id=? AND EXISTS(SELECT 1 FROM json_each(?) chosen WHERE s.id=json_extract(chosen.value,'$.runId')) ORDER BY s.created_at,s.id",ownerId,selectedJson)).map(s=>({...s,stage:0,operation:'crm_draft',completed:s.status==='ready'?1:0,progress_json:JSON.stringify({phase:'crm_draft'}),tokens:s.input_tokens+s.output_tokens,search_calls:0,request_limit:2,token_limit:null})));
     if(runRows.length!==new Set(selected.map(call=>call.run_id)).size)fail(409,'AI log history changed during export. Refresh and try again.');
     const progressFields=['completed','total','researchCompleted','researchTotal','plansCompleted','plansTotal','evaluationsCompleted','evaluationsTotal','reportsCompleted','reportsTotal','planResearchCompleted','planResearchTotal','documentVersion','reportPages','agentCount'];
     const runs=runRows.map(run=>{
@@ -562,7 +563,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     }
     if(typeof engine?.cancelDeleted==='function')await engine.cancelDeleted(ownerId,id);
     pitches?.cancelDeleted?.(ownerId,id);
-    sales?.cancelDeleted?.(ownerId,id);
+    sales?.cancelDeleted?.(ownerId,id);crm?.cancelDeleted?.(ownerId,id);
     return json({deletedId:id});
   }
 
@@ -591,7 +592,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
     if(!result[0]?.meta?.changes)fail(409,'This project changed. Refresh before archiving or restoring it.');
     if(input.archived){
       pitches?.cancelDeleted?.(ownerId,id);
-      sales?.cancelDeleted?.(ownerId,id);
+      sales?.cancelDeleted?.(ownerId,id);crm?.cancelDeleted?.(ownerId,id);
       if(typeof engine?.cancel==='function')await engine.cancel(ownerId,id,{staleOnly:true,unfinishedOnly:true});
     }
     return json({business:await business(ownerId,id)});
@@ -724,6 +725,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
       if (!validId(id)) fail(400, 'Invalid business ID.');
       const suffix = match[2] || '';
+      if(/^crm(?:\/|$)/.test(suffix)){if(!crm)fail(422,'CRM requires the Node/Hetzner workspace.');try{return await crm.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<600)fail(error.status,error.message);throw error;}}
       if(/^knowledge(?:\/|$)/.test(suffix)){if(!knowledge)fail(422,'Project thesis and evidence require the Node/Hetzner server.');try{return await knowledge.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}
       if(/^pilots(?:\/|$)/.test(suffix)){if(!pilots)fail(422,'Comparative pilots require the Node/Hetzner server.');try{return await pilots.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}
       if(/^operations(?:\/|$)/.test(suffix)){if(!operations)fail(422,'Project operations require the Node/Hetzner server.');try{return await operations.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}

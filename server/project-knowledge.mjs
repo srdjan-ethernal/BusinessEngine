@@ -30,7 +30,7 @@ export function createProjectKnowledge({db,now=Date.now,fetchPage=fetchWebsitePa
 
  async function claims(owner,business,claimId=null){
   const rows=await all('SELECT v.* FROM project_claim_versions v JOIN project_claims c ON c.id=v.claim_id WHERE c.owner_id=? AND c.business_id=? AND '+(claimId==='*'?'1=1':claimId?'c.id=?':'v.version=(SELECT MAX(x.version) FROM project_claim_versions x WHERE x.claim_id=c.id)')+' ORDER BY v.created_at DESC,v.claim_id,v.version DESC',owner,business,...(claimId&&claimId!=='*'?[claimId]:[]));
-  const links=await all('SELECT e.* FROM project_claim_evidence e JOIN project_claims c ON c.id=e.claim_id WHERE c.owner_id=? AND c.business_id=?',owner,business);
+  const links=await all('SELECT e.* FROM project_claim_evidence e JOIN project_claims c ON c.id=e.claim_id WHERE c.owner_id=? AND c.business_id=? ORDER BY e.rowid',owner,business);
   return rows.map(r=>({id:r.claim_id,version:r.version,thesisId:r.thesis_id,kind:r.kind,statement:r.statement,rationale:r.rationale,risks:r.risks,decisionNotes:r.decision_notes,outputRefs:JSON.parse(r.output_refs_json),changeReason:r.change_reason,actorId:r.actor_id,savedAt:r.created_at,evidence:links.filter(e=>e.claim_id===r.claim_id&&e.claim_version===r.version).map(e=>({id:e.evidence_id,relation:e.relation,reason:e.reason}))}));
  }
  async function current(owner,business){

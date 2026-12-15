@@ -110,6 +110,7 @@ let state=portfolio.businesses.find(b=>b.id===portfolio.activeId)||portfolio.dra
 let evaluationSelection={stage:1,id:null,origin:'project'},resultStagePreference=0;
 let pitchController=null;
 let comparativeController=null;
+let crmController=null;
 let knowledgeController=null;
 let salesController=null;
 let insightsController=null;
@@ -417,13 +418,15 @@ function render(){
  if(route!=='ai-logs')aiLogController?.close();
  if(route!=='pitches')pitchController?.close();
  comparativeController?.close();comparativeController=null;
+ crmController?.close();crmController=null;
  knowledgeController?.close();knowledgeController=null;
  salesController?.close();salesController=null;
  insightsController?.close();insightsController=null;
  sidebar();
- $('#breadcrumb-page').textContent=route==='knowledge'?'Business thesis and evidence · '+state.params.name:route==='pilots'?'Comparative pilots · '+state.params.name:route==='sales'?'Sales · '+state.params.name:route==='pitches'?'Project pitches · '+state.params.name:route==='ai-logs'?'AI communication log':route==='businesses'?'My business':route==='business'?state.params.name:route==='agents'?'Agent team':route==='evaluations'?'Agent scores · '+state.params.name:route==='results'?'Results · '+state.params.name:state.params.name||'New business';
+ $('#breadcrumb-page').textContent=route==='crm'?'CRM & outreach · '+state.params.name:route==='knowledge'?'Business thesis and evidence · '+state.params.name:route==='pilots'?'Comparative pilots · '+state.params.name:route==='sales'?'Sales · '+state.params.name:route==='pitches'?'Project pitches · '+state.params.name:route==='ai-logs'?'AI communication log':route==='businesses'?'My business':route==='business'?state.params.name:route==='agents'?'Agent team':route==='evaluations'?'Agent scores · '+state.params.name:route==='results'?'Results · '+state.params.name:state.params.name||'New business';
  const app=$('#app');
  if(route==='ai-logs'){renderAiLogs(app);return;}
+ if(route==='crm'){app.innerHTML=serverView('<div id="crm-root"></div>');crmController=window.ForgeCrm.create({initialTab:location.hash.split('/')[2],root:$('#crm-root'),server:window.BusinessServer,getBusiness:()=>state,isCurrent:id=>route==='crm'&&state.id===id,enabled:serverConfigured&&serverCapabilities.crm?.enabled===true,showDialog,download,toast});crmController.open();return;}
  if(route==='knowledge'){app.innerHTML=serverView('<div id="project-knowledge-root"></div>');knowledgeController=window.ProjectKnowledge.create({initialTab:location.hash.split('/')[2],root:$('#project-knowledge-root'),server:window.BusinessServer,getBusiness:()=>state,isCurrent:id=>route==='knowledge'&&state.id===id,enabled:serverConfigured&&serverCapabilities.knowledge?.enabled===true,showDialog,download,toast});knowledgeController.open();return;}
  if(route==='pilots'){app.innerHTML=serverView('<div id="comparative-pilot-root"></div>');comparativeController=window.ComparativePilots.create({root:$('#comparative-pilot-root'),server:window.BusinessServer,getBusiness:()=>state,isCurrent:id=>route==='pilots'&&state.id===id,enabled:serverConfigured&&serverCapabilities.pilots?.enabled===true,showDialog,download,toast});comparativeController.open();return;}
  if(route==='sales'){app.innerHTML=serverView(heading('SALES / '+esc(state.params.name),'Sales workspace','Manage your saved pipeline and commercial history.')+'<div id="sales-root"></div>');mountSales();return;}
@@ -444,9 +447,9 @@ function render(){
 function changeRoute(){
  if(serverConfigured&&!serverReady){renderServerOpening();return;}
  const parts=location.hash.slice(1).split('/');
- let desired=['businesses','business','project','agents','results','evaluations','ai-logs','pitches','sales','pilots','knowledge'].includes(parts[0])?parts[0]:'businesses';
+ let desired=['businesses','business','project','agents','results','evaluations','ai-logs','pitches','sales','pilots','knowledge','crm'].includes(parts[0])?parts[0]:'businesses';
  if(desired==='ai-logs'){try{aiLogScope=parts[1]?decodeURIComponent(parts[1]):'';}catch(_){aiLogScope='';toast('The log project link could not be read.');}}
- if(['business','project','results','evaluations','pitches','sales','pilots','knowledge'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast(serverConfigured?'This business was not found in your server workspace.':'This business was not found in this browser.');}}
+ if(['business','project','results','evaluations','pitches','sales','pilots','knowledge','crm'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast(serverConfigured?'This business was not found in your server workspace.':'This business was not found in this browser.');}}
  if(desired==='business'&&!portfolio.activeId)desired='businesses';
  resultStagePreference=desired==='results'?Number(parts[2])||0:0;
  if(desired==='project'&&parts[2]!==undefined){const step=Number(parts[2]);if(Number.isInteger(step)&&step>=0&&step<=4&&available(step)){state.activeStep=step;persist();}else toast('This project stage is not available yet.');}
@@ -532,7 +535,7 @@ async function refreshServerWorkspace(force=false){
    const data=await window.BusinessServer.workspace();
    if(epoch!==serverWorkspaceEpoch)return;
    const changed=mergeServerWorkspace(data,force);serverFailure='';setServerConnection('Server connected');
-   const editing=!force&&(route==='knowledge'&&Boolean($('#project-knowledge-root'))||route==='pilots'&&Boolean($('#comparative-pilot-root'))||route==='project'&&state.activeStep===0&&Boolean($('#project-form'))||hasSalesWorkspace()&&(route==='sales'||route==='project'&&state.activeStep===4)&&Boolean($('#sales-root .sales-form')));
+   const editing=!force&&(route==='crm'&&Boolean($('#crm-root'))||route==='knowledge'&&Boolean($('#project-knowledge-root'))||route==='pilots'&&Boolean($('#comparative-pilot-root'))||route==='project'&&state.activeStep===0&&Boolean($('#project-form'))||hasSalesWorkspace()&&(route==='sales'||route==='project'&&state.activeStep===4)&&Boolean($('#sales-root .sales-form')));
    if((changed||force)&&!editing)render();
  }catch(error){if(epoch!==serverWorkspaceEpoch)return;serverFailure=error.message;setServerConnection('Server unavailable',true);}
  finally{serverSyncing=false;}

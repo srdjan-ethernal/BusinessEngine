@@ -1,3 +1,4 @@
+import {createCrmService} from './crm-service.mjs';
 import {createProjectKnowledge} from './project-knowledge.mjs';
 import {createComparativePilots} from './comparative-pilots.mjs';
 import {createProjectOperations} from './project-operations.mjs';
@@ -47,23 +48,25 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
       const initialPassword=needsInitialPassword&&runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD_FILE?(await readFile(runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD_FILE,'utf8')).replace(/\r?\n$/,''):runtimeEnv.BUSINESS_ENGINE_INITIAL_PASSWORD;
       saas=await createSaasAuth({db,legacyOwner,initialPassword,onCompanySuspended:async companyId=>{
         const projects=(await db.prepare('SELECT id FROM businesses WHERE owner_id=?').bind(companyId).all()).results;
-        for(const project of projects){pitches.cancelDeleted(companyId,project.id);salesAutomation.cancelDeleted(companyId,project.id);salesEmail.cancelDeleted(companyId,project.id);await engine.cancel?.(companyId,project.id,{staleOnly:true,unfinishedOnly:true});}
+        for(const project of projects){pitches.cancelDeleted(companyId,project.id);salesAutomation.cancelDeleted(companyId,project.id);salesEmail.cancelDeleted(companyId,project.id);crm.cancelDeleted(companyId,project.id);await engine.cancel?.(companyId,project.id,{staleOnly:true,unfinishedOnly:true});}
       }});
     }catch(error){db.close();throw error;}
   }
   const websiteResearch=injectedWebsiteResearch??(stageEngine?null:createWebsiteResearch({db}));
   const knowledge=createProjectKnowledge({db});
   const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation,websiteResearch,knowledge});
-  const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
+  const connectorKey=await loadMarketingKey(database);
+  const crm=createCrmService({db,key:connectorKey,configuration:()=>engine.pitchConfiguration?.(),knowledge,websiteResearch,env:runtimeEnv});
+  const marketing=createMarketingService({db,key:connectorKey,env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
   const pitches=createProjectPitches({db,knowledge,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesAutomation=createSalesAutomation({db,knowledge,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesEmail=createSalesEmail({db,env:runtimeEnv,...(emailClient?{client:emailClient}:{})});
-  const api = createApi({db, engine,knowledge,pilots:createComparativePilots({db}), insights:createProjectInsights({db,knowledge}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
+  const api = createApi({db, engine,knowledge,crm,pilots:createComparativePilots({db}), insights:createProjectInsights({db,knowledge}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;
     ticking = true;
-    try { await api.processDue(undefined,{dispatchLive:true}); await marketing.processDue(); await pitches.processDue(); await salesAutomation.processDue(); await salesEmail.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
+    try { await api.processDue(undefined,{dispatchLive:true}); await marketing.processDue(); await pitches.processDue(); await salesAutomation.processDue(); await salesEmail.processDue();await crm.processDue(); } catch (error) { console.error('Background stage failed:', error.message); }
     finally { ticking = false; }
   }, backgroundInterval);
   ticker.unref();
@@ -72,6 +75,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     // Let an already-entered scheduler finish dispatching before aborting the
     // engine. Otherwise it could launch work just after close() saw no tasks.
     while(ticking)await new Promise(resolveTick=>setTimeout(resolveTick,10));
+    await crm.close();
     await marketing.close();
     await pitches.close();
     await salesAutomation.close();
@@ -155,7 +159,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         const chunks = []; let bytes = 0;
         for await (const chunk of incoming) {
           bytes += chunk.length;
-          if (bytes > (/^\/api\/businesses\/[^/]+\/starting-documents$/.test(url.pathname)?8:2) * 1024 * 1024) {
+          if (bytes > (/^\/api\/businesses\/[^/]+\/crm\/materials\/upload$/.test(url.pathname)?20:/^\/api\/businesses\/[^/]+\/starting-documents$/.test(url.pathname)?8:2) * 1024 * 1024) {
             outgoing.writeHead(413, {...securityHeaders, 'Content-Type':'application/json'});
             outgoing.end(JSON.stringify({error:'Request is too large'})); return;
           }
@@ -191,7 +195,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     await new Promise((resolveReady, reject) => {server.once('error', reject); server.listen(port, host, resolveReady);});
   } catch (error) {await stopBackground();db.close();throw error;}
   return {
-    server, db, api, pitches,salesAutomation,salesEmail, url:`http://127.0.0.1:${server.address().port}`,
+    server, db, api, crm,pitches,salesAutomation,salesEmail, url:`http://127.0.0.1:${server.address().port}`,
     async close() {
       stopping = true; clearInterval(ticker);
       await new Promise(resolveClose => server.close(resolveClose));

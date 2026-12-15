@@ -10,11 +10,12 @@ export function createProjectOperations({db,engine,marketing,email,now=Date.now}
   async function usage(owner,id){
     const rows=await all(`SELECT id,stage,'research' AS operation,status,json_extract(config_json,'$.provider') AS provider,config_json,requests,input_tokens AS inputTokens,output_tokens AS outputTokens,tokens,reserved_tokens AS reservedTokens,request_limit AS requestLimit,token_limit AS tokenLimit,created_at AS createdAt FROM pmf_runs WHERE owner_id=? AND business_id=?
       UNION ALL SELECT id,0,'pitch',status,provider,json_object('model',model),requests,input_tokens,output_tokens,input_tokens+output_tokens,reserved_tokens,3,token_limit,created_at FROM project_pitches WHERE owner_id=? AND business_id=?
-      UNION ALL SELECT id,4,'sales',status,provider,json_object('model',model),requests,input_tokens,output_tokens,input_tokens+output_tokens,reserved_tokens,3,token_limit,created_at FROM sales_ai_jobs WHERE owner_id=? AND business_id=? ORDER BY createdAt`,owner,id,owner,id,owner,id);
+      UNION ALL SELECT id,4,'sales',status,provider,json_object('model',model),requests,input_tokens,output_tokens,input_tokens+output_tokens,reserved_tokens,3,token_limit,created_at FROM sales_ai_jobs WHERE owner_id=? AND business_id=?
+      UNION ALL SELECT id,0,'crm',status,provider,json_object('model',model),requests,input_tokens,output_tokens,input_tokens+output_tokens,reserved_tokens,2,0,created_at FROM crm_ai_jobs WHERE owner_id=? AND business_id=? ORDER BY createdAt`,owner,id,owner,id,owner,id,owner,id);
     const totals={requests:0,inputTokens:0,outputTokens:0,tokens:0,reservedTokens:0};
     const groups=new Map();
     for(const row of rows){for(const key of Object.keys(totals))totals[key]+=row[key];const provider=['openai','gemini','munito'].includes(row.provider)?row.provider:'unknown';const key=row.operation+':'+row.stage+':'+provider;
-      if(!groups.has(key))groups.set(key,{operation:row.operation,stage:row.stage,provider,label:row.operation==='pitch'?'Project pitches':row.operation==='sales'?'Sales drafts':stages[row.stage],requests:0,tokens:0,reservedTokens:0,runs:0});
+      if(!groups.has(key))groups.set(key,{operation:row.operation,stage:row.stage,provider,label:row.operation==='pitch'?'Project pitches':row.operation==='sales'?'Sales drafts':row.operation==='crm'?'CRM drafts':stages[row.stage],requests:0,tokens:0,reservedTokens:0,runs:0});
       const group=groups.get(key);group.runs++;group.requests+=row.requests;group.tokens+=row.tokens;group.reservedTokens+=row.reservedTokens;
     }
     const callGroups=await all(`WITH calls AS (

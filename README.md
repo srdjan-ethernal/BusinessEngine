@@ -219,3 +219,8 @@ The public enquiry-only form permits framing by the configured website origin an
 
 
 Marketing now supports **Generate image / Generate video** through the connected Postiz account, with durable versioned jobs, image/video previews and per-post media approval before scheduling or publishing. Campaign publishing approval is still separate. Unknown generation outcomes never automatically retry or spend another credit. See [Marketing media generation](deploy/MARKETING.md#generate-and-approve-images-and-videos) for plan requirements, review flow and self-hosted configuration.
+
+
+### CRM and outreach migration
+
+FORGE now includes project-scoped **CRM & outreach**: shared/private contacts, reservations, pipeline, follow-ups, actions/comments, warm introductions, AI/manual drafting and discovery, materials/posts, consent-aware newsletter drafts, optional Apollo/Hunter enrichment, reviewed imports and qualified Sales handoff. CRM post drafts can be copied into paused Marketing posts for the existing approval/Postiz workflow. See [CRM migration and Neon export](docs/CRM-MIGRATION.md) for the feature map, read-only export tools, privacy model and deployment steps. Actual source data is not included in this repository.

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "mammoth": "1.13.1",
-    "unpdf": "3.0.0"
+    "unpdf": "3.0.0",
+    "jszip": "3.10.2"
   }
 }

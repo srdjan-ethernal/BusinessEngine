@@ -7,10 +7,11 @@ export function projectBudgetGuard(ownerId,businessId,reservedTokens){
         SELECT requests,tokens+reserved_tokens AS tokens FROM pmf_runs WHERE owner_id=? AND business_id=?
         UNION ALL SELECT requests,input_tokens+output_tokens+reserved_tokens FROM project_pitches WHERE owner_id=? AND business_id=?
         UNION ALL SELECT requests,input_tokens+output_tokens+reserved_tokens FROM sales_ai_jobs WHERE owner_id=? AND business_id=?
+        UNION ALL SELECT requests,input_tokens+output_tokens+reserved_tokens FROM crm_ai_jobs WHERE owner_id=? AND business_id=?
       )
     ) u WHERE l.owner_id=? AND l.business_id=? AND
       (l.request_limit IS NOT NULL AND u.requests+1>l.request_limit OR l.token_limit IS NOT NULL AND u.tokens+?>l.token_limit))`,
-    args:[ownerId,businessId,ownerId,businessId,ownerId,businessId,ownerId,businessId,reservedTokens]
+    args:[ownerId,businessId,ownerId,businessId,ownerId,businessId,ownerId,businessId,ownerId,businessId,reservedTokens]
   };
 }
 

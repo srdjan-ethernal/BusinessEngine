@@ -1,3 +1,4 @@
+DROP TRIGGER IF EXISTS ai_logs_crm_deleted;
 DROP TRIGGER IF EXISTS ai_logs_sales_deleted;
 DROP TRIGGER IF EXISTS ai_logs_research_deleted;
 
