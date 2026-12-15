@@ -40,4 +40,4 @@ Bounds: 100 thesis versions, 100 claims, 50 versions per claim, 200 evidence rec
 
 The additive `0023_project_knowledge` schema does not seed theses or rewrite existing outputs. Normal Node startup creates the new tables. Follow the [usual deployment procedure](README.md) and preserve a [consistent backup and connector key](BACKUP-RESTORE.md). The offline inspector includes counts for the new knowledge tables.
 
-Source verification, field-level impact analysis, automatic claim extraction, selective regeneration and a structured decision log remain separate backlog tasks. See [validation evidence](../docs/PROJECT-KNOWLEDGE-VALIDATION.md).
+Manual source assessment, bounded public-text snapshots and recorded-context impact warnings are now available; see [evidence review and context changes](EVIDENCE-REVIEW.md). Automatic truth verification, semantic dependency analysis, automatic claim extraction, selective regeneration and a structured decision log remain separate work. See [initial knowledge validation](../docs/PROJECT-KNOWLEDGE-VALIDATION.md) and [review/impact validation](../docs/EVIDENCE-REVIEW-VALIDATION.md).

@@ -125,5 +125,14 @@ for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1
     }finally{await restoredDelivery.close();await restoredMarketing.close();restoredDb.close();await rm(folder,{recursive:true,force:true});}
   }
   assert.ok(draftCalls.length>0);assert.ok(draftCalls.every(c=>c.input.businessContext.version===2));
+  const retainedTables=['stage_outputs','marketing_campaigns','marketing_posts','sales_quotes','sales_email_outbox','sales_email_approvals','sales_receipts'];
+  const retained=await Promise.all(retainedTables.map(async table=>JSON.stringify((await db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all()).results)));
+  const originalContext=(await call(scope+'/knowledge')).artifacts.find(a=>a.id.startsWith('campaign:'));
+  const transmissionCounts=[social.sent.length,email.sent.length];
+  await saveThesis('Different buyer segment after publication and accepted quotation.');
+  const changed=await call(scope+'/knowledge');assert.ok(changed.artifacts.some(a=>a.id.startsWith('quote:')&&a.impact.status==='needs_review'));assert.ok(changed.artifacts.some(a=>a.id.startsWith('campaign:')&&a.impact.reasons.some(r=>r.field==='customer')));
+  const captured=await call(scope+'/knowledge/context?artifactId='+encodeURIComponent(originalContext.id));assert.equal(captured.capturedContext.data.customer,'Factory operations managers.');assert.equal(captured.capturedContext.version,2);
+  assert.deepEqual(await Promise.all(retainedTables.map(async table=>JSON.stringify((await db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all()).results))),retained);assert.deepEqual([social.sent.length,email.sent.length],transmissionCounts);
+
   const pilot=(await call(scope+'/pilot/export')).pilot;assert.equal(pilot.events.length,1);assert.equal(pilot.source,'owner-recorded');assert.ok(pilot.transitions.some(e=>e.stage===3&&e.kind==='prepared'));assert.ok(pilot.stages[0].startedAt);assert.equal(pilot.manualHelpMinutes,0);
 });

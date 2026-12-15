@@ -167,6 +167,13 @@
       "breakpoints": true,
       "tag": "0023_project_knowledge",
       "idx": 23
+    },
+    {
+      "when": 1797332400001,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0024_evidence_review",
+      "idx": 24
     }
   ],
   "dialect": "sqlite",

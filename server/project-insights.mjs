@@ -11,7 +11,7 @@ export function checkpointLabel(key='') {
   return null;
 }
 
-export function createProjectInsights({db,now=Date.now}) {
+export function createProjectInsights({db,now=Date.now,knowledge=null}) {
   const stmt=(sql,...values)=>db.prepare(sql).bind(...values);
   const all=async(sql,...values)=>(await stmt(sql,...values).all()).results||[];
   const one=(sql,...values)=>stmt(sql,...values).first();
@@ -58,7 +58,7 @@ export function createProjectInsights({db,now=Date.now}) {
   }
   async function handle(request,ownerId,record,suffix,actorId=null) {
     const url=new URL(request.url);
-    if(request.method==='GET'&&suffix==='insights')return json({activity:await activity(ownerId,record),pilot:await pilot(ownerId,record)});
+    if(request.method==='GET'&&suffix==='insights')return json({activity:await activity(ownerId,record),pilot:await pilot(ownerId,record),...(knowledge?{knowledgeStatus:await knowledge.impactStatus(ownerId,record.id)}:{})});
     if(request.method==='GET'&&suffix==='saved-work')return json(await savedWork(ownerId,record,request.url));
     if(request.method==='GET'&&suffix==='saved-work/artifact')return readArtifact(ownerId,record,url);
     if(request.method==='POST'&&suffix==='pilot/events')return observe(request,ownerId,record,actorId);

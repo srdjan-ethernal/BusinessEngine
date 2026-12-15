@@ -266,7 +266,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       const finalized=await statement(`UPDATE pmf_runs SET status='complete',completed=?,updated_at=? WHERE ${guard}`,runWorkTotal,now(),...args()).run();
       if(!finalized.meta?.changes)throw abort();
       const ledger=await one('SELECT * FROM pmf_runs WHERE id=?',run.id);
-      return {...output,...(capturedContext?{businessContextRef:businessContextRef(capturedContext)}:{}),...(stage===3?{marketingRunId:run.id}:{}),...(output.documentVersion===DOSSIER_VERSION?{dossierRunId:run.id}:{}),usage:{...output.usage,inputTokens:ledger.input_tokens,outputTokens:ledger.output_tokens,totalTokens:ledger.tokens,webSearchCalls:ledger.search_calls,requests:ledger.requests,reservedTokens:ledger.reserved_tokens,requestLimit:ledger.request_limit,tokenLimit:ledger.token_limit}};
+      return {...output,...(capturedContext?{businessContextRef:{...businessContextRef(capturedContext),runId:run.id}}:{}),...(stage===3?{marketingRunId:run.id}:{}),...(output.documentVersion===DOSSIER_VERSION?{dossierRunId:run.id}:{}),usage:{...output.usage,inputTokens:ledger.input_tokens,outputTokens:ledger.output_tokens,totalTokens:ledger.tokens,webSearchCalls:ledger.search_calls,requests:ledger.requests,reservedTokens:ledger.reserved_tokens,requestLimit:ledger.request_limit,tokenLimit:ledger.token_limit}};
     }catch(error){
       if(error?.name!=='AbortError'&&!controller.signal.aborted){
         const latest=await one(`SELECT progress_json FROM pmf_runs WHERE ${guard}`,...args());

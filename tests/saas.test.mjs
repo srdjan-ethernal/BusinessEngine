@@ -45,6 +45,11 @@ test('company scope isolates identical project IDs, logs, documents, members and
   assert.equal((await f.call('/api/company/users',{...owner,method:'POST',body:{email:'member@example.test',name:'Member',password:'member-password',role:'member'}})).status,201);
   const knowledgeInput={requestId:randomUUID(),expectedRevision:0,data:{problem:'Controlled private problem.',customer:'Private buyer segment.',offer:'Private scoped service.',market:'Europe.',pricing:'Unknown.',assumptions:'Unverified.'},changeReason:'Private Ethernal context.'};
   const thesis=await f.call('/api/businesses/same-id/knowledge/theses',{...owner,method:'POST',body:knowledgeInput});assert.equal(thesis.status,201);assert.equal((await f.call('/api/businesses/same-id/knowledge',owner)).data.currentThesis.actorId,owner.profile.user.id);
+  const sourceRecord=await f.call('/api/businesses/same-id/knowledge/evidence',{...owner,method:'POST',body:{requestId:randomUUID(),expectedRevision:1,kind:'public_source',title:'Controlled unreachable local reference',url:'https://127.0.0.1/',excerpt:'Controlled record; no actual public market evidence.',observedOn:'2026-12-15',limitations:'Synthetic source for company isolation checks.'}});assert.equal(sourceRecord.status,201);
+  const sourceClaim=await f.call('/api/businesses/same-id/knowledge/claims',{...owner,method:'POST',body:{requestId:randomUUID(),expectedRevision:2,thesisId:thesis.data.id,kind:'founder_input',statement:'Controlled claim for source isolation.',rationale:'Requires independent validation.',risks:'Unknown.',decisionNotes:'',evidence:[{id:sourceRecord.data.id,relation:'context',reason:'Controlled scope reference.'}],outputRefs:[],changeReason:'Controlled company claim.'}});assert.equal(sourceClaim.status,201);
+  const assessmentBody={requestId:randomUUID(),expectedRevision:3,claimId:sourceClaim.data.id,claimVersion:1,status:'unavailable',reason:'The local reference is not a public source.',quotation:'',quotationOrigin:'manual_reference',fetchId:null,metadata:{}};
+  const assessment=await f.call('/api/businesses/same-id/knowledge/evidence/'+sourceRecord.data.id+'/reviews',{...owner,method:'POST',body:assessmentBody});assert.equal(assessment.status,201);
+  const sourceFetch=await f.call('/api/businesses/same-id/knowledge/evidence/'+sourceRecord.data.id+'/fetch',{...owner,method:'POST',body:{requestId:randomUUID(),expectedRevision:4}});assert.equal(sourceFetch.status,201);assert.equal(sourceFetch.data.status,'unavailable');
   const comparison=await f.call('/api/businesses/same-id/pilots',{...owner,method:'POST',body:{requestId:randomUUID(),name:'Private Ethernal comparison'}});assert.equal(comparison.status,201);const comparisonId=comparison.data.pilot.id;
   const observation={id:'saas-pilot-observation',kind:'decision',stage:1,usage:'internal_pilot',note:'Private team decision'};
   assert.equal((await f.call('/api/businesses/same-id/pilot/events',{...owner,method:'POST',body:observation})).status,201);
@@ -67,6 +72,11 @@ test('company scope isolates identical project IDs, logs, documents, members and
   assert.equal((await f.call('/api/businesses/same-id/operations/export',owner)).data.usage.totals.requests,0);
   assert.equal((await f.call('/api/businesses/same-id/pilots',owner)).data.pilots.length,0);
   assert.equal((await f.call('/api/businesses/same-id/knowledge/export',owner)).data.theses.length,0);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/fetches/'+sourceFetch.data.id,owner)).status,404);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/fetches/'+sourceFetch.data.id)).status,401);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/evidence/'+sourceRecord.data.id+'/reviews',{...owner,method:'POST',body:{...assessmentBody,requestId:randomUUID(),expectedRevision:0}})).status,404);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/evidence/'+sourceRecord.data.id+'/fetch',{...owner,scope:old.scope,method:'POST',body:{requestId:randomUUID(),expectedRevision:0}})).status,409);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/export',member)).data.reviews[0].actorId,old.profile.user.id);
   assert.equal((await f.call('/api/businesses/same-id/knowledge',member)).data.theses.length,1);
   assert.equal((await f.call('/api/businesses/same-id/knowledge/export')).status,401);
   assert.equal((await f.call('/api/businesses/same-id/knowledge/theses',{...owner,scope:old.scope,method:'POST',body:knowledgeInput})).status,409);

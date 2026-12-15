@@ -4,7 +4,7 @@ import {contentType} from '../scripts/assets.mjs';
 // Only the browser simulation is public here. Paths are never forwarded to
 // account/project APIs, and the runtime never contains a company identity.
 const demoAssets=new Set([
-  'project-knowledge.js','project-knowledge.css','comparative-pilots.js','comparative-pilots.css','project-operations.js','project-operations.css','project-insights.js','project-insights.css','index.html','styles.css','business.css','navigation.css','evaluations.css','ai-logs.css',
+  'knowledge-review.js','project-knowledge.js','project-knowledge.css','comparative-pilots.js','comparative-pilots.css','project-operations.js','project-operations.css','project-insights.js','project-insights.css','index.html','styles.css','business.css','navigation.css','evaluations.css','ai-logs.css',
   'agents.js','business-data.js','business.js','evaluations.js','ai-logs.js','app.js',
   'sales-workspace.js','sales-workspace.css','marketing-workspace.js','marketing-dashboard.js','marketing-workspace.css',
   'domain-workspace.js','starting-workspace.js','project-pitches.js','project-pitches.css',
