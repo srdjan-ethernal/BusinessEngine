@@ -1,3 +1,4 @@
+import {businessContextRef} from './project-knowledge.mjs';
 import {projectBudgetGuard} from './project-budget.mjs';
 import {createHash, randomUUID} from 'node:crypto';
 import {createOpenAIClient, OpenAIRequestError} from './openai-client.mjs';
@@ -22,7 +23,7 @@ const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) &
 const briefHash = params => createHash('sha256').update(JSON.stringify(canonicalBrief(params))).digest('hex');
 const encode = value => {const result=JSON.stringify(value);if(Buffer.byteLength(result)>1900000)throw new Error('Research checkpoint exceeds its storage limit');return result;};
 
-export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,liveMarketing:injectedMarketing,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000,websiteResearch=null}={}) {
+export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,liveMarketing:injectedMarketing,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000,websiteResearch=null,knowledge=null}={}) {
   if(!db||typeof simulation?.generateStage!=='function')throw new Error('A database and simulation provider are required');
   if(![0,DOSSIER_VERSION].includes(documentVersion))throw new Error('Unsupported business document format');
   const roster=agents||agentDefinitions,agentIds=roster.map(agent=>agent.id),agentCount=agentIds.length,assessments=agentCount*100,workTotal=pmfWorkTotal(agentCount,documentVersion);
@@ -159,7 +160,8 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     const selected=projectRoster(record),agentIds=selected.map(agent=>agent.id),agentCount=selected.length;
     const pmf=stage===3?(injectedMarketing||createLiveMarketing({client,agents:selected,config})):stage===2?(injectedGtm||createLiveGtm({client,agents:selected,config})):(injectedPmf||createLivePmf({client,agents:selected,config}));
     const selectedDocumentVersion=stage===1?documentVersion:0;
-    const modelSnapshot=JSON.stringify({provider,...models,agentIds,documentVersion:selectedDocumentVersion,...(externalSearch?{searchProvider}:{}),...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL}:{})});
+    const businessContext=await knowledge?.current(ownerId,businessId)||null;
+    const modelSnapshot=JSON.stringify({businessContext,provider,...models,agentIds,documentVersion:selectedDocumentVersion,...(externalSearch?{searchProvider}:{}),...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL}:{})});
     const planCount=stage===1?projectPlanCount(record.params):stage===2?gtmCandidates(record).length:marketingCandidates(record).length,runAssessments=agentCount*planCount;
     const hash=runHash(record,stage),timestamp=now(),id=randomUUID(),lease=randomUUID();
     // One non-superseded run per business and stage prevents two processes starting duplicate paid work.
@@ -191,7 +193,9 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       await check();
       const websiteContext=record.params.website?await websiteResearch?.get(ownerId,businessId,record.params.website,{signal:controller.signal}):null;
       await check();
-      const output=await pmf.run(record,{
+      const capturedContext=JSON.parse(run.config_json).businessContext||null;
+      const contextualRecord=capturedContext?{...record,params:{...record.params,businessContext:capturedContext}}:record;
+      const output=await pmf.run(contextualRecord,{
         websiteContext,
         signal:controller.signal,generatedAt,documentVersion:runDocumentVersion,previousFailure:JSON.parse(run.progress_json).lastFailure||null,
         async recordEvent(event){
@@ -213,7 +217,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
           for(const row of rows){const draft=loggedGtmDraft(JSON.parse(row.payload_json),{provider,model,createdAt:row.created_at,logId:row.id});if(draft){await check();return draft;}}
           return null;
         },
-        async saveDossier(dossier,pdf){await check();return dossierStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,dossier,pdf});},
+        async saveDossier(dossier,pdf){await check();return dossierStore.save({runId:run.id,ownerId,businessId,leaseToken:lease,dossier:capturedContext?{...dossier,businessContextRef:businessContextRef(capturedContext)}:dossier,pdf});},
         async load(key){await check();const saved=await one('SELECT value_json FROM pmf_checkpoints WHERE run_id=? AND task_key=?',run.id,key);return saved?JSON.parse(saved.value_json):null;},
         async save(key,value){
           await check();if(typeof key!=='string'||key.length>200)throw new Error('Invalid research checkpoint key');
@@ -262,7 +266,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       const finalized=await statement(`UPDATE pmf_runs SET status='complete',completed=?,updated_at=? WHERE ${guard}`,runWorkTotal,now(),...args()).run();
       if(!finalized.meta?.changes)throw abort();
       const ledger=await one('SELECT * FROM pmf_runs WHERE id=?',run.id);
-      return {...output,...(stage===3?{marketingRunId:run.id}:{}),...(output.documentVersion===DOSSIER_VERSION?{dossierRunId:run.id}:{}),usage:{...output.usage,inputTokens:ledger.input_tokens,outputTokens:ledger.output_tokens,totalTokens:ledger.tokens,webSearchCalls:ledger.search_calls,requests:ledger.requests,reservedTokens:ledger.reserved_tokens,requestLimit:ledger.request_limit,tokenLimit:ledger.token_limit}};
+      return {...output,...(capturedContext?{businessContextRef:businessContextRef(capturedContext)}:{}),...(stage===3?{marketingRunId:run.id}:{}),...(output.documentVersion===DOSSIER_VERSION?{dossierRunId:run.id}:{}),usage:{...output.usage,inputTokens:ledger.input_tokens,outputTokens:ledger.output_tokens,totalTokens:ledger.tokens,webSearchCalls:ledger.search_calls,requests:ledger.requests,reservedTokens:ledger.reserved_tokens,requestLimit:ledger.request_limit,tokenLimit:ledger.token_limit}};
     }catch(error){
       if(error?.name!=='AbortError'&&!controller.signal.aborted){
         const latest=await one(`SELECT progress_json FROM pmf_runs WHERE ${guard}`,...args());

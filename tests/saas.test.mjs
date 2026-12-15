@@ -43,6 +43,8 @@ test('company scope isolates identical project IDs, logs, documents, members and
   const f=await fixture(t);let owner=await f.login();
   assert.equal((await f.call('/api/businesses',{...owner,method:'POST',body:{record:record('same-id')}})).status,201);
   assert.equal((await f.call('/api/company/users',{...owner,method:'POST',body:{email:'member@example.test',name:'Member',password:'member-password',role:'member'}})).status,201);
+  const knowledgeInput={requestId:randomUUID(),expectedRevision:0,data:{problem:'Controlled private problem.',customer:'Private buyer segment.',offer:'Private scoped service.',market:'Europe.',pricing:'Unknown.',assumptions:'Unverified.'},changeReason:'Private Ethernal context.'};
+  const thesis=await f.call('/api/businesses/same-id/knowledge/theses',{...owner,method:'POST',body:knowledgeInput});assert.equal(thesis.status,201);assert.equal((await f.call('/api/businesses/same-id/knowledge',owner)).data.currentThesis.actorId,owner.profile.user.id);
   const comparison=await f.call('/api/businesses/same-id/pilots',{...owner,method:'POST',body:{requestId:randomUUID(),name:'Private Ethernal comparison'}});assert.equal(comparison.status,201);const comparisonId=comparison.data.pilot.id;
   const observation={id:'saas-pilot-observation',kind:'decision',stage:1,usage:'internal_pilot',note:'Private team decision'};
   assert.equal((await f.call('/api/businesses/same-id/pilot/events',{...owner,method:'POST',body:observation})).status,201);
@@ -64,6 +66,11 @@ test('company scope isolates identical project IDs, logs, documents, members and
   assert.equal((await f.call('/api/businesses/same-id/pilot/export',owner)).data.pilot.events.length,0);
   assert.equal((await f.call('/api/businesses/same-id/operations/export',owner)).data.usage.totals.requests,0);
   assert.equal((await f.call('/api/businesses/same-id/pilots',owner)).data.pilots.length,0);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/export',owner)).data.theses.length,0);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge',member)).data.theses.length,1);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/export')).status,401);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/theses',{...owner,scope:old.scope,method:'POST',body:knowledgeInput})).status,409);
+  assert.equal((await f.call('/api/businesses/same-id/knowledge/claims',{...owner,method:'POST',body:{requestId:randomUUID(),expectedRevision:0,thesisId:thesis.data.id,kind:'founder_input',statement:'Foreign private claim.',rationale:'Must be rejected by company scope.',risks:'',decisionNotes:'',evidence:[],outputRefs:[],changeReason:'Foreign thesis.'}})).status,404);
   for(const suffix of ['', '/export?mode=operator','/reports/'+randomUUID()+'/markdown?mode=operator'])assert.equal((await f.call('/api/businesses/same-id/pilots/'+comparisonId+suffix,owner)).status,404);
   assert.equal((await f.call('/api/businesses/same-id/pilots/'+comparisonId,member)).status,200);
   assert.equal((await f.call('/api/businesses/same-id/pilots')).status,401);

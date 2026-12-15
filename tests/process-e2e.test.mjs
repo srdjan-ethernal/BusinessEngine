@@ -1,6 +1,7 @@
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createProjectKnowledge} from '../server/project-knowledge.mjs';
 import {createProjectOperations} from '../server/project-operations.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,21 +27,30 @@ for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1
   let timestamp=Date.UTC(2026,11,11,10);
   const now=()=>timestamp,db=openSqliteDatabase(':memory:'),social=postizMock(),email=emailMock(),draftCalls=[];
   const agents=simulation.agentDefinitions.filter(agent=>brief.agentIds.includes(agent.id));
-  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:marketingMock(),
+  const knowledge=createProjectKnowledge({db,now});
+  const runtime=createRuntimeEngine({db,knowledge,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:marketingMock(),
     livePmf:{run:async()=>pmfOutput(count)},liveGtm:createLiveGtm({client:mockGtmClient(),agents,config:{provider:'openai',model:'test-model'}}),documentVersion:0,now});
   const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,now});
-  const automation=createSalesAutomation({db,configuration:()=>({ready:true,provider:'openai',model:'test-model',tokenLimit:100000,client:salesDraftMock({calls:draftCalls})}),now});
+  const automation=createSalesAutomation({db,knowledge,configuration:()=>({ready:true,provider:'openai',model:'test-model',tokenLimit:100000,client:salesDraftMock({calls:draftCalls})}),now});
   const delivery=createSalesEmail({db,client:email,now}),sales=createSalesService({db,automation,delivery,now});
-  const api=createApi({db,engine:runtime,marketing,sales,insights:createProjectInsights({db,now}),operations:createProjectOperations({db,engine:runtime,marketing,email:delivery,now}),now,durations:[1,1,1,1]});
+  const api=createApi({db,knowledge,engine:runtime,marketing,sales,insights:createProjectInsights({db,now}),operations:createProjectOperations({db,engine:runtime,marketing,email:delivery,now}),now,durations:[1,1,1,1]});
   t.after(async()=>{await delivery.close();await automation.close();await marketing.close();await runtime.close();db.close();});
   const request=(path,method='GET',body)=>api.fetch(new Request(origin+path,{method,headers:{Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),'owner');
   const call=async(path,method='GET',body)=>{const response=await request(path,method,body),data=await response.json();assert.ok(response.ok,`${method} ${path}: ${JSON.stringify(data)}`);return data;};
   const project=async()=>(await call('/api/workspace')).businesses[0];
   await call('/api/businesses','POST',{record:{id:'process-project',created:true,params:{...brief,website,planCount:count}}});
+  const thesisData={problem:'Inspection is difficult to scope.',customer:'Manufacturing SMEs.',offer:'A scoped inspection pilot.',market:'Europe.',pricing:'Founder hypothesis, not verified.',assumptions:'Demand requires testing.'};
+  let knowledgeRevision=0;
+  async function saveThesis(customer){const result=await call(scope+'/knowledge/theses','POST',{requestId:randomUUID(),expectedRevision:knowledgeRevision,data:{...thesisData,customer},changeReason:'Controlled process context version.'});knowledgeRevision++;return result.id;}
+  await saveThesis('Manufacturing SMEs.');
   for(const stage of [1,2,3]){
+    if(stage===2)await saveThesis('Factory operations managers.');
     await call(`${scope}/stages/${stage}/start`,'POST',{});
     await api.processDue();
   }
+  const contexts=(await db.prepare('SELECT stage,config_json FROM pmf_runs ORDER BY stage').all()).results;
+  assert.deepEqual(contexts.map(r=>JSON.parse(r.config_json).businessContext.version),[1,2,2]);
+  const knowledgeView=await call(scope+'/knowledge');assert.ok(knowledgeView.artifacts.some(a=>a.id.startsWith('campaign:')&&a.thesis.version===2));
   const preflight=await call(scope+'/operations');assert.equal(preflight.readiness.actions.find(a=>a.id==='generate-image').state,'blocked');assert.equal(preflight.usage.cost.confirmedBilledUsd,null);assert.equal(preflight.readiness.actions.find(a=>a.id==='publish-website').state,website?'blocked':'review_required');
   let p=await project();
   assert.deepEqual([p.results[1].ideas.length,p.results[2].ideas.length,p.results[3].ideas.length],[count,Math.ceil(count/2),Math.ceil(Math.ceil(count/2)/2)]);
@@ -114,5 +124,6 @@ for(const {count,website} of [{count:1,website:''},{count:7,website:''},{count:1
       assert.deepEqual((await restoredDb.prepare('PRAGMA foreign_key_check').all()).results,[]);
     }finally{await restoredDelivery.close();await restoredMarketing.close();restoredDb.close();await rm(folder,{recursive:true,force:true});}
   }
+  assert.ok(draftCalls.length>0);assert.ok(draftCalls.every(c=>c.input.businessContext.version===2));
   const pilot=(await call(scope+'/pilot/export')).pilot;assert.equal(pilot.events.length,1);assert.equal(pilot.source,'owner-recorded');assert.ok(pilot.transitions.some(e=>e.stage===3&&e.kind==='prepared'));assert.ok(pilot.stages[0].startedAt);assert.equal(pilot.manualHelpMinutes,0);
 });

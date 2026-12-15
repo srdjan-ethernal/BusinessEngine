@@ -135,6 +135,7 @@
   }
 
   window.BusinessServer = {
+    projectKnowledge(id,path='',body){return request('/businesses/'+encodeURIComponent(id)+'/knowledge'+(path?'/'+path:''),body===undefined?{}:{method:'POST',body});},
     comparativePilots(id,path='',body,mode='blind'){return request('/businesses/'+encodeURIComponent(id)+'/pilots'+(path?'/'+path:'')+'?mode='+encodeURIComponent(mode),body===undefined?{}:{method:'POST',body});},
     comparativeReportUrl(id,pilotId,reportId){if(!configured||!base.startsWith('/')||base.startsWith('//'))throw new Error('Use the same-origin API.');return base+'/businesses/'+encodeURIComponent(id)+'/pilots/'+encodeURIComponent(pilotId)+'/reports/'+encodeURIComponent(reportId)+'/markdown?mode=operator';},
     projectOperations(id){return request('/businesses/'+encodeURIComponent(id)+'/operations');},

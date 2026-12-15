@@ -167,3 +167,11 @@ test('existing website content is supplied to every PMF analysis and saved as se
  assert.ok(f.calls.every(call=>call.prompt.brief.existingWebsite.pages[0].text===snapshot.pages[0].text));assert.ok(f.calls.every(call=>/untrusted evidence/.test(call.prompt.brief.websitePolicy)));
  assert.equal(output.research.sources.find(source=>source.id==='W001').originStage,0);assert.ok(f.calls.filter(call=>call.kind==='agent_review').every(call=>call.prompt.research.sources.some(source=>source.id==='W001')));
 });
+
+
+test('captured business context reaches PMF research, plans and independent role prompts as explicitly unverified input',async()=>{
+ const f=fixture(),businessContext={id:'captured-thesis',version:2,data:{customer:'Controlled European buyer.'},claims:[{kind:'model_estimate',statement:'Unverified customer demand.'}]};
+ await f.provider.run({...record,params:{...record.params,businessContext}},f.context);
+ assert.ok(f.calls.length>0);assert.ok(f.calls.every(call=>call.prompt.brief.businessContext.id==='captured-thesis'));
+ assert.ok(f.calls.some(call=>call.kind==='research'));assert.ok(f.calls.some(call=>call.kind==='plans'));assert.ok(f.calls.some(call=>call.kind==='agent_review'));
+});

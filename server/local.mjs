@@ -1,3 +1,4 @@
+import {createProjectKnowledge} from './project-knowledge.mjs';
 import {createComparativePilots} from './comparative-pilots.mjs';
 import {createProjectOperations} from './project-operations.mjs';
 import {createProjectInsights} from './project-insights.mjs';
@@ -51,12 +52,13 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
     }catch(error){db.close();throw error;}
   }
   const websiteResearch=injectedWebsiteResearch??(stageEngine?null:createWebsiteResearch({db}));
-  const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation,websiteResearch});
+  const knowledge=createProjectKnowledge({db});
+  const engine = stageEngine || createRuntimeEngine({db,env:runtimeEnv,simulation,websiteResearch,knowledge});
   const marketing=createMarketingService({db,key:await loadMarketingKey(database),env:runtimeEnv,...(marketingClient?{client:marketingClient}:{}),...(registrarClient?{registrarClient}:{})});
-  const pitches=createProjectPitches({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
-  const salesAutomation=createSalesAutomation({db,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
+  const pitches=createProjectPitches({db,knowledge,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
+  const salesAutomation=createSalesAutomation({db,knowledge,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesEmail=createSalesEmail({db,env:runtimeEnv,...(emailClient?{client:emailClient}:{})});
-  const api = createApi({db, engine,pilots:createComparativePilots({db}), insights:createProjectInsights({db}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
+  const api = createApi({db, engine,knowledge,pilots:createComparativePilots({db}), insights:createProjectInsights({db}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;

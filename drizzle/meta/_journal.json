@@ -160,6 +160,13 @@
       "breakpoints": true,
       "tag": "0022_comparative_pilots",
       "idx": 22
+    },
+    {
+      "when": 1797332400000,
+      "version": "6",
+      "breakpoints": true,
+      "tag": "0023_project_knowledge",
+      "idx": 23
     }
   ],
   "dialect": "sqlite",

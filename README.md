@@ -1,5 +1,7 @@
 # BusinessEngine
 
+**Business thesis and evidence** keeps a versioned customer/problem/offer/market/pricing context, typed claims, supporting and opposing evidence, risks and decision notes. New real research, pitches and Sales drafts retain the context they captured; resume preserves it, and historical outputs are not retroactively relabelled. See [project knowledge workflow](deploy/PROJECT-KNOWLEDGE.md) and [BE-009 / BE-010 validation](docs/PROJECT-KNOWLEDGE-VALIDATION.md).
+
 **Comparative pilots** records three versioned briefs, original tool outputs, blind human reviews, effort/cost provenance and immutable comparison reports. It does not run competitor trials or declare an automatic winner. See [comparison workflow](deploy/COMPARATIVE-PILOTS.md), [read-only backup inspection and restore rehearsal](deploy/BACKUP-RESTORE.md), and [BE-008 / BE-040 validation](docs/COMPARATIVE-PILOTS-VALIDATION.md).
 
 **Readiness, usage and limits** checks the services needed for each action and shows project-wide research/pitch/Sales usage, per-run allowances, optional request/token/media caps, sourced manual token estimates and JSON export. Missing prices and invoices stay unknown. See [project operations](deploy/PROJECT-OPERATIONS.md).
