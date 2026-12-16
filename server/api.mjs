@@ -1,6 +1,6 @@
 // Shared request service for the local SQLite server and the hosted D1 Worker.
 // Authentication is supplied by the host; owner IDs never come from request JSON.
-export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, insights=null, operations=null, pilots=null, knowledge=null, crm=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
+export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, insights=null, operations=null, pilots=null, knowledge=null, crm=null, myWork=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
   const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
@@ -36,7 +36,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
   const insightTransition=(owner,id,stage,kind,fence,timestamp)=>insights?.transitionStatement?[insights.transitionStatement(owner,id,stage,kind,fence,timestamp)]:[];
-  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales},insights:{enabled:!!insights},operations:{enabled:!!operations},pilots:{enabled:!!pilots},knowledge:{enabled:!!knowledge},crm:{enabled:!!crm}});
+  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales},insights:{enabled:!!insights},operations:{enabled:!!operations},pilots:{enabled:!!pilots},knowledge:{enabled:!!knowledge},crm:{enabled:!!crm},myWork:{enabled:!!myWork}});
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
   const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
@@ -711,6 +711,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
         if ((origin && origin !== url.origin) || request.headers.get('sec-fetch-site') === 'cross-site') fail(403, 'Requests must come from this application.');
       }
       const path = url.pathname.replace(/\/$/, '');
+      if(path==='/api/my-work'){if(!myWork)fail(422,'My work requires the Node/Hetzner workspace.');try{return await myWork.handle(request,ownerId,actorId||ownerId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}
       if (method === 'GET' && path === '/api/config') return json({ mode: 'server', provider: capabilities().pmf.provider, durations,capabilities:capabilities() });
       if(method==='GET'&&path==='/api/ai-logs/export')return await aiLogExport(ownerId,url);
       if(method==='GET'&&path==='/api/ai-logs')return await aiLogs(ownerId,url);

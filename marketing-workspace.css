@@ -4,3 +4,5 @@
 .marketing-panel textarea[readonly]{display:block;width:100%;max-width:100%;padding:12px;border:1px solid #dce2ef;border-radius:8px;background:#f8f9fd;font:12px/1.6 monospace;resize:vertical;overflow-wrap:anywhere;margin:10px 0}
 
 .marketing-media-controls{margin:20px 0;padding:18px;background:#f8f9fd;border:1px solid #e0e3ef;border-radius:12px}.marketing-generated-preview{display:block;max-width:100%;max-height:420px;object-fit:contain;background:#f4f5fa;border:1px solid #ddd;border-radius:10px;margin:14px auto}.marketing-generation{border-top:1px solid #e0e3ef;padding:14px 0}.marketing-media-controls h3{font-size:15px}.marketing-editor select{width:100%;padding:12px}
+
+.marketing-leads article.is-selected{outline:2px solid #7868e6;outline-offset:3px}

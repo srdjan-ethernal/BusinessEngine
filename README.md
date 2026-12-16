@@ -224,3 +224,8 @@ Marketing now supports **Generate image / Generate video** through the connected
 ### CRM and outreach migration
 
 FORGE now includes project-scoped **CRM & outreach**: shared/private contacts, reservations, pipeline, follow-ups, actions/comments, warm introductions, AI/manual drafting and discovery, materials/posts, consent-aware newsletter drafts, optional Apollo/Hunter enrichment, reviewed imports and qualified Sales handoff. CRM post drafts can be copied into paused Marketing posts for the existing approval/Postiz workflow. See [CRM migration and Neon export](docs/CRM-MIGRATION.md) for the feature map, read-only export tools, privacy model and deployment steps. Actual source data is not included in this repository.
+
+
+### Daily work and recorded business decisions
+
+**My work** combines assigned/shared CRM actions, due follow-ups, pending Marketing enquiries, Sales drafts and decision reviews across the active company. **Thesis and evidence → Decision log** records alternatives, reasoning, risks, exact evidence/claim versions, responsibility and review dates, with immutable version history and JSON download. Changed context creates a human review reminder. See [My work and decision log](deploy/MY-WORK-DECISIONS.md) and [validation](docs/DECISIONS-WORK-VALIDATION.md).

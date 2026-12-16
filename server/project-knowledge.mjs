@@ -1,3 +1,4 @@
+import {createProjectDecisions} from './project-decisions.mjs';
 import {fetchWebsitePage,websiteText,websiteUrl} from './website-context.mjs';
 import {assessKnowledgeImpact,savedSourceCatalogue} from './knowledge-impact.mjs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -78,7 +79,9 @@ export function createProjectKnowledge({db,now=Date.now,fetchPage=fetchWebsitePa
   if(!updates[1].meta?.changes){const replay=await one('SELECT payload_hash,result_json FROM project_knowledge_requests WHERE owner_id=? AND business_id=? AND id=?',owner,record.id,b.requestId);if(replay?.payload_hash===digest)return json({...JSON.parse(replay.result_json),reused:true});fail(409,'Knowledge changed or the project was archived. Refresh before saving.');}
   return json(result,201);
  }
+ const decisions=createProjectDecisions({st,one,all,now,change,versions,claims,evidence,reviews,artifacts});
  async function handle(request,owner,record,suffix,actorId){
+  if(/^knowledge\/decisions(?:\/|$)/.test(suffix))return decisions.handle(request,owner,record,suffix,actorId||owner);
   if(request.method==='GET'&&suffix==='knowledge/sources')return json(await savedSourceCatalogue(db,owner,record.id));
   if(request.method==='GET'&&suffix==='knowledge/impact')return json({artifacts:await outputImpacts(owner,record.id)});
   if(request.method==='GET'&&suffix==='knowledge/context'){
@@ -89,7 +92,7 @@ export function createProjectKnowledge({db,now=Date.now,fetchPage=fetchWebsitePa
   if(request.method==='GET'&&fetchRead){const row=await one('SELECT id,evidence_id AS evidenceId,status,final_url AS finalUrl,text_content AS text,content_hash AS contentHash,started_at AS startedAt,captured_at AS capturedAt FROM project_evidence_fetches WHERE owner_id=? AND business_id=? AND id=?',owner,record.id,fetchRead[1]);if(!row)fail(404,'Source snapshot not found in this project.');return json({snapshot:row,notice:'Bounded public text, not verified evidence. Scripts, private pages, PDFs and login content are not executed or read. Pending may mean an interrupted request; no automatic retry runs.'});}
   const history=/^knowledge\/claims\/([a-f0-9-]{36})$/i.exec(suffix);
   if(request.method==='GET'&&history){if(!await one('SELECT id FROM project_claims WHERE id=? AND owner_id=? AND business_id=?',history[1],owner,record.id))fail(404,'Claim not found in this project.');return json({versions:await claims(owner,record.id,history[1])});}
-  if(request.method==='GET'&&['knowledge','knowledge/export'].includes(suffix)){const result=await snapshot(owner,record);return json(suffix.endsWith('/export')?{application:'BusinessEngine',schema:1,exportedAt:now(),project:{id:record.id,name:record.params.name},...result,claims:await claims(owner,record.id,'*')}:result);}
+  if(request.method==='GET'&&['knowledge','knowledge/export'].includes(suffix)){const result=await snapshot(owner,record);return json(suffix.endsWith('/export')?{application:'BusinessEngine',schema:1,exportedAt:now(),project:{id:record.id,name:record.params.name},...result,claims:await claims(owner,record.id,'*'),decisions:await decisions.list(owner,record.id)}:result);}
   if(request.method!=='POST')fail(405,'Knowledge action is not supported.');
   if(!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))fail(415,'Use JSON for knowledge changes.');
   const raw=await request.text();if(Buffer.byteLength(raw)>60000)fail(413,'Knowledge input is too large.');let b;try{b=JSON.parse(raw);}catch{fail(400,'Enter valid knowledge data.');}

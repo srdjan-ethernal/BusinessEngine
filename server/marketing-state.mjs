@@ -1,0 +1,3 @@
+// Shared by campaign writes and the read-only work inbox so obsolete campaigns
+// cannot reappear as current work after upstream inputs change.
+export const VISIBLE_MARKETING_FROM=`FROM marketing_campaigns c JOIN pmf_runs r ON r.id=c.run_id AND r.stage=3 AND r.status='complete' JOIN stage_metadata m ON m.owner_id=c.owner_id AND m.business_id=c.business_id AND m.stage=3 AND json_extract(m.metadata_json,'$.marketingRunId')=c.run_id JOIN jobs j ON j.owner_id=c.owner_id AND j.business_id=c.business_id AND j.stage=3 AND j.status IN ('paused','complete') JOIN stage_outputs o ON o.owner_id=c.owner_id AND o.business_id=c.business_id AND o.stage=3 WHERE EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=c.idea_id)`;

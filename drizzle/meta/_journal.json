@@ -181,6 +181,13 @@
       "breakpoints": true,
       "tag": "0025_crm_outreach",
       "idx": 25
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1797418800000,
+      "tag": "0026_project_decisions",
+      "breakpoints": true
     }
   ],
   "dialect": "sqlite",

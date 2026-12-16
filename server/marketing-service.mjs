@@ -1,3 +1,4 @@
+import {VISIBLE_MARKETING_FROM} from './marketing-state.mjs';
 import {createMarketingMedia} from './marketing-media.mjs';
 import {randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {createDomainService} from './domain-service.mjs';
@@ -14,7 +15,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
  const publicSecurity=createPublicFormSecurity({db,key,now});
  const client=injectedClient||createPostizClient({baseUrl:env.POSTIZ_BASE_URL||'https://api.postiz.com/public/v1',mcpUrl:env.POSTIZ_MCP_URL});
  const statement=(sql,...values)=>db.prepare(sql).bind(...values),one=(sql,...values)=>statement(sql,...values).first(),all=async(sql,...values)=>(await statement(sql,...values).all()).results||[];
- const visible=`FROM marketing_campaigns c JOIN pmf_runs r ON r.id=c.run_id AND r.stage=3 AND r.status='complete' JOIN stage_metadata m ON m.owner_id=c.owner_id AND m.business_id=c.business_id AND m.stage=3 AND json_extract(m.metadata_json,'$.marketingRunId')=c.run_id JOIN jobs j ON j.owner_id=c.owner_id AND j.business_id=c.business_id AND j.stage=3 AND j.status IN ('paused','complete') JOIN stage_outputs o ON o.owner_id=c.owner_id AND o.business_id=c.business_id AND o.stage=3 WHERE EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=c.idea_id)`;
+ const visible=VISIBLE_MARKETING_FROM;
  const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
  const fail=(message,status=422)=>{throw new MarketingError(message,status);};
  const encodeSecret=(secret,owner,business)=>{const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);cipher.setAAD(Buffer.from(owner+'\0'+business+'\0'+client.baseUrl));const encrypted=Buffer.concat([cipher.update(secret,'utf8'),cipher.final()]);return [iv,cipher.getAuthTag(),encrypted].map(value=>value.toString('base64')).join('.');};
@@ -88,7 +89,7 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
        const response=siteResponse(renderMarketingSite({content,catalogue,preview:true}),{preview:true});
        if(action==='download')response.headers.set('Content-Disposition','attachment; filename="BusinessEngine-website-'+c.idea_id+'.html"');return response;
      }
-     if(method==='GET'&&action==='leads')return json({leads:await all('SELECT l.id,l.name,l.email,l.message,l.source,l.created_at,r.qualified,r.reviewed_at FROM marketing_leads l LEFT JOIN marketing_lead_reviews r ON r.campaign_id=l.campaign_id AND r.email=lower(trim(l.email)) WHERE l.campaign_id=? ORDER BY l.created_at DESC LIMIT 200',c.id)});
+     if(method==='GET'&&action==='leads'){const leadId=new URL(request.url).searchParams.get('leadId');if(leadId&&!/^[A-Za-z0-9_-]{1,96}$/.test(leadId))fail('Choose a valid enquiry reference.');return json({leads:await all('SELECT l.id,l.name,l.email,l.message,l.source,l.created_at,r.qualified,r.reviewed_at FROM marketing_leads l LEFT JOIN marketing_lead_reviews r ON r.campaign_id=l.campaign_id AND r.email=lower(trim(l.email)) WHERE l.campaign_id=?'+(leadId?' AND l.id=?':'')+' ORDER BY l.created_at DESC LIMIT 200',c.id,...(leadId?[leadId]:[]))});}
      if(method!=='POST')fail('Marketing action not found.',404);
      const body=await input(request);await verifyRevision(c,body);c.operationToken=randomUUID();
      if(action?.startsWith('domain-')){return json(await domains.action(c,action,body));}

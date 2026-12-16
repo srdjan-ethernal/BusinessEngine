@@ -1,3 +1,4 @@
+import {createMyWork} from './my-work.mjs';
 import {createCrmService} from './crm-service.mjs';
 import {createProjectKnowledge} from './project-knowledge.mjs';
 import {createComparativePilots} from './comparative-pilots.mjs';
@@ -61,7 +62,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
   const pitches=createProjectPitches({db,knowledge,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesAutomation=createSalesAutomation({db,knowledge,websiteResearch,configuration:()=>engine.pitchConfiguration?.(),env:runtimeEnv});
   const salesEmail=createSalesEmail({db,env:runtimeEnv,...(emailClient?{client:emailClient}:{})});
-  const api = createApi({db, engine,knowledge,crm,pilots:createComparativePilots({db}), insights:createProjectInsights({db,knowledge}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
+  const api = createApi({db, engine,knowledge,crm,myWork:createMyWork({db}),pilots:createComparativePilots({db}), insights:createProjectInsights({db,knowledge}),operations:createProjectOperations({db,engine,marketing,email:salesEmail}), marketing,pitches,sales:createSalesService({db,automation:salesAutomation,delivery:salesEmail}),startingInputs:createStartingInputs({db}), durations});
   let stopping = false, ticking = false;
   const ticker = setInterval(async () => {
     if (ticking || stopping) return;

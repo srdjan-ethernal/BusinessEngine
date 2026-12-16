@@ -10,8 +10,8 @@
  const empty=message=>'<p class="sales-empty">'+esc(message)+'</p>';
  const table=(headers,rows)=>'<div class="sales-table-wrap"><table class="sales-table"><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
  const cell=value=>'<td>'+value+'</td>';
- function create({root,getBusiness,server,onRefresh,toast,enabled=true}){
-  const business=getBusiness(),id=business.id,pref=preferences.get(id)||{tab:'Overview',candidate:'',workspace:''};preferences.set(id,pref);
+ function create({root,getBusiness,server,onRefresh,toast,enabled=true,initialTab,initialWorkspace}){
+  const business=getBusiness(),id=business.id,pref=preferences.get(id)||{tab:'Overview',candidate:'',workspace:''};if(initialTab){const tab=tabs.find(t=>t.toLowerCase().replace(/ /g,'-')===initialTab);if(tab)pref.tab=tab;}if(initialWorkspace)pref.workspace=initialWorkspace;preferences.set(id,pref);
   let alive=true,sequence=0,data=null,busy=false,form=null,poll=null;
   const current=()=>alive&&root.isConnected&&getBusiness().id===id;
   const w=()=>data?.workspace,editable=()=>w()&&!w().readOnly;
