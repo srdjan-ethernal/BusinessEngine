@@ -1,13 +1,16 @@
 import {readFile, writeFile, mkdir, cp} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve, dirname} from 'node:path';
-import {assets, contentType} from './assets.mjs';
+import {assets, assetHeaders, publicDownloads} from './assets.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = name => readFile(resolve(root, name), 'utf8');
 const manifest = JSON.parse(await read('.openai/hosting.json'));
 if (!manifest.project_id || manifest.d1 !== 'DB' || manifest.static) throw new Error('Worker hosting requires the existing project_id, d1:"DB", and no static field');
-const files = Object.fromEntries(await Promise.all(assets.map(async name => [name, {type:contentType(name), body:await read(name)}])));
+const files = Object.fromEntries(await Promise.all(assets.map(async name => {
+  const bytes=await readFile(resolve(root,name)),base64=publicDownloads.includes(name);
+  return [name,{headers:assetHeaders(name),base64,body:bytes.toString(base64?'base64':'utf8')}];
+})));
 const scope = source => {
   if (/^import\s/m.test(source)) throw new Error('Portable Worker modules must be self-contained');
   return source.replace(/^export\s+/gm, '');
@@ -32,7 +35,8 @@ export default {
     if (!['GET','HEAD'].includes(request.method)) return new Response('Method not allowed',{status:405});
     const asset = Object.hasOwn(assets,file) ? assets[file] : null;
     if (!asset) return new Response('Not found',{status:404});
-    return new Response(request.method === 'HEAD' ? null : asset.body,{headers:{'Content-Type':asset.type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'}});
+    const body=request.method==='HEAD'?null:asset.base64?Uint8Array.from(atob(asset.body),c=>c.charCodeAt(0)):asset.body;
+    return new Response(body,{headers:{...asset.headers,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'}});
   }
 };
 `;

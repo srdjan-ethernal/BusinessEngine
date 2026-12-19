@@ -25,7 +25,7 @@ import {createSalesService} from './sales-service.mjs';
 import {createProjectPitches} from './project-pitches.mjs';
 import {loadMarketingKey} from './marketing-key.mjs';
 import {createRuntimeEngine} from './live-runtime.mjs';
-import {assets, contentType} from '../scripts/assets.mjs';
+import {assets, assetHeaders, publicDownloads} from '../scripts/assets.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const runtime = "window.BUSINESS_ENGINE_API = '/api';\n";
@@ -106,7 +106,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
       }
       const publicSite=url.pathname.startsWith('/sites/'),publicEmail=url.pathname.startsWith('/sales-email/');
       const productHome=Boolean(saas)&&url.pathname==='/';
-      const publicProduct=productHome||['/marketing.html','/investment.html','/project-pages.css'].includes(url.pathname);
+      const publicProduct=productHome||['/marketing.html','/investment.html','/project-pages.css'].includes(url.pathname)||publicDownloads.some(name=>url.pathname==='/'+name);
       let ownerId = 'local-owner';
       let identity=null;
       const reply=async response=>{outgoing.writeHead(response.status,{...Object.fromEntries(response.headers),...securityHeaders});outgoing.end(incoming.method==='HEAD'?undefined:Buffer.from(await response.arrayBuffer()));};
@@ -176,7 +176,7 @@ export async function startServer({port = Number(process.env.PORT || 4173), data
         if (!['GET','HEAD'].includes(incoming.method)) response = new Response('Method not allowed', {status:405});
         else if(url.pathname==='/app/')response=new Response(null,{status:308,headers:{Location:'/app'}});
         else if (!assets.includes(file)) response = new Response('Not found', {status:404});
-        else response = new Response(await readFile(resolve(root, file)), {headers:{'Content-Type':contentType(file)}});
+        else {const body=await readFile(resolve(root,file));response = new Response(body, {headers:{...assetHeaders(file),'Content-Length':String(body.byteLength)}});}
       }
       outgoing.writeHead(response.status, {...Object.fromEntries(response.headers), ...securityHeaders,...(identity?{'X-BusinessEngine-Scope':identity.company_id+'/'+identity.user_id}:{})});
       if(incoming.method!=='HEAD'&&url.pathname.replace(/\/$/,'')==='/api/ai-logs/export'&&response.ok&&response.body){

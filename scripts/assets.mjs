@@ -1,4 +1,7 @@
+// Public downloads are explicitly named; no directory-level access is granted.
+export const publicDownloads = ['downloads/FORGE-Product-Brochure.pdf'];
 export const assets = [
+  ...publicDownloads,
   'scripts/export-team-crm-neon.sql',
   'login.html','login.js','company.html','company.js','tenant-client.js','saas.css',
   'admin.html','admin.js','admin.css',
@@ -7,5 +10,6 @@ export const assets = [
   'sales-workspace.js','sales-workspace.css','marketing-workspace.js','marketing-dashboard.js','marketing-workspace.css','domain-workspace.js','starting-workspace.js','project-pitches.js','project-pitches.css',
   'runtime-config.js', 'server-client.js', 'marketing.html', 'investment.html', 'project-pages.css'
 ];
-export const contentType = name => name.endsWith('.sql') ? 'text/plain; charset=utf-8' : name.endsWith('.html') ? 'text/html; charset=utf-8'
+export const contentType = name => name.endsWith('.pdf') ? 'application/pdf' : name.endsWith('.sql') ? 'text/plain; charset=utf-8' : name.endsWith('.html') ? 'text/html; charset=utf-8'
   : name.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+export const assetHeaders = name => ({'Content-Type':contentType(name),...(publicDownloads.includes(name)?{'Content-Disposition':'attachment; filename="'+name.split('/').at(-1)+'"'}:{})});

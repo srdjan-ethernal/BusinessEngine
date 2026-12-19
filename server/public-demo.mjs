@@ -1,9 +1,10 @@
 import {readFile} from 'node:fs/promises';
-import {contentType} from '../scripts/assets.mjs';
+import {contentType,assetHeaders,publicDownloads} from '../scripts/assets.mjs';
 
 // Only the browser simulation is public here. Paths are never forwarded to
 // account/project APIs, and the runtime never contains a company identity.
 const demoAssets=new Set([
+  ...publicDownloads,
   'market-experiments.js','market-experiments.css','my-work.js','my-work.css','decision-log.js','crm-workspace.js','crm-workspace.css','knowledge-review.js','project-knowledge.js','project-knowledge.css','comparative-pilots.js','comparative-pilots.css','project-operations.js','project-operations.css','project-insights.js','project-insights.css','index.html','styles.css','business.css','navigation.css','evaluations.css','ai-logs.css',
   'agents.js','business-data.js','business.js','evaluations.js','ai-logs.js','app.js',
   'sales-workspace.js','sales-workspace.css','marketing-workspace.js','marketing-dashboard.js','marketing-workspace.css',
@@ -23,5 +24,5 @@ export async function publicDemoFetch(url,method){
   if(!demoAssets.has(name))return new Response('Demo asset not found',{status:404});
   let body=await readFile(new URL('../'+name,import.meta.url));
   if(name==='index.html')body=body.toString('utf8').replace('<title>Business Engine · FORGE</title>','<title>BusinessEngine · Interactive demo</title>').replace('<main id="app"',banner+'<main id="app"');
-  return new Response(body,{headers:{'Content-Type':contentType(name)}});
+  return new Response(body,{headers:{...assetHeaders(name),'Content-Length':String(Buffer.byteLength(body))}});
 }
