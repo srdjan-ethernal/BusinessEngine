@@ -1,0 +1,19 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const tick=()=>new Promise(r=>setImmediate(r));
+function ui(){const nodes=new Map(),actions=[],node=s=>{if(!nodes.has(s))nodes.set(s,{innerHTML:'',textContent:'',isConnected:true,open:true,close(){this.open=false;},querySelector:node,querySelectorAll:sel=>sel==='[data-experiment-action]'?actions:[],addEventListener(event,fn){this['on'+event]=fn;}});return nodes.get(s);};const context=vm.createContext({window:{},Date,crypto:require('node:crypto').webcrypto,document:{querySelector:node},location:{hash:''}});vm.runInContext(fs.readFileSync(path.join(__dirname,'../market-experiments.js'),'utf8'),context);return {window:context.window,node,actions};}
+const plan={title:'<img src=x onerror=alert(1)>',hypothesis:'<svg onload=alert(1)>',segment:'Manufacturing SMEs',responsibleId:'',deadline:'2026-12-20',budgetCents:50000,channels:['interviews']};
+const state={revision:3,theses:[{id:'t',version:1}],items:[{id:'e',version:1,status:'draft',data:plan}],members:[],notice:'No sending or publishing starts here.'};
+function create(f,server,extra={}){return f.window.MarketExperiments.create({root:f.node('root'),server,getBusiness:()=>({id:'project',revision:1}),isCurrent:()=>true,enabled:true,toast(){},showDialog:html=>{f.node('dialog').innerHTML=html;},...extra});}
+test('experiment cards escape submitted content and the public demo makes no company request',async()=>{
+ const f=ui();let calls=0;create(f,{projectKnowledge:async()=>{calls++;return state;}},{enabled:false}).open();assert.equal(calls,0);assert.match(f.node('root').innerHTML,/Open a saved project/);
+ create(f,{projectKnowledge:async()=>{calls++;return state;}}).open();await tick();assert.equal(calls,1);assert.match(f.node('root').innerHTML,/&lt;img/);assert.match(f.node('root').innerHTML,/€500.00/);assert.doesNotMatch(f.node('root').innerHTML,/<img|<svg/);
+});
+test('late experiment responses cannot repaint a closed or different project',async()=>{
+ const f=ui();let resolve,active=true;const controller=create(f,{projectKnowledge:()=>new Promise(r=>resolve=r)},{isCurrent:()=>active});controller.open();const before=f.node('root').innerHTML;controller.close();active=false;resolve(state);await tick();assert.equal(f.node('root').innerHTML,before);
+});
+test('detail rendering labels measured gaps, baseline, planned budget and the separate shared summary approval',async()=>{
+ const f=ui(),results={criteria:[{label:'Recorded receipts · EUR cents',operator:'at_least',target:100,value:null,status:'no_data'}],baseline:{qualifiedEnquiries:2,quotationDrafts:1,receivedCents:10000},gaps:['Missing receipt records'],notice:'Owner recorded; not verified revenue.',sources:[],sharedInterviews:[],observations:[]};
+ const e={id:'e',version:2,status:'active',data:plan,context:{testedVersion:2},startedAt:1};const detail={revision:3,experiment:e,versions:[],results,interviews:[{id:'i',version:1,private:true,status:'completed',data:{title:'Private interview',nextAction:'Review summary'}}]};
+ const publish={dataset:{experimentAction:'publish',id:'i'}};f.actions.push(publish);let reads=0;create(f,{projectKnowledge:async(id,p)=>{reads++;return p==='experiments'?state:p.endsWith('/interviews')?{contacts:[]}:detail;}},{initialId:'e'}).open();await tick();await tick();assert.equal(reads,3);const html=f.node('root').innerHTML;assert.match(html,/No measured data/);assert.match(html,/Before the test: 2 qualified enquiries/);assert.match(html,/not verified revenue/);assert.match(html,/Private interviews stay with their owner/);
+ publish.onclick();const d=f.node('dialog').innerHTML;assert.match(d,/acknowledgeSharing/);assert.match(d,/Raw notes are never copied into this form/);assert.doesNotMatch(d,/Private interview<\/textarea>/);
+});

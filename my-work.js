@@ -1,7 +1,7 @@
 (function(){
  'use strict';
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const names={task:'CRM actions',follow_up:'CRM follow-ups',enquiry:'Marketing enquiries',sales_review:'Sales drafts',sales_follow_up:'Sales follow-ups',decision:'Decisions'};
+ const names={task:'CRM actions',follow_up:'CRM follow-ups',enquiry:'Marketing enquiries',sales_review:'Sales drafts',sales_follow_up:'Sales follow-ups',decision:'Decisions',experiment:'Experiments',interview:'Customer interviews'};
  function create({root,server,isCurrent,enabled,initialProject}){
   let closed=false,epoch=0,data=null,filters={projectId:initialProject||'',kind:'all',period:'due',view:'mine',offset:0};const current=()=>!closed&&root.isConnected!==false&&isCurrent();
   function select(name,label,rows,value){return '<label>'+label+'<select data-work-filter="'+name+'">'+rows.map(([id,name])=>'<option value="'+esc(id)+'" '+(String(value)===String(id)?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>';}

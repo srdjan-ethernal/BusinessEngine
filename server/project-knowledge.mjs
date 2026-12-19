@@ -1,3 +1,4 @@
+import {createMarketExperiments} from './market-experiments.mjs';
 import {createProjectDecisions} from './project-decisions.mjs';
 import {fetchWebsitePage,websiteText,websiteUrl} from './website-context.mjs';
 import {assessKnowledgeImpact,savedSourceCatalogue} from './knowledge-impact.mjs';
@@ -70,17 +71,19 @@ export function createProjectKnowledge({db,now=Date.now,fetchPage=fetchWebsitePa
   const revision=(await one('SELECT revision FROM project_knowledge WHERE owner_id=? AND business_id=?',owner,record.id))?.revision||0;
   if(revision!==expectedRevision)fail(409,'Knowledge changed. Refresh before saving.');
   const token=randomUUID(),at=now(),guard='EXISTS(SELECT 1 FROM project_knowledge WHERE owner_id=? AND business_id=? AND mutation_token=?)',args=[owner,record.id,token];
-  const {queries,result}=await build(guard,args,at);
+  const {queries,result,precondition}=await build(guard,args,at);
   let updates;try{updates=await db.batch([
    st('INSERT INTO project_knowledge(owner_id,business_id) SELECT ?,? WHERE EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND COALESCE(json_extract(record_json,\'$.archivedAt\'),0)=0) ON CONFLICT DO NOTHING',owner,record.id,owner,record.id),
-   st("UPDATE project_knowledge SET revision=revision+1,mutation_token=? WHERE owner_id=? AND business_id=? AND revision=? AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND COALESCE(json_extract(record_json,'$.archivedAt'),0)=0)",token,owner,record.id,expectedRevision,owner,record.id),
+   st("UPDATE project_knowledge SET revision=revision+1,mutation_token=? WHERE owner_id=? AND business_id=? AND revision=? AND EXISTS(SELECT 1 FROM businesses WHERE owner_id=? AND id=? AND COALESCE(json_extract(record_json,'$.archivedAt'),0)=0)"+(precondition?" AND ("+precondition.sql+")=?":""),token,owner,record.id,expectedRevision,owner,record.id,...(precondition?[...precondition.args,precondition.value]:[])),
    ...queries,st(`INSERT INTO project_knowledge_requests(owner_id,business_id,id,payload_hash,result_json,created_at) SELECT ?,?,?,?,?,? WHERE ${guard}`,owner,record.id,b.requestId,digest,JSON.stringify(result),at,...args)
   ]);}catch(error){if(/UNIQUE constraint failed/i.test(error.message))fail(409,'This save identifier is already in use. Refresh before saving again.');throw error;}
   if(!updates[1].meta?.changes){const replay=await one('SELECT payload_hash,result_json FROM project_knowledge_requests WHERE owner_id=? AND business_id=? AND id=?',owner,record.id,b.requestId);if(replay?.payload_hash===digest)return json({...JSON.parse(replay.result_json),reused:true});fail(409,'Knowledge changed or the project was archived. Refresh before saving.');}
   return json(result,201);
  }
  const decisions=createProjectDecisions({st,one,all,now,change,versions,claims,evidence,reviews,artifacts});
+ const experiments=createMarketExperiments({st,one,all,now,change,versions,claims,evidence,decisions});
  async function handle(request,owner,record,suffix,actorId){
+  if(/^knowledge\/experiments(?:\/|$)/.test(suffix))return experiments.handle(request,owner,record,suffix,actorId||owner);
   if(/^knowledge\/decisions(?:\/|$)/.test(suffix))return decisions.handle(request,owner,record,suffix,actorId||owner);
   if(request.method==='GET'&&suffix==='knowledge/sources')return json(await savedSourceCatalogue(db,owner,record.id));
   if(request.method==='GET'&&suffix==='knowledge/impact')return json({artifacts:await outputImpacts(owner,record.id)});
