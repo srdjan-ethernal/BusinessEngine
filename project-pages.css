@@ -32,6 +32,8 @@
 .pp-saas-page .pp-header-links{display:flex;flex-direction:column;align-items:flex-end;gap:12px;min-width:0;padding:16px 0}
 .pp-saas-page .pp-social-links{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;font-size:11px;font-weight:600;color:var(--pp-muted)}
 .pp-saas-page .pp-social-links a{display:inline-flex;align-items:center;gap:5px;min-height:28px}
+.pp-saas-page .pp-social-icon{display:block;flex-shrink:0;width:20px;height:20px;fill:currentColor;margin-right:3px}
+.pp-saas-page .pp-social-icon-youtube{color:#f00}.pp-saas-page .pp-social-icon-linkedin{color:#0a66c2}.pp-saas-page .pp-social-icon-facebook{color:#0866ff}
 .pp-saas-page .pp-social-links a:hover{color:var(--pp-purple)}
 .pp-saas-page .pp-footer .pp-social-links{flex-basis:100%;border-top:1px solid var(--pp-border);padding-top:14px}
 @media(max-width:650px){.pp-saas-page .pp-header-links{width:100%;padding:0;align-items:flex-start}.pp-saas-page .pp-header-links .pp-nav{max-width:none;justify-content:flex-start}.pp-saas-page .pp-footer .pp-social-links{margin-top:17px}}
