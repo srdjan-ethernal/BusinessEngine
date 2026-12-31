@@ -189,7 +189,7 @@ for (let i = 1; i < 4; i++) {
 }
 assert.equal(run('state.meta.status'), 'validation');
 assert.equal(run('state.meta.earned'), 0);
-assert.equal(run('rankedIdeas(4).some(x=>financial(x).revenue>0)'), true);
+assert.equal(run('rankedIdeas(4).some(x=>x.pilotDemo.netPilotReceiptsEur>0)'), true);
 run('launchBusiness()');
 assert.equal(run('state.meta.status'), 'active');
 assert.equal(run('state.meta.startedOn'), '2026-10-11');
@@ -207,22 +207,23 @@ for (const [stage, count] of [[1, 6], [2, 4], [3, 2], [4, 2]]) {
 }
 assert.equal(run('rankedIdeas(2).every(x=>rankedIdeas(1).some(a=>a.id===x.id))'), true);
 assert.equal(run('rankedIdeas(3).every(x=>rankedIdeas(2).some(a=>a.id===x.id))'), true);
-assert.equal(run('rankedIdeas(4).every(x=>Number.isFinite(financial(x).roi)&&Number.isFinite(financial(x).payback)&&financial(x).revenue===x.preorders*x.price)'), true);
+assert.equal(run('rankedIdeas(4).every(x=>financial(x).roi===null&&financial(x).payback===null&&financial(x).revenue===null&&x.preorders===undefined)'), true);
 run('showIdea(rankedIdeas(1)[0].id,1)');
 assert.equal(run('window.lastDialog.includes(" · GTM ")'), false);
-assert.equal(run('window.lastDialog.includes("Expected ROI")'), true);
+assert.equal(run('window.lastDialog.includes("Cash ROI/payback: Not modeled")'), true);
 assert.equal(run('window.lastDialog.includes("demo preorders")'), false);
 run('exportProject()');
 const exported = JSON.parse(run('window.lastDownload.content'));
 assert.equal(exported.project.id, newId);
 assert.equal(exported.results.length, 4);
 assert.equal(exported.results[3].ideas.length, 2);
-assert.equal(typeof exported.results[3].ideas[0].financialModel.roi, 'number');
-assert.equal(typeof exported.results[3].ideas[0].financialModel.revenue, 'number');
+assert.equal(exported.results[3].ideas[0].financialModel.roi, null);
+assert.equal(exported.results[3].ideas[0].financialModel.revenue, null);
+assert.equal(exported.results[3].ideas[0].pilotDemo.netPilotReceiptsEur, 8000);
 run('exportCSV(4)');
 const csv = run('window.lastDownload.content');
 assert.equal(csv.split('\r\n').length, 3);
-assert.equal(csv.includes('DEMO SIMULATION'), true);
+assert.equal(csv.includes('SYNTHETIC DEMO; NO MONEY MOVED'), true);
 assert.equal(run("esc('<img onerror=1>')"), '&lt;img onerror=1&gt;');
 
 // The entire portfolio and selected record survive a new JS session.
@@ -502,8 +503,8 @@ incomplete.run('location.hash="#evaluations/amazon-referrals/1/1/project";change
 assert.notEqual(incomplete.run('route'), 'evaluations', 'An unrun stage has no completed assessments');
 evaluations.run('selectBusiness("robot-factory")');
 const eliminatedId = evaluations.run('allIdeas().find(idea=>!rankedIdeas(1).some(selected=>selected.id===idea.id)).id');
-assert.equal(evaluations.run(`evaluationRouteValid(1,${eliminatedId})`), true, 'PMF input includes all 100 ideas');
-assert.equal(evaluations.run(`evaluationRouteValid(2,${eliminatedId})`), false, 'GTM evaluates only the 50 surviving PMF ideas');
+assert.equal(evaluations.run(`evaluationRouteValid(1,${eliminatedId})`), true, 'PMF input includes all ten ideas');
+assert.equal(evaluations.run(`evaluationRouteValid(2,${eliminatedId})`), false, 'GTM evaluates only the six surviving PMF ideas');
 const marketingIneligibleId = evaluations.run('rankedIdeas(1).find(idea=>!rankedIdeas(2).some(selected=>selected.id===idea.id)).id');
 assert.equal(evaluations.run(`evaluationRouteValid(3,${marketingIneligibleId})`), false);
 for (const hash of [

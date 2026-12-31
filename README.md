@@ -4,6 +4,8 @@
 
 These rules supersede earlier multi-network and consumer-oriented examples for new production work. Existing research, contracts and historical integrations retain their original records; create a separate FORGE version to adopt the new model. Payments, refunds and partner transfers are recorded owner actions, not automatically executed transactions. Actual model artifacts/rights/evaluation require explicit owner evidence; registering a plan does not train or deploy a model.
 
+The public demo now includes the B2B AI proposal catalogue, LinkedIn explainer storyboard, synthetic paid-pilot/refund outcomes and a browser-only operating-model walkthrough. See [actual single-idea Gemini verification, demo checks and remaining deployment steps](docs/LIVE-SINGLE-IDEA-VALIDATION.md). FORGE plan storage accepts its additional operating-model fields within a bounded 32 KB limit; historical compact plans keep their 12 KB limit.
+
 The sections below retain implementation history and compatibility notes. Legacy channel/count descriptions are not permission for new off-model publishing or generation.
 
 **Financial model and scenarios** adds a versioned planning workbook per project: explicit sourced assumptions, reproducible revenue/cost/cash calculations, base/downside/upside comparisons, unit break-even, payment-delay and funding-gap analysis, cash charts, sensitivity stresses and JSON/CSV downloads. Saved plan assumptions can be imported explicitly; forecasts remain separate from actual Sales receipts and AI budgets. See [financial model workflow and verification](docs/FINANCIAL-MODEL.md).

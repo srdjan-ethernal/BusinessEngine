@@ -8,6 +8,18 @@ const originalOrdinal=new Map(agents.map(agent=>[agent.id,Number(agent.code.slic
 const record={id:'real-project',params:{name:'Robotics venture',industry:'Robotics and automation',capital:150000,roi:18,region:'Serbia and DACH',advantages:'Three industrial engineers and manufacturing contacts',notes:'Pilot robotic cells'}};
 const narrative='This proposal addresses a specific manufacturing customer problem using a bounded pilot and measurable operational tests. The business must validate the assumptions with actual customers before investing.';
 
+test('FORGE operating-model fields have a bounded storage allowance separate from legacy compact plans',async()=>{
+ const {forgeBlueprint}=await import('./fixtures/forge.mjs');
+ const expand=({options,result})=>{if(options.kind!=='plans')return;for(const p of result.data.plans){p.executiveSummary='Synthetic business assumption. '.repeat(90);p.problem='Synthetic customer problem. '.repeat(60);p.solution='Synthetic domain AI proposal. '.repeat(60);p.competition='Synthetic competitor assumption. '.repeat(55);p.forgeVenture=forgeBlueprint('planned').venture;for(const key of ['purpose','baseModelAndRights','trainingDataAndRights','trainingPlan','evaluationPlan','ownershipPlan'])p.forgeVenture.proprietaryModel[key]='Synthetic rights and evaluation assumption. '.repeat(20);assert.ok(Buffer.byteLength(JSON.stringify(p))>12000);}};
+ const f=fixture({fault:expand});const record1={...record,params:{...record.params,forgePolicyVersion:1,planCount:1}};
+ const result=await f.provider.run(record1,f.context);assert.equal(result.ideas.length,1);assert.ok(f.checkpoints.has('plans:0'));
+ const before=f.calls.length;await f.provider.run(record1,f.context);assert.equal(f.calls.length,before);
+ const legacy=fixture({fault:({options,result})=>{if(options.kind==='plans'){expand({options,result});for(const p of result.data.plans)delete p.forgeVenture;for(const p of result.data.plans)p.marketOpportunity='Synthetic market evidence. '.repeat(70);}}});
+ await assert.rejects(legacy.provider.run({...record,params:{...record.params,planCount:1}},legacy.context),/compact storage limit/);
+ const oversized=fixture({fault:args=>{expand(args);if(args.options.kind==='plans')for(const p of args.result.data.plans){p.implementation=Array.from({length:8},()=>({milestone:'M'.repeat(500),weeks:2,owner:'Owner'}));p.raci=Array.from({length:8},()=>({activity:'A'.repeat(350),responsible:'R'.repeat(160),accountable:'A'.repeat(160),consulted:'C'.repeat(250),informed:'I'.repeat(250)}));p.risks=Array.from({length:8},()=>({risk:'R'.repeat(700),mitigation:'M'.repeat(900)}));assert.ok(Buffer.byteLength(JSON.stringify(p))>32000);}}});
+ await assert.rejects(oversized.provider.run(record1,oversized.context),/compact storage limit/);assert.equal(oversized.checkpoints.has('plans:0'),false);assert.equal(oversized.calls.filter(c=>c.kind==='agent_review').length,0);
+});
+
 test('FORGE PMF enforces the B2B domain-model schema and keeps annual revenue equivalents separate from cash ROI',async()=>{
  const {forgeBlueprint}=await import('./fixtures/forge.mjs');let policyRequests=0;
  const f=fixture({fault:({options,result})=>{if(options.input[0].content.includes('FORGE operating rules are mandatory'))policyRequests++;if(options.kind==='plans')for(const p of result.data.plans)p.forgeVenture=forgeBlueprint('planned').venture;}});

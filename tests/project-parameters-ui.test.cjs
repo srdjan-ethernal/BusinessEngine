@@ -152,7 +152,7 @@ test('server saves include the chosen controls and preserve the entered market',
 });
 
 test('custom industries stay neutral and the full choice range keeps100 distinct simulated ideas',()=>{
-  const app=fixture();app.set(project(app,{industry:'Textile repair <script>',innovationLevel:'breakthrough',ideaDiversity:'wide'}));
+  const app=fixture();app.set(project(app,{industry:'Textile repair <script>',forgePolicyVersion:undefined,innovationLevel:'breakthrough',ideaDiversity:'wide'}));
   assert.equal(app.run('ideaContext().kind'),'custom');assert.equal(app.run('businessKind("ROBOTICS AND AUTOMATION")'),'robot');assert.equal(app.run('businessKind("DROPShipping")'),'dropshipping');assert.equal(app.run('businessKind("AFFILIATE Marketing")'),'affiliate');
   for(const innovationLevel of app.json('INNOVATION_LEVELS.map(option=>option[0])'))for(const ideaDiversity of app.json('IDEA_DIVERSITIES.map(option=>option[0])')){
     const names=app.run(`Array.from({length:100},(_,index)=>simulationProposal(ideaContext(),index,{innovationLevel:${JSON.stringify(innovationLevel)},ideaDiversity:${JSON.stringify(ideaDiversity)}}).name)`);
