@@ -36,6 +36,21 @@ function historicalRatings(app){
     {id:'government',name:'Public funding expert',role:'Grants and support',category:'Capital',code:'A11'});
   return ratings.sort((a,b)=>Number(a.code.slice(1))-Number(b.code.slice(1))).map((agent,index)=>({...agent,score:65+index,reasoning:'Original saved '+agent.id+' reasoning',evidence:['Saved evidence'],next:'Saved next step',provider:'gemini',model:'historical-model'}));
 }
+
+test('suggested panels require explicit application and never mutate the saved reviewer selection',()=>{
+  const app=fixture(),before=app.json('state.params.agentIds'),catalog=app.json('window.AGENTS');
+  const markup=app.run('reviewAgentPicker()');assert.match(markup,/Customer discovery/);assert.match(markup,/Go-to-market/);assert.match(markup,/Delivery and risk/);
+  const panels=app.json('REVIEW_PANELS');for(const panel of Object.values(panels)){assert.equal(panel.ids.length,6);assert.equal(new Set(panel.ids).size,6);assert.ok(panel.ids.every(id=>catalog.some(a=>a.id===id)));}
+  app.run('window.reviewBoxes=window.AGENTS.map(a=>({value:a.id,checked:true}));document.querySelectorAll=()=>window.reviewBoxes;bindReviewAgentPicker();');
+  app.node('#review-panel-preset').value='discovery';
+  assert.equal(app.run('window.reviewBoxes.filter(b=>b.checked).length'),22);
+  app.node('#apply-review-panel').onclick();
+  assert.deepEqual(app.json('window.reviewBoxes.filter(b=>b.checked).map(b=>b.value)'),catalog.filter(a=>panels.discovery.ids.includes(a.id)).map(a=>a.id));
+  assert.deepEqual(app.json('state.params.agentIds'),before);
+  assert.equal(app.node('#selected-agent-count').textContent,'6 of 22 selected');
+  app.node('#select-all-agents').onclick();assert.equal(app.run('window.reviewBoxes.filter(b=>b.checked).length'),22);
+  app.node('#review-panel-preset').value='unknown';app.node('#apply-review-panel').onclick();assert.equal(app.run('window.reviewBoxes.filter(b=>b.checked).length'),22);
+});
 function completedRecord(app,count=24,provider='gemini'){
   const record=clone(app.business);
   record.phases[0]={status:'complete',live:provider!=='simulation',provider,agentCount:count,assessments:count*100,workTotal:count===24?269:249,progress:100,stats:{researchCompleted:8,plansCompleted:100,evaluationsCompleted:count*100,evaluationsTotal:count*100}};

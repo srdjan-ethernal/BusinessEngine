@@ -243,6 +243,66 @@
 
   const providerName = provider => ({openai: 'OpenAI', gemini: 'Gemini', munito: 'Munito (EU)'})[provider] || 'AI provider';
 
+  const validScore = rating => typeof rating.score === 'number' && Number.isFinite(rating.score) && rating.score >= 0 && rating.score <= 100;
+  function disagreement(ratings) {
+    const valid = ratings.filter(validScore);
+    if (!valid.length) return {count: 0, excluded: ratings.length, lowest: [], highest: [], categories: []};
+    const mean = valid.reduce((sum, r) => sum + r.score, 0) / valid.length;
+    const low = Math.min(...valid.map(r => r.score)), high = Math.max(...valid.map(r => r.score));
+    return {count: valid.length, excluded: ratings.length-valid.length, mean, low, high, spread: high-low,
+      deviation: Math.sqrt(valid.reduce((sum,r)=>sum+(r.score-mean)**2,0)/valid.length),
+      lowest: valid.filter(r=>r.score===low), highest: valid.filter(r=>r.score===high),
+      categories: [...new Set(valid.map(r=>r.category || 'Other'))].map(category=>{
+        const group=valid.filter(r=>(r.category || 'Other')===category);
+        return {category,count:group.length,mean:group.reduce((sum,r)=>sum+r.score,0)/group.length,low:Math.min(...group.map(r=>r.score)),high:Math.max(...group.map(r=>r.score))};
+      })};
+  }
+
+  function comparison(ratings, view) {
+    const d=disagreement(ratings);
+    if(d.count<2)return '<section class="evaluation-comparison"><h2>Compare role perspectives</h2><p>At least two valid saved scores are needed to compare perspectives.</p></section>';
+    const extreme=(label,agents)=>`<article><h3>${label}</h3>${agents.map(agent=>{
+      const details=view.persisted?agent:assessment(agent,view);
+      return `<div class="evaluation-extreme"><strong>${esc(agent.name)} · ${scoreLabel(agent.score)} / 100</strong><p>${esc(details.reasoning || 'No saved reasoning is available.')}</p><ul>${(Array.isArray(details.evidence)?details.evidence:[]).slice(0,2).map(item=>`<li>${esc(item)}</li>`).join('')}</ul><p><b>Next validation action:</b> ${esc(details.next || 'Review the assumptions with a customer.')}</p></div>`;
+    }).join('')}</article>`;
+    return `<section class="evaluation-comparison" aria-label="Differences between agent assessments"><h2>Where perspectives differ</h2><div class="evaluation-comparison-stats"><p><strong>${scoreLabel(d.spread)}</strong> point spread</p><p><strong>${scoreLabel(d.deviation)}</strong> standard deviation</p><p><strong>${d.count}</strong> valid scores</p></div><p>${d.spread===0?'The saved numerical scores are equal. Their reasoning may still differ.':'Compare the assumptions behind the lowest and highest scores before deciding what to test.'} These describe score dispersion, not a probability of success, confidence interval or proof of customer demand. Roles using the same model are not independent human opinions.${d.excluded?' '+d.excluded+' invalid or missing scores are excluded from this comparison.':''}</p><div class="evaluation-comparison-table"><table><caption>Scores by review area · equal weight within each area</caption><thead><tr><th scope="col">Area</th><th scope="col">Reviews</th><th scope="col">Average</th><th scope="col">Range</th></tr></thead><tbody>${d.categories.map(c=>`<tr><th scope="row">${esc(c.category)}</th><td>${c.count}</td><td>${scoreLabel(c.mean)}</td><td>${scoreLabel(c.low)}–${scoreLabel(c.high)}</td></tr>`).join('')}</tbody></table></div><div class="evaluation-extremes">${extreme('Lowest score perspectives',d.lowest)}${d.spread?extreme('Highest score perspectives',d.highest):''}</div></section>`;
+  }
+
+  function filteredRatings(ratings, options={}) {
+    const query=String(options.search || '').trim().toLowerCase();
+    return ratings.filter(r=>(!options.category || (r.category || 'Other')===options.category) && (!query || [r.name,r.role,r.reasoning,...(Array.isArray(r.evidence)?r.evidence:[]),r.next].join(' ').toLowerCase().includes(query))).slice().sort((a,b)=>{
+      if(!['lowest','highest'].includes(options.sort))return 0;
+      if(!validScore(a))return validScore(b)?1:0;if(!validScore(b))return -1;
+      return options.sort==='lowest'?a.score-b.score:b.score-a.score;
+    });
+  }
+
+  function reviewSections(ratings,view,options={}) {
+    const selected=filteredRatings(view.persisted?ratings:ratings.map(agent=>({...agent,...assessment(agent,view)})),options);
+    if(!selected.length)return '<p class="evaluation-empty" role="status">No reviews match these filters. Clear the search or choose another area.</p>';
+    if(['lowest','highest'].includes(options.sort))return `<section class="evaluation-category"><h2>Sorted assessments · ${selected.length} shown</h2><div class="evaluation-grid">${selected.map(agent=>card(agent,view)).join('')}</div></section>`;
+    const categories=[...new Set([...CATEGORIES,...selected.map(r=>r.category || 'Other')])].filter(category=>selected.some(r=>(r.category || 'Other')===category));
+    return categories.map(category=>{const agents=selected.filter(r=>(r.category || 'Other')===category);return `<section class="evaluation-category" aria-label="${esc(category)} agent evaluations"><div class="evaluation-category-heading"><h2>${esc(category)}</h2><span>${agents.length} agents · average ${scoreLabel(average(agents))} / 100</span></div><div class="evaluation-grid">${agents.map(agent=>card(agent,view)).join('')}</div></section>`;}).join('');
+  }
+
+  function exportReviews(payload) {
+    const view={...evaluationContext(payload),persisted:Boolean(payload.persisted)};
+    const ratings=payload.ratings || scores(view.params,view.idea.id,view.stage);
+    return {schema:1,project:{id:payload.business?.id,name:view.params.name},idea:{id:view.idea.id,name:view.idea.name},stage:view.stage,provider:payload.provider || 'simulation',simulation:!['openai','gemini','munito'].includes(payload.provider),savedAverage:payload.average ?? average(ratings),comparison:disagreement(ratings),reviews:ratings.map(agent=>({...agent,...(view.persisted?{}:assessment(agent,view))})),sources:payload.research?.sources || [],notice:'All available reviews in this snapshot, regardless of display filters. Model perspectives and simulated assessments are not proof of demand or a probability of success.'};
+  }
+
+  function bind(root,payload) {
+    const page=root.querySelector('.evaluation-page');if(!page)return;
+    const view={...evaluationContext(payload),persisted:Boolean(payload.persisted),live:['openai','gemini','munito'].includes(payload.provider),provider:payload.provider,research:payload.research};
+    const savedRatings=payload.ratings || scores(view.params,view.idea.id,view.stage);
+    const ratings=view.persisted?savedRatings:savedRatings.map(agent=>({...agent,...assessment(agent,view)}));
+    const category=page.querySelector('[data-evaluation-category]'),search=page.querySelector('[data-evaluation-search]'),sort=page.querySelector('[data-evaluation-sort]');
+    const update=()=>{page.querySelector('[data-evaluation-results]').innerHTML=reviewSections(ratings,view,{category:category.value,search:search.value,sort:sort.value});page.querySelector('[data-evaluation-count]').textContent=filteredRatings(ratings,{category:category.value,search:search.value}).length+' of '+ratings.length+' reviews shown';};
+    category.onchange=update;search.oninput=update;sort.onchange=update;
+    page.querySelector('[data-evaluation-clear]').onclick=()=>{category.value='';search.value='';sort.value='category';update();};
+    page.querySelector('[data-evaluation-export]').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(exportReviews(payload),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='FORGE-agent-reviews-stage-'+view.stage+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  }
+
   function card(agent, view) {
     const details = view.persisted ? {reasoning: agent.reasoning || 'No saved reasoning is available.', evidence: Array.isArray(agent.evidence) ? agent.evidence : [], next: agent.next || 'No saved next step is available.'} : assessment(agent, view);
     const value = Math.max(0, Math.min(100, numeric(agent.score)));
@@ -263,7 +323,7 @@
     const ratings = payload.ratings || scores(view.params, view.idea.id, view.stage);
     const mean = Number.isFinite(Number(payload.average)) ? Number(payload.average) : average(ratings);
     const range = ratings.length ? `${scoreLabel(Math.min(...ratings.map(agent => agent.score)))}–${scoreLabel(Math.max(...ratings.map(agent => agent.score)))}` : '—';
-    const categories = [...new Set([...CATEGORIES, ...ratings.map(agent => agent.category)])].filter(category => ratings.some(agent => agent.category === category));
+    const categories = [...new Set([...CATEGORIES, ...ratings.map(agent => agent.category || 'Other')])].filter(category => ratings.some(agent => (agent.category || 'Other') === category));
     const name = view.params.name || 'Business project';
     const heading = STAGES[view.stage - 1];
     const links = payload.stageLinks || [];
@@ -281,9 +341,11 @@
       </section>
       ${formula}
       <p class="evaluation-demo-note">${view.live ? 'These are saved '+esc(providerName(view.provider))+' responses from '+ratings.length+' specialized AI roles, not reviews by '+ratings.length+' people. Each role assessed the plans without the other roles’ scores. The explanations are concise assessment summaries. Source coverage is limited to retrieved public material; proposals and financial forecasts still need human verification and customer testing.' : payload.persisted ? 'These scores and reasoning are the saved server evaluation snapshot. The evaluation provider is simulated; no external AI agents or live market services were used.' : 'Scores and reasoning are simulated demo evaluation summaries based on the saved project brief and demo metrics. No external agents have run these evaluations.'}</p>
-      ${categories.map(category => { const agents = ratings.filter(agent => agent.category === category); return `<section class="evaluation-category" aria-label="${esc(category)} agent evaluations"><div class="evaluation-category-heading"><h2>${esc(category)}</h2><span>${agents.length} agents · average ${scoreLabel(average(agents))} / 100</span></div><div class="evaluation-grid">${agents.map(agent => card(agent, view)).join('')}</div></section>`; }).join('')}
+      ${comparison(ratings,view)}
+      <section class="evaluation-controls" aria-label="Filter saved assessments"><label>Review area<select data-evaluation-category><option value="">All areas</option>${categories.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></label><label>Search reviews<input type="search" data-evaluation-search placeholder="Role, reasoning, evidence…"></label><label>Order<select data-evaluation-sort><option value="category">By review area</option><option value="lowest">Lowest score first</option><option value="highest">Highest score first</option></select></label><button type="button" class="button secondary" data-evaluation-clear>Clear filters</button><button type="button" class="button secondary" data-evaluation-export>Download all reviews (JSON)</button><p data-evaluation-count role="status" aria-live="polite">${ratings.length} of ${ratings.length} reviews shown</p><p>Filters change this view only. The project average, reviewer panel and ranking stay unchanged.</p></section>
+      <div data-evaluation-results>${reviewSections(ratings,view)}</div>
     </div>`;
   }
 
-  window.AgentEvaluations = {scores, average, render};
+  window.AgentEvaluations = {scores, average, disagreement, filteredRatings, exportReviews, render, bind};
 })();
