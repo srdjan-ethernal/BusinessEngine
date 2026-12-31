@@ -14,8 +14,19 @@ test('anonymous customers can access only published sites while the workspace, p
  const call=(path,method='GET',body,authorized=true)=>fetch(running.url+path,{method,headers:{Origin:running.url,'Content-Type':'application/json',...(authorized?{Authorization:'test-authorized'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  assert.equal((await call('/api/businesses','POST',{record:{id:'http-marketing',created:true,params:brief}})).status,201);
  for(const stage of [1,2,3]){assert.equal((await call('/api/businesses/http-marketing/stages/'+stage+'/start','POST',{})).status,200);await running.api.processDue();}
+ let accountReads=0;const accounts=social.accounts;social.accounts=(...args)=>{accountReads++;return accounts(...args);};
+ const pending=(await (await call('/api/businesses/http-marketing/marketing')).json()).campaigns[0];assert.equal(pending.launchReadiness.model.modelReady,false);assert.equal(pending.launchReadiness.canPublishWebsite,false);assert.equal(pending.launchReadiness.canEnableLinkedIn,false);
+ assert.equal((await call('/api/businesses/http-marketing/marketing/campaigns/'+pending.id+'/publish','POST',{expectedRevision:pending.revision})).status,422);
+ assert.equal(accountReads,0,'Reading readiness and blocking publication must not call Postiz');
  const model=await call('/api/businesses/http-marketing/forge/blueprint','POST',{requestId:crypto.randomUUID(),expectedRevision:0,data:forgeBlueprint()});assert.equal(model.status,201,await model.text());
  let snapshot=await (await call('/api/businesses/http-marketing/marketing')).json(),c=snapshot.campaigns[0];assert.ok(c);
+ assert.equal(c.launchReadiness.model.blueprintVersion,1);assert.equal(c.launchReadiness.model.catalogueMatches,true);assert.equal(c.launchReadiness.canPublishWebsite,true);assert.equal(c.launchReadiness.canEnableLinkedIn,false);assert.equal(accountReads,0);assert.doesNotMatch(JSON.stringify(c.launchReadiness),/artifactRef|secret_cipher|apiKey/);
+ const savedModel=await running.db.prepare('SELECT data_json FROM forge_blueprints WHERE owner_id=? AND business_id=?').bind('owner','http-marketing').first();
+ for(const [field,mutate] of [['modelReady',d=>d.modelEvidence.attested=false],['candidateMatches',d=>d.candidateId=9999],['catalogueMatches',d=>d.venture.paidPilot.grossPriceEur+=10]]){
+  const changed=JSON.parse(savedModel.data_json);mutate(changed);await running.db.prepare('UPDATE forge_blueprints SET data_json=? WHERE owner_id=? AND business_id=?').bind(JSON.stringify(changed),'owner','http-marketing').run();
+  const blocked=(await (await call('/api/businesses/http-marketing/marketing')).json()).campaigns[0];assert.equal(blocked.launchReadiness.model[field],false,field);assert.equal(blocked.launchReadiness.canPublishWebsite,false,field);assert.equal((await call('/api/businesses/http-marketing/marketing/campaigns/'+c.id+'/publish','POST',{expectedRevision:c.revision})).status,422,field);
+ }
+ await running.db.prepare('UPDATE forge_blueprints SET data_json=? WHERE owner_id=? AND business_id=?').bind(savedModel.data_json,'owner','http-marketing').run();assert.equal(accountReads,0);
  assert.equal((await call(c.previewUrl,'GET',undefined,false)).status,401);
  assert.equal((await call('/api/businesses/http-marketing/marketing/campaigns/'+c.id+'/publish','POST',{expectedRevision:c.revision})).status,200);snapshot=await (await call('/api/businesses/http-marketing/marketing')).json();c=snapshot.campaigns[0];
  const path=new URL(c.publicUrl).pathname,site=await call(path,'GET',undefined,false);assert.equal(site.status,200);assert.match(await site.text(),/Robot Pilot/);assert.match(site.headers.get('Content-Security-Policy'),/script|default-src 'none'/);
@@ -28,6 +39,7 @@ test('anonymous customers can access only published sites while the workspace, p
  assert.equal((await post({'X-BusinessEngine-Client-IP':'198.51.100.101','X-BusinessEngine-Proxy-Token':'a'.repeat(64)})).status,200,'An authenticated proxy preserves an independent visitor limit');
  await call('/api/businesses/http-marketing/marketing/connection','POST',{apiKey:'synthetic-postiz-key'});
  snapshot=await (await call('/api/businesses/http-marketing/marketing')).json();c=snapshot.campaigns[0];assert.deepEqual(snapshot.platforms,['linkedin']);assert.equal(c.posts.length,3);
+ assert.equal(c.launchReadiness.checks.find(check=>check.id==='linkedin').ready,true);assert.equal(c.launchReadiness.canEnableLinkedIn,false);assert.equal(accountReads,1,'Workspace reads use saved account metadata');
  const route='/api/businesses/http-marketing/marketing/campaigns/'+c.id,videoPost=c.posts[0];
  let edited=await call(route+'/posts/'+videoPost.id,'POST',{expectedRevision:c.revision,title:videoPost.content.title,text:videoPost.content.text,videoScript:videoPost.content.videoScript,media:[{url:'https://cdn.example.org/approved-explainer.mp4',type:'video',aiGenerated:true}]});assert.equal(edited.status,200);
  c=(await (await call('/api/businesses/http-marketing/marketing')).json()).campaigns[0];

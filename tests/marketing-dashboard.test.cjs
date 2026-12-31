@@ -21,6 +21,16 @@ test('calendar exports preserve scripts and Unicode while neutralizing spreadshe
  const f=await fixture();f.c.posts[0].content.title='=HYPERLINK("https://evil.test")';f.c.posts[0].content.text='A quoted "pilot"\nčćžšđ';const csv=f.ui.calendarCsv(f.c);assert.equal(csv.charCodeAt(0),0xfeff);assert.ok(csv.includes('"\'=HYPERLINK'));assert.ok(csv.includes('A quoted ""pilot""\nčćžšđ'));assert.ok(csv.includes('Video script'));assert.ok(csv.includes('Shot 1:'));assert.equal(csv.split('\r\n').length,19);
 });
 
+test('saved launch checks explain operating-model blockers and link to the exact project without implying provider verification',async()=>{
+ const f=await fixture(),{marketingLaunchReadiness}=await import('../server/marketing-readiness.mjs');
+ f.business.params.forgePolicyVersion=1;f.c.launchReadiness=marketingLaunchReadiness({model:{profileSupported:true,modelReady:false,candidateMatches:true,catalogueMatches:false},posts:[],domain:{},metrics:f.c.metrics});
+ let html=f.marketing.renderWorkspace(f.data,f.business);assert.match(html,/Launch readiness/);assert.match(html,/Proprietary AI evidence/);assert.match(html,/href="#forge\/project"/);assert.match(html,/data-marketing-tab-target="connections"/);assert.match(html,/data-marketing-tab-target="posts"/);assert.match(html,/Website publishing: <strong>Blocked/);assert.match(html,/Website publishing does not require Postiz or a video/);assert.doesNotMatch(html,/Connect social accounts/);
+ assert.match(html,/data-campaign-action="publish" disabled/);assert.match(html,/up to 20% of the original idea count for Sales/);assert.doesNotMatch(html,/keeps half the candidates/);
+ f.c.launchReadiness.checks[0].title='<script>bad</script>';f.c.launchReadiness.checks[0].description='<img onerror=bad>';
+ f.c.launchReadiness.canPublishWebsite=true;html=f.marketing.renderWorkspace(f.data,f.business);assert.match(html,/Website publishing: <strong>Ready for owner review/);assert.match(html,/LinkedIn: <strong>Needs preparation/);assert.match(html,/&lt;script&gt;bad/);assert.match(html,/&lt;img onerror=bad/);assert.doesNotMatch(html,/<script>|<img onerror/);
+ assert.doesNotMatch(html,/data-campaign-action="publish" disabled/);
+});
+
 test('LinkedIn-only forms can capture and restore edits without reading removed account controls',async()=>{
  const f=await fixture(),form={elements:{startAt:{value:'2027-01-02T10:00'},'account-linkedin':{value:'li-approved',options:[{value:'li-approved'}]}}},nodes=new Map();
  const root={querySelector:selector=>{if(selector==='#marketing-enable')return form;if(selector==='#marketing-edit-website')return null;if(!nodes.has(selector))nodes.set(selector,{});return nodes.get(selector);},querySelectorAll:()=>[]};

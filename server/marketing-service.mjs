@@ -1,5 +1,6 @@
 import {projectFunnelCount} from './project-parameters.mjs';
 import {modelReadiness} from './forge-service.mjs';
+import {marketingLaunchReadiness} from './marketing-readiness.mjs';
 import {VISIBLE_MARKETING_FROM} from './marketing-state.mjs';
 import {createMarketingMedia} from './marketing-media.mjs';
 import {createHash,randomUUID,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
@@ -32,7 +33,12 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
  async function verifyRevision(c,body){if(body.expectedRevision!==c.revision)fail('This campaign changed. Refresh before continuing.',409);}
  async function mutate(c,body,assign,values,extra=[]){await verifyRevision(c,body);const result=await db.batch([statement(`UPDATE marketing_campaigns SET ${assign},revision=revision+1,updated_at=?,mutation_token=? WHERE id=? AND revision=? AND EXISTS(SELECT 1 ${visible} AND c.id=?)`,...values,now(),c.operationToken,c.id,c.revision,c.id),...extra]);if(!result[0].meta?.changes)fail('This campaign changed. Refresh before continuing.',409);}
  const videoHash=post=>createHash('sha256').update(post.content_json+'\0'+post.media_json).digest('hex');
- async function approvedForgeCampaign(c){if(!forgePolicy)return true;if(JSON.parse(c.content_json).forgePolicyVersion!==1)return false;const row=await one('SELECT data_json FROM forge_blueprints WHERE owner_id=? AND business_id=? ORDER BY version DESC LIMIT 1',c.owner_id,c.business_id);if(!row)return false;const d=JSON.parse(row.data_json);if(!modelReadiness(d)||d.candidateId!=null&&d.candidateId!==c.idea_id)return false;const catalogue=JSON.parse(c.catalogue_json),v=d.venture,expected=[['FORGE-PILOT',v.paidPilot.grossPriceEur,'paid pilot'],...v.annualTiers.map(t=>['FORGE-'+t.id.toUpperCase(),t.annualPriceEur,'annual subscription'])];return catalogue.length===4&&expected.every(([sku,price,unit])=>catalogue.some(i=>i.sku===sku&&i.price===price&&i.unit===unit));}
+ async function campaignModelReview(c){
+  const row=await one('SELECT version,data_json FROM forge_blueprints WHERE owner_id=? AND business_id=? ORDER BY version DESC LIMIT 1',c.owner_id,c.business_id),d=row?JSON.parse(row.data_json):null;
+  const catalogue=JSON.parse(c.catalogue_json),v=d?.venture,expected=v?[['FORGE-PILOT',v.paidPilot.grossPriceEur,'paid pilot'],...v.annualTiers.map(t=>['FORGE-'+t.id.toUpperCase(),t.annualPriceEur,'annual subscription'])]:[];
+  return {blueprintVersion:row?.version||null,profileSupported:JSON.parse(c.content_json).forgePolicyVersion===1,modelReady:modelReadiness(d),candidateMatches:!!d&&(d.candidateId==null||d.candidateId===c.idea_id),catalogueMatches:!!d&&catalogue.length===4&&expected.every(([sku,price,unit])=>catalogue.some(i=>i.sku===sku&&i.price===price&&i.unit===unit))};
+ }
+ async function approvedForgeCampaign(c){if(!forgePolicy)return true;const m=await campaignModelReview(c);return m.profileSupported&&m.modelReady&&m.candidateMatches&&m.catalogueMatches;}
  async function approvedVideo(post){if(!forgePolicy)return true;const media=JSON.parse(post.media_json);if(post.platform!=='linkedin'||media.length!==1||media[0].type!=='video'||String(JSON.parse(post.content_json).videoScript||'').length<80)return false;const r=await one('SELECT content_hash FROM forge_video_reviews WHERE post_id=?',post.id);return r?.content_hash===videoHash(post);}
  const generatedMedia=createMarketingMedia({db,client,now,getConnection,decodeSecret,campaign,mutate,event,visible});
  const domains=createDomainService({db,key,now,mutate,campaign,...(registrarClient?{client:registrarClient}:{})});
@@ -54,10 +60,15 @@ export function createMarketingService({db,key,env={},now=Date.now,client:inject
  }
  async function snapshot(owner,business,origin){
    const connection=await getConnection(owner,business),campaigns=await all('SELECT c.* '+visible+' AND c.owner_id=? AND c.business_id=? ORDER BY c.idea_id',owner,business);
-   return {registrar:await domains.snapshot(owner,business),connector:{provider:'postiz',baseUrl:client.baseUrl,connected:!!connection,accounts:connection?JSON.parse(connection.accounts_json):[],verifiedAt:connection?.updated_at||null,dashboardUrl:env.POSTIZ_DASHBOARD_URL||'https://platform.postiz.com'},forgePolicy,platforms:forgePolicy?['linkedin']:SOCIAL_PLATFORMS,campaigns:await Promise.all(campaigns.map(async c=>({integration:await integration(c,origin),domain:await domains.settings(c),id:c.id,ideaId:c.idea_id,revision:c.revision,content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),publishedAt:c.published_at,publicUrl:c.published_at?origin+'/sites/'+c.public_token+'/':null,previewUrl:'/api/businesses/'+encodeURIComponent(business)+'/marketing/campaigns/'+c.id+'/preview',automationEnabled:!!c.automation_enabled,
+   const result={registrar:await domains.snapshot(owner,business),connector:{provider:'postiz',baseUrl:client.baseUrl,connected:!!connection,accounts:connection?JSON.parse(connection.accounts_json):[],verifiedAt:connection?.updated_at||null,dashboardUrl:env.POSTIZ_DASHBOARD_URL||'https://platform.postiz.com'},forgePolicy,platforms:forgePolicy?['linkedin']:SOCIAL_PLATFORMS,campaigns:await Promise.all(campaigns.map(async c=>({integration:await integration(c,origin),domain:await domains.settings(c),id:c.id,ideaId:c.idea_id,revision:c.revision,content:JSON.parse(c.content_json),catalogue:JSON.parse(c.catalogue_json),publishedAt:c.published_at,publicUrl:c.published_at?origin+'/sites/'+c.public_token+'/':null,previewUrl:'/api/businesses/'+encodeURIComponent(business)+'/marketing/campaigns/'+c.id+'/preview',automationEnabled:!!c.automation_enabled,
      posts:await Promise.all((await all('SELECT * FROM marketing_posts WHERE campaign_id=? ORDER BY ordinal',c.id)).map(async post=>({generations:await generatedMedia.list(post),videoApproved:await approvedVideo(post),mediaApproved:await generatedMedia.canPublish(post),id:post.id,platform:post.platform,content:JSON.parse(post.content_json),media:JSON.parse(post.media_json),account:JSON.parse(post.account_json),scheduledAt:post.scheduled_at,status:post.status,remoteId:post.remote_id,remoteUrl:post.remote_url,lastError:post.last_error,attempts:post.attempts}))),
      metrics:{qualifiedLeads:Number((await one('SELECT COUNT(*) AS n FROM marketing_lead_reviews WHERE campaign_id=? AND qualified=1',c.id))?.n)||0,requests:Number((await one('SELECT SUM(requests) AS n FROM marketing_traffic WHERE campaign_id=?',c.id))?.n)||0,leads:Number((await one('SELECT COUNT(DISTINCT lower(trim(email))) AS n FROM marketing_leads WHERE campaign_id=?',c.id))?.n)||0},events:await all('SELECT event,details_json,created_at FROM marketing_events WHERE campaign_id=? ORDER BY created_at DESC LIMIT 30',c.id)
    })))};
+   if(forgePolicy){
+    const record=await one('SELECT record_json FROM businesses WHERE owner_id=? AND id=?',owner,business),archived=!!(record&&JSON.parse(record.record_json).archivedAt);
+    for(let i=0;i<campaigns.length;i++)result.campaigns[i].launchReadiness=marketingLaunchReadiness({...result.campaigns[i],connection:result.connector,archived,model:await campaignModelReview(campaigns[i])});
+   }
+   return result;
  }
  async function handle(request,owner,business,suffix,actorId){
    if(!/^marketing(?:\/|$)/.test(suffix))return null;
