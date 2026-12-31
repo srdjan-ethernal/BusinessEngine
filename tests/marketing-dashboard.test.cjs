@@ -8,8 +8,26 @@ test('readiness distinguishes connected accounts, missing video, external destin
  const f=await fixture();let state=f.ui.readiness(f.c,f.data);assert.equal(state.mediaReady,9);assert.equal(state.missingMedia,9);assert.equal(state.measured,false);f.c.domain={websiteUrl:'https://external-business.com'};f.data.connector.connected=true;f.c.posts[0].status='uncertain';f.c.posts.find(p=>p.platform==='youtube').media=[{type:'image',url:'https://cdn.example.com/image.png'}];state=f.ui.readiness(f.c,f.data);assert.equal(state.destination,true);assert.equal(state.connected,true);assert.equal(state.uncertain,1);assert.equal(state.missingMedia,9);assert.equal(state.measured,false);
  f.c.posts[1].status='published';assert.equal(f.ui.readiness(f.c,f.data).measured,true);
 });
+
+test('FORGE readiness requires the actual explainer video, script and exact approvals before counting a LinkedIn post as ready',async()=>{
+ const f=await fixture();f.data.forgePolicy=true;f.business.params.forgePolicyVersion=1;f.business.phases=[{},{},{stats:{plansCompleted:1,evaluationsCompleted:22}}];f.c.posts=f.c.posts.filter(p=>p.platform==='linkedin');
+ for(const post of f.c.posts){post.content.videoScript='Proposed B2B workflow, review evidence and pilot criteria. '.repeat(3);post.mediaApproved=true;post.videoApproved=false;}
+ assert.equal(f.ui.readiness(f.c,f.data).mediaReady,0);assert.equal(f.ui.readiness(f.c,f.data).missingMedia,3);
+ const p=f.c.posts[0];p.media=[{type:'video',url:'https://cdn.example.com/explainer.mp4'}];assert.equal(f.ui.readiness(f.c,f.data).mediaReady,0);p.videoApproved=true;assert.equal(f.ui.readiness(f.c,f.data).mediaReady,1);
+ p.mediaApproved=false;assert.equal(f.ui.readiness(f.c,f.data).mediaReady,0);p.mediaApproved=true;p.content.videoScript='Too short';assert.equal(f.ui.readiness(f.c,f.data).mediaReady,0);p.content.videoScript='A long enough reviewed explainer script. '.repeat(4);p.media[0].url='javascript:bad()';assert.equal(f.ui.readiness(f.c,f.data).mediaReady,0);
+ const html=f.marketing.renderWorkspace(f.data,f.business);assert.match(html,/0 media-ready drafts/);assert.match(html,/3 drafts need/);assert.match(f.marketing.tasks(f.business),/LinkedIn explainer/);assert.doesNotMatch(f.marketing.tasks(f.business),/six-network/);
+});
 test('calendar exports preserve scripts and Unicode while neutralizing spreadsheet formulas',async()=>{
  const f=await fixture();f.c.posts[0].content.title='=HYPERLINK("https://evil.test")';f.c.posts[0].content.text='A quoted "pilot"\nčćžšđ';const csv=f.ui.calendarCsv(f.c);assert.equal(csv.charCodeAt(0),0xfeff);assert.ok(csv.includes('"\'=HYPERLINK'));assert.ok(csv.includes('A quoted ""pilot""\nčćžšđ'));assert.ok(csv.includes('Video script'));assert.ok(csv.includes('Shot 1:'));assert.equal(csv.split('\r\n').length,19);
+});
+
+test('LinkedIn-only forms can capture and restore edits without reading removed account controls',async()=>{
+ const f=await fixture(),form={elements:{startAt:{value:'2027-01-02T10:00'},'account-linkedin':{value:'li-approved',options:[{value:'li-approved'}]}}},nodes=new Map();
+ const root={querySelector:selector=>{if(selector==='#marketing-enable')return form;if(selector==='#marketing-edit-website')return null;if(!nodes.has(selector))nodes.set(selector,{});return nodes.get(selector);},querySelectorAll:()=>[]};
+ assert.doesNotThrow(()=>f.ui.capture(root,f.business,f.c.id));form.elements.startAt.value='';form.elements['account-linkedin'].value='';
+ assert.doesNotThrow(()=>f.ui.wire({root,data:f.data,c:f.c,business:f.business,perform(){},showDialog(){},toast(){}}));assert.equal(form.elements.startAt.value,'2027-01-02T10:00');assert.equal(form.elements['account-linkedin'].value,'li-approved');
+ f.c.posts.find(p=>p.platform==='facebook').account={id:'historical-facebook'};f.c.posts.find(p=>p.platform==='linkedin').account={id:'li-approved'};form.elements['account-linkedin'].value='';
+ assert.doesNotThrow(()=>f.ui.wire({root,data:f.data,c:f.c,business:{id:'fresh-schedule'},perform(){},showDialog(){},toast(){}}));assert.equal(form.elements['account-linkedin'].value,'li-approved');assert.equal(form.elements['account-facebook'],undefined);
 });
 test('website editor escapes all editable copy and makes ownership of the original assessment clear',async()=>{
  const f=await fixture();f.c.content.website.headline='<script>alert(1)</script>';f.c.content.website.faq[0].answer='<img src=x onerror=bad>';const editor=f.ui.websiteEditor(f.c);assert.match(editor,/&lt;script&gt;/);assert.match(editor,/&lt;img src=x/);assert.doesNotMatch(editor,/<script>|<img src=x/);for(const key of ['headline','subheading','seoTitle','seoDescription','benefits-0-title','process-0-description','faq-0-answer'])assert.ok(editor.includes('name="'+key+'"'));assert.match(editor,/Original agent reviews apply to the AI draft/);assert.match(editor,/Save website draft/);
