@@ -115,6 +115,7 @@ let workController=null;
 let crmController=null;
 let knowledgeController=null;
 let experimentController=null;
+let financeController=null;
 let salesController=null;
 let insightsController=null;
 let route='',agentCategory='All agents',agentSearch='',showAll=false,showEliminated=false,toastTimer;
@@ -424,12 +425,14 @@ function render(){
  workController?.close();workController=null;
  crmController?.close();crmController=null;
  experimentController?.close();experimentController=null;
+ financeController?.close();financeController=null;
  knowledgeController?.close();knowledgeController=null;
  salesController?.close();salesController=null;
  insightsController?.close();insightsController=null;
  sidebar();
- $('#breadcrumb-page').textContent=route==='experiments'?'Market experiments · '+state.params.name:route==='work'?'My work':route==='crm'?'CRM & outreach · '+state.params.name:route==='knowledge'?'Business thesis and evidence · '+state.params.name:route==='pilots'?'Comparative pilots · '+state.params.name:route==='sales'?'Sales · '+state.params.name:route==='pitches'?'Project pitches · '+state.params.name:route==='ai-logs'?'AI communication log':route==='businesses'?'My business':route==='business'?state.params.name:route==='agents'?'Agent team':route==='evaluations'?'Agent scores · '+state.params.name:route==='results'?'Results · '+state.params.name:state.params.name||'New business';
+ $('#breadcrumb-page').textContent=route==='finance'?'Financial scenarios · '+state.params.name:route==='experiments'?'Market experiments · '+state.params.name:route==='work'?'My work':route==='crm'?'CRM & outreach · '+state.params.name:route==='knowledge'?'Business thesis and evidence · '+state.params.name:route==='pilots'?'Comparative pilots · '+state.params.name:route==='sales'?'Sales · '+state.params.name:route==='pitches'?'Project pitches · '+state.params.name:route==='ai-logs'?'AI communication log':route==='businesses'?'My business':route==='business'?state.params.name:route==='agents'?'Agent team':route==='evaluations'?'Agent scores · '+state.params.name:route==='results'?'Results · '+state.params.name:state.params.name||'New business';
  const app=$('#app');
+ if(route==='finance'){app.innerHTML=serverView('<div id="project-finance-root"></div>');financeController=window.ProjectFinance.create({root:$('#project-finance-root'),server:window.BusinessServer,getBusiness:()=>state,isCurrent:id=>route==='finance'&&state.id===id,enabled:serverConfigured&&serverCapabilities.finance?.enabled===true,download,toast});financeController.open();return;}
  if(route==='ai-logs'){renderAiLogs(app);return;}
  if(route==='work'){app.innerHTML=serverView('<div id="my-work-root"></div>');workController=window.MyWork.create({root:$('#my-work-root'),server:window.BusinessServer,isCurrent:()=>route==='work',enabled:serverConfigured&&serverCapabilities.myWork?.enabled===true,initialProject:location.hash.split('/')[1]||''});workController.open();return;}
  if(route==='crm'){app.innerHTML=serverView('<div id="crm-root"></div>');crmController=window.ForgeCrm.create({initialTab:location.hash.split('/')[2],initialRecordId:location.hash.split('/')[3],root:$('#crm-root'),server:window.BusinessServer,getBusiness:()=>state,isCurrent:id=>route==='crm'&&state.id===id,enabled:serverConfigured&&serverCapabilities.crm?.enabled===true,showDialog,download,toast});crmController.open();return;}
@@ -454,9 +457,9 @@ function render(){
 function changeRoute(){
  if(serverConfigured&&!serverReady){renderServerOpening();return;}
  const parts=location.hash.slice(1).split('/');
- let desired=['businesses','business','project','agents','results','evaluations','ai-logs','pitches','sales','pilots','knowledge','crm','work','experiments'].includes(parts[0])?parts[0]:'businesses';
+ let desired=['businesses','business','project','agents','results','evaluations','ai-logs','pitches','sales','pilots','knowledge','crm','work','experiments','finance'].includes(parts[0])?parts[0]:'businesses';
  if(desired==='ai-logs'){try{aiLogScope=parts[1]?decodeURIComponent(parts[1]):'';}catch(_){aiLogScope='';toast('The log project link could not be read.');}}
- if(['business','project','results','evaluations','pitches','sales','pilots','knowledge','crm','experiments'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast(serverConfigured?'This business was not found in your server workspace.':'This business was not found in this browser.');}}
+ if(['business','project','results','evaluations','pitches','sales','pilots','knowledge','crm','experiments','finance'].includes(desired)&&parts[1]){let id;try{id=decodeURIComponent(parts[1]);}catch(e){}if(!id||!selectBusiness(id)){desired='businesses';toast(serverConfigured?'This business was not found in your server workspace.':'This business was not found in this browser.');}}
  if(desired==='business'&&!portfolio.activeId)desired='businesses';
  resultStagePreference=desired==='results'?Number(parts[2])||0:0;
  if(desired==='project'&&parts[2]!==undefined){const step=Number(parts[2]);if(Number.isInteger(step)&&step>=0&&step<=4&&available(step)){state.activeStep=step;persist();}else toast('This project stage is not available yet.');}
@@ -542,7 +545,7 @@ async function refreshServerWorkspace(force=false){
    const data=await window.BusinessServer.workspace();
    if(epoch!==serverWorkspaceEpoch)return;
    const changed=mergeServerWorkspace(data,force);serverFailure='';setServerConnection('Server connected');
-   const editing=!force&&(route==='experiments'&&Boolean($('#market-experiments-root'))||route==='work'&&Boolean($('#my-work-root'))||route==='crm'&&Boolean($('#crm-root'))||route==='knowledge'&&Boolean($('#project-knowledge-root'))||route==='pilots'&&Boolean($('#comparative-pilot-root'))||route==='project'&&state.activeStep===0&&Boolean($('#project-form'))||hasSalesWorkspace()&&(route==='sales'||route==='project'&&state.activeStep===4)&&Boolean($('#sales-root .sales-form')));
+   const editing=!force&&(route==='finance'&&Boolean($('#project-finance-root'))||route==='experiments'&&Boolean($('#market-experiments-root'))||route==='work'&&Boolean($('#my-work-root'))||route==='crm'&&Boolean($('#crm-root'))||route==='knowledge'&&Boolean($('#project-knowledge-root'))||route==='pilots'&&Boolean($('#comparative-pilot-root'))||route==='project'&&state.activeStep===0&&Boolean($('#project-form'))||hasSalesWorkspace()&&(route==='sales'||route==='project'&&state.activeStep===4)&&Boolean($('#sales-root .sales-form')));
    if((changed||force)&&!editing)render();
  }catch(error){if(epoch!==serverWorkspaceEpoch)return;serverFailure=error.message;setServerConnection('Server unavailable',true);}
  finally{serverSyncing=false;}

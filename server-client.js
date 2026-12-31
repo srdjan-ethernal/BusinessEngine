@@ -140,6 +140,7 @@
     uploadCrm(id,file,revision,replaceId){return request('/businesses/'+encodeURIComponent(id)+'/crm/materials/upload?'+new URLSearchParams({filename:file.name,revision,requestId:crypto.randomUUID(),...(replaceId?{replaceId}:{})}),{method:'POST',raw:file});},
     crmMaterialUrl(id,fileId){if(!configured||!base.startsWith('/')||base.startsWith('//'))throw new Error('Use the same-origin API.');return base+'/businesses/'+encodeURIComponent(id)+'/crm/materials/'+encodeURIComponent(fileId)+'/download';},
     projectKnowledge(id,path='',body){return request('/businesses/'+encodeURIComponent(id)+'/knowledge'+(path?'/'+path:''),body===undefined?{}:{method:'POST',body});},
+    projectFinance(id,path='',body){return request('/businesses/'+encodeURIComponent(id)+'/finance'+(path?'/'+path:''),body===undefined?{}:{method:'POST',body});},
     comparativePilots(id,path='',body,mode='blind'){return request('/businesses/'+encodeURIComponent(id)+'/pilots'+(path?'/'+path:'')+'?mode='+encodeURIComponent(mode),body===undefined?{}:{method:'POST',body});},
     comparativeReportUrl(id,pilotId,reportId){if(!configured||!base.startsWith('/')||base.startsWith('//'))throw new Error('Use the same-origin API.');return base+'/businesses/'+encodeURIComponent(id)+'/pilots/'+encodeURIComponent(pilotId)+'/reports/'+encodeURIComponent(reportId)+'/markdown?mode=operator';},
     projectOperations(id){return request('/businesses/'+encodeURIComponent(id)+'/operations');},

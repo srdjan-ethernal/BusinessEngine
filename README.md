@@ -1,5 +1,7 @@
 # BusinessEngine
 
+**Financial model and scenarios** adds a versioned planning workbook per project: explicit sourced assumptions, reproducible revenue/cost/cash calculations, base/downside/upside comparisons, unit break-even, payment-delay and funding-gap analysis, cash charts, sensitivity stresses and JSON/CSV downloads. Saved plan assumptions can be imported explicitly; forecasts remain separate from actual Sales receipts and AI budgets. See [financial model workflow and verification](docs/FINANCIAL-MODEL.md).
+
 **Agent review comparison** adds a view of score dispersion, lowest/highest role perspectives, evidence and validation actions, plus review-area/search filters, score ordering and a JSON download of the complete assessment snapshot. Project parameters offer optional six-role Customer discovery, Go-to-market and Delivery/risk panels. Applying a suggestion edits the form only; saving retains the existing confirmation for changes to started research. Historical panels and scores remain intact. See [review comparison verification](docs/AGENT-COMPARISON-VALIDATION.md).
 
 **Evidence review and context changes** adds saved-citation browsing, versioned human source assessments, explicit bounded HTTPS text snapshots and warnings when saved work uses changed thesis fields, claims or assessments. Original inputs remain readable; published/sent/accepted work and approvals are not changed automatically. See [workflow](deploy/EVIDENCE-REVIEW.md) and [BE-011 / BE-012 validation](docs/EVIDENCE-REVIEW-VALIDATION.md).
