@@ -21,7 +21,8 @@ function fixture({provider='gemini',searchProvider='tavily',ready=true,reason=''
   for(const file of ['agents.js','business-data.js','evaluations.js','server-client.js'])run(fs.readFileSync(path.join(root,file),'utf8'));
   run(fs.readFileSync(path.join(root,'app.js'),'utf8').split("\n$('#help-button').onclick=help;")[0]);
   run('window.actualRender=render;showDialog=html=>window.dialog=html;toast=message=>window.lastToast=message;render=()=>{};serverReady=true;route="project";');
-  const business=clone(run('window.DEMO_BUSINESSES[2]'));
+  // This fixture represents a saved legacy 100-plan run; new FORGE defaults have separate coverage.
+  const business=clone(run('window.LEGACY_DEMO_TRANSLATIONS[2]'));
   business.id='gemini-business';business.revision=7;business.activeStep=1;business.results={};business.created=true;
   const capability={pmf:{provider,displayName:({gemini:'Gemini',openai:'OpenAI',munito:'Munito (EU)'})[provider]||'Unavailable provider',keyEnv:({gemini:'GEMINI_API_KEY',munito:'MUNITO_API_KEY',openai:'OPENAI_API_KEY'})[provider],ready,reason,searchProvider:['gemini','munito'].includes(provider)?searchProvider:null,searchKeyEnv:['gemini','munito'].includes(provider)?'TAVILY_API_KEY':null,searchNotice:provider==='munito'?'Munito inference uses its EU endpoint. Tavily is a separate search service. Account settings determine billing. <details>':'Gemini and Tavily have limited free quotas. Your provider account settings determine billing. <details>',requestLimit:provider==='gemini'?320:300,tokenLimit:8000000,models:{planning:provider+'-configured-model'}}};
   const set=record=>run(`state=normalizeRecord(${JSON.stringify(record)});portfolio.businesses=[state];portfolio.activeId=state.id;`);

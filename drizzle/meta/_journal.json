@@ -202,6 +202,13 @@
       "when": 1797591600000,
       "tag": "0028_project_finance",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797678000000,
+      "tag": "0029_forge_operating_model",
+      "breakpoints": true
     }
   ],
   "dialect": "sqlite",

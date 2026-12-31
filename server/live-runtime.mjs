@@ -1,3 +1,4 @@
+import {forgeCatalogue} from './forge-policy.mjs';
 import {businessContextRef} from './project-knowledge.mjs';
 import {projectBudgetGuard} from './project-budget.mjs';
 import {createHash, randomUUID} from 'node:crypto';
@@ -23,10 +24,10 @@ const integer = (value, fallback, min, max) => Number.isInteger(Number(value)) &
 const briefHash = params => createHash('sha256').update(JSON.stringify(canonicalBrief(params))).digest('hex');
 const encode = value => {const result=JSON.stringify(value);if(Buffer.byteLength(result)>1900000)throw new Error('Research checkpoint exceeds its storage limit');return result;};
 
-export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,liveMarketing:injectedMarketing,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000,websiteResearch=null,knowledge=null}={}) {
+export function createRuntimeEngine({db,env={},simulation,agents=simulation?.agentDefinitions,client:injectedClient,livePmf:injectedPmf,liveGtm:injectedGtm,liveMarketing:injectedMarketing,documentVersion=DOSSIER_VERSION,now=Date.now,leaseMs=60000,heartbeatMs=10000,websiteResearch=null,knowledge=null,forgePolicy=false,forge=null}={}) {
   if(!db||typeof simulation?.generateStage!=='function')throw new Error('A database and simulation provider are required');
   if(![0,DOSSIER_VERSION].includes(documentVersion))throw new Error('Unsupported business document format');
-  const roster=agents||agentDefinitions,agentIds=roster.map(agent=>agent.id),agentCount=agentIds.length,assessments=agentCount*100,workTotal=pmfWorkTotal(agentCount,documentVersion);
+  const roster=agents||agentDefinitions,agentIds=roster.map(agent=>agent.id),agentCount=agentIds.length,assessments=agentCount*(forgePolicy?10:100),workTotal=pmfWorkTotal(agentCount,documentVersion,forgePolicy?10:100);
   const dossierStore=createDossierStore({db,now}),marketingStore=createMarketingStore({db,now});
   const communicationLogs=createAiLogStore({db,now,secrets:Object.entries(env).filter(([key,value])=>/(?:API_KEY|PASSWORD|SECRET)(?:$|_)|(?:^|_)TOKEN$/i.test(key)&&typeof value==='string'&&value.length).map(([,value])=>value)});
   const requested=env.BUSINESS_ENGINE_PMF_PROVIDER===undefined?'simulation':env.BUSINESS_ENGINE_PMF_PROVIDER;
@@ -71,7 +72,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
   function sameRoster(saved,expectedIds=agentIds){return Array.isArray(saved?.agentIds)&&saved.agentIds.length===expectedIds.length&&saved.agentIds.every((id,index)=>id===expectedIds[index]);}
   function sameConfiguration(snapshot){try{const saved=JSON.parse(snapshot);return (saved.provider||'openai')===provider&&Object.entries(models).every(([key,value])=>saved[key]===value)&&(!externalSearch||saved.searchProvider===searchProvider)&&(provider!=='munito'||saved.endpoint===MUNITO_EU_BASE_URL);}catch{return false;}}
 
-  function capabilities(){return {marketing:{provider:live&&marketingEnabled?provider:'simulation',ready,enabled:live&&marketingEnabled,platforms:['linkedin','facebook','instagram','x','tiktok','youtube']},gtm:{provider:live&&gtmEnabled?provider:'simulation',ready,enabled:live&&gtmEnabled,requestLimit,tokenLimit},pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, munito, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:externalSearch&&searchProvider!=='tavily'?`Set ${prefix}_SEARCH_PROVIDER to tavily on the server.`:externalSearch&&!searchClient.ready?`Configure TAVILY_API_KEY on the server to enable source research with ${displayName}.`:null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL,region:'EU'}:{}),requestLimit,tokenLimit,concurrency:config.concurrency,agentCount,assessments,workTotal,plans:100,documentVersion:live?documentVersion:0,reportPages:live&&documentVersion===DOSSIER_VERSION?DOSSIER_PAGE_COUNT:0,reports:live&&documentVersion===DOSSIER_VERSION?100:0}};}
+  function capabilities(){return {marketing:{provider:live&&marketingEnabled?provider:'simulation',ready,enabled:live&&marketingEnabled,platforms:forgePolicy?['linkedin']:['linkedin','facebook','instagram','x','tiktok','youtube']},gtm:{provider:live&&gtmEnabled?provider:'simulation',ready,enabled:live&&gtmEnabled,requestLimit,tokenLimit},pmf:{provider,displayName,keyEnv,ready,reason:provider==='unavailable'?'Set BUSINESS_ENGINE_PMF_PROVIDER to openai, gemini, munito, or simulation on the server.':supported&&!modelsValid?`Configure valid ${displayName} model IDs on the server.`:live&&!keyReady?`Configure ${keyEnv} on the server to enable ${displayName} research and agent assessments.`:externalSearch&&searchProvider!=='tavily'?`Set ${prefix}_SEARCH_PROVIDER to tavily on the server.`:externalSearch&&!searchClient.ready?`Configure TAVILY_API_KEY on the server to enable source research with ${displayName}.`:null,models:supported&&modelsValid?models:null,searchProvider,searchKeyEnv,searchNotice,...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL,region:'EU'}:{}),requestLimit,tokenLimit,concurrency:config.concurrency,agentCount,assessments,workTotal,plans:forgePolicy?10:100,documentVersion:live?documentVersion:0,reportPages:live&&documentVersion===DOSSIER_VERSION?DOSSIER_PAGE_COUNT:0,reports:live&&documentVersion===DOSSIER_VERSION?(forgePolicy?10:100):0}};}
   function validateStart(stage,{upstreamProvider}={}){if(live&&(stage===1||(stage===2&&gtmEnabled||stage===3&&marketingEnabled)&&upstreamProvider!=='simulation')&&!ready){const error=new Error(capabilities().pmf.reason);error.code='configuration';error.status=422;throw error;}}
 
   async function cancel(ownerId,businessId,{invalidate=false,exceptParams,jobToken,staleOnly=false,unfinishedOnly=false,fromStage=1}={}) {
@@ -149,6 +150,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
 
   async function generateStage(record,stage,generatedAt,context={}){
     if(closed)throw abort();
+    if(forgePolicy&&live&&record.params.forgePolicyVersion!==1)throw new OpenAIRequestError('Adopt FORGE B2B AI-first rules in project parameters before starting new research. Historical work is retained.','forge_policy');
     if([2,3].includes(stage)&&!context.imported&&(!live||!(stage===2?gtmEnabled:marketingEnabled))&&context.ownerId){
       const saved=await one("SELECT id FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=? AND status!='superseded'",context.ownerId,context.businessId||record.id,stage);
       if(saved)throw Object.assign(new OpenAIRequestError('Restore real GTM settings before resuming the saved run.','model_configuration'),{researchStage:stage});
@@ -161,7 +163,8 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     const pmf=stage===3?(injectedMarketing||createLiveMarketing({client,agents:selected,config})):stage===2?(injectedGtm||createLiveGtm({client,agents:selected,config})):(injectedPmf||createLivePmf({client,agents:selected,config}));
     const selectedDocumentVersion=stage===1?documentVersion:0;
     const businessContext=await knowledge?.current(ownerId,businessId)||null;
-    const modelSnapshot=JSON.stringify({businessContext,provider,...models,agentIds,documentVersion:selectedDocumentVersion,...(externalSearch?{searchProvider}:{}),...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL}:{})});
+    const forgeContext=record.params.forgePolicyVersion===1?await forge?.context(ownerId,businessId)||null:null;
+    const modelSnapshot=JSON.stringify({businessContext,...(forgeContext?{forgeContext}:{}),provider,...models,agentIds,documentVersion:selectedDocumentVersion,...(record.params.forgePolicyVersion===1?{forgePolicyVersion:1}:{}),...(externalSearch?{searchProvider}:{}),...(provider==='munito'?{endpoint:MUNITO_EU_BASE_URL}:{})});
     const planCount=stage===1?projectPlanCount(record.params):stage===2?gtmCandidates(record).length:marketingCandidates(record).length,runAssessments=agentCount*planCount;
     const hash=runHash(record,stage),timestamp=now(),id=randomUUID(),lease=randomUUID();
     // One non-superseded run per business and stage prevents two processes starting duplicate paid work.
@@ -169,6 +172,7 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
     await statement(`INSERT INTO pmf_runs(id,owner_id,business_id,stage,brief_hash,job_token,status,config_json,request_limit,token_limit,created_at,updated_at) SELECT ?,?,?,?,?,?,'paused',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=? AND status='running') ON CONFLICT DO NOTHING`,id,ownerId,businessId,stage,hash,jobToken,modelSnapshot,requestLimit,tokenLimit,timestamp,timestamp,ownerId,businessId,stage,jobToken).run();
     const run=await one("SELECT * FROM pmf_runs WHERE owner_id=? AND business_id=? AND stage=? AND brief_hash=? AND status!='superseded'",ownerId,businessId,stage,hash);
     if(!run)throw abort();
+    if(record.params.forgePolicyVersion===1&&JSON.parse(run.config_json).forgePolicyVersion!==1)throw new OpenAIRequestError('Restart this stage explicitly to apply FORGE rules; saved legacy checkpoints remain historical.','model_configuration');
     if(!sameRoster(JSON.parse(run.config_json),agentIds))throw Object.assign(new OpenAIRequestError('The agent roster changed. Restart this stage to use the current agent team.','model_configuration'),{researchStage:stage});
     if(!sameConfiguration(run.config_json))throw Object.assign(new OpenAIRequestError('Research provider or model settings changed. Restart this stage to use the new settings.','model_configuration'),{researchStage:stage});
     const runDocumentVersion=JSON.parse(run.config_json).documentVersion||0,runWorkTotal=stage===1?pmfWorkTotal(agentCount,runDocumentVersion,planCount):stage===2?gtmWorkTotal(planCount,agentCount):marketingWorkTotal(planCount,agentCount);
@@ -194,7 +198,9 @@ export function createRuntimeEngine({db,env={},simulation,agents=simulation?.age
       const websiteContext=record.params.website?await websiteResearch?.get(ownerId,businessId,record.params.website,{signal:controller.signal}):null;
       await check();
       const capturedContext=JSON.parse(run.config_json).businessContext||null;
-      const contextualRecord=capturedContext?{...record,params:{...record.params,businessContext:capturedContext}}:record;
+      const capturedForge=JSON.parse(run.config_json).forgeContext||null;
+      const contextualRecord={...record,params:{...record.params,...(capturedContext?{businessContext:capturedContext}:{}),...(capturedForge?.blueprint?{forgeOperatingModel:capturedForge.blueprint}:{})}};
+      if(record.params.forgePolicyVersion===1&&stage>1){for(const idea of contextualRecord.results?.[stage-1]?.ideas||[]){const bp=capturedForge?.blueprint;if(bp&&(bp.data.candidateId===null||bp.data.candidateId===undefined||bp.data.candidateId===idea.id)){idea.plan={...idea.plan,forgeVenture:bp.data.venture,forgeOperatingModelRef:{id:bp.id,version:bp.version}};if(stage===3&&idea.gtm)idea.gtm={...idea.gtm,catalogue:forgeCatalogue(bp.data.venture),catalogueOverride:{source:'owner-reviewed FORGE operating model',id:bp.id,version:bp.version}};}else if(!idea.plan?.forgeVenture)throw new OpenAIRequestError('Register the selected candidate’s FORGE model before analyzing uploaded legacy plans.','configuration');}}
       const output=await pmf.run(contextualRecord,{
         websiteContext,
         signal:controller.signal,generatedAt,documentVersion:runDocumentVersion,previousFailure:JSON.parse(run.progress_json).lastFailure||null,

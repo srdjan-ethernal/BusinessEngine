@@ -1,3 +1,4 @@
+import {withForgePlanSchema} from './forge-policy.mjs';
 const string=(minLength=1,maxLength=1800)=>({type:'string',minLength,maxLength});
 const number=(minimum=0,maximum=1e12)=>({type:'number',minimum,maximum});
 const integer=(minimum,maximum)=>({type:'integer',minimum,maximum});
@@ -20,9 +21,9 @@ export const plansSchema=object({plans:array(planSchema,5,5)});
 export const ratingsSchema=object({ratings:array(object({ideaId:integer(1,100),score:number(0,100),reasoning:string(80,2500),evidence:array(string(20,1000),1,6),sourceIds:array(string(2,20),1,8),next:string(20,1000)}),10,10)});
 const counted=(schema,key,count)=>({...schema,properties:{...schema.properties,[key]:{...schema.properties[key],minItems:count,maxItems:count}}});
 export const conceptsSchemaFor=count=>counted(conceptsSchema,'concepts',count);
-export const plansSchemaFor=count=>{
+export const plansSchemaFor=(count,forge=false)=>{
   const result=counted(plansSchema,'plans',count);
   if(count===1)result.properties.plans={...result.properties.plans,items:{...planSchema,properties:{...planSchema.properties,name:string(1,160)}}};
-  return result;
+  return forge?withForgePlanSchema(result):result;
 };
 export const ratingsSchemaFor=count=>counted(ratingsSchema,'ratings',count);

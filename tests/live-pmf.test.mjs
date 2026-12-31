@@ -7,6 +7,21 @@ const agents=agentDefinitions;
 const originalOrdinal=new Map(agents.map(agent=>[agent.id,Number(agent.code.slice(1))-1]));
 const record={id:'real-project',params:{name:'Robotics venture',industry:'Robotics and automation',capital:150000,roi:18,region:'Serbia and DACH',advantages:'Three industrial engineers and manufacturing contacts',notes:'Pilot robotic cells'}};
 const narrative='This proposal addresses a specific manufacturing customer problem using a bounded pilot and measurable operational tests. The business must validate the assumptions with actual customers before investing.';
+
+test('FORGE PMF enforces the B2B domain-model schema and keeps annual revenue equivalents separate from cash ROI',async()=>{
+ const {forgeBlueprint}=await import('./fixtures/forge.mjs');let policyRequests=0;
+ const f=fixture({fault:({options,result})=>{if(options.input[0].content.includes('FORGE operating rules are mandatory'))policyRequests++;if(options.kind==='plans')for(const p of result.data.plans)p.forgeVenture=forgeBlueprint('planned').venture;}});
+ const output=await f.provider.run({...record,params:{...record.params,forgePolicyVersion:1,planCount:1}},f.context),idea=output.ideas[0];
+ assert.equal(idea.plan.forgeVenture.customerType,'B2B');assert.equal(idea.plan.forgeVenture.proprietaryModel.approach,'owned_domain_rag');assert.equal(idea.plan.forgeVenture.proprietaryModel.status,'planned');assert.equal(idea.plan.forgeVenture.annualTiers.length,3);
+ assert.equal(idea.price,1200);assert.equal(idea.plan.financials.monthlyRevenueEstimate,1000);assert.equal(idea.monthlyCash,null);assert.equal(idea.cashFlowKnown,false);assert.equal(idea.plan.financials.roiPercent,null);assert.equal(idea.plan.financials.paybackMonths,null);assert.match(idea.plan.financials.financialBasis,/not recurring monthly cash/);assert.equal(policyRequests,f.calls.length);
+ const before=f.calls.length;await f.provider.run({...record,params:{...record.params,forgePolicyVersion:1,planCount:1}},f.context);assert.equal(f.calls.length,before);
+});
+
+test('FORGE real-research orchestration writes ten plans, 220 reviews and six selected candidates with reusable checkpoints',async()=>{
+ const {forgeBlueprint}=await import('./fixtures/forge.mjs');const f=fixture({fault:({options,result})=>{if(options.kind==='plans')for(const p of result.data.plans)p.forgeVenture=forgeBlueprint('planned').venture;}});
+ const output=await f.provider.run({...record,params:{...record.params,forgePolicyVersion:1,planCount:10}},f.context);
+ assert.equal(output.ideas.length,10);assert.equal(output.selectedIds.length,6);assert.equal(Object.values(output.evaluations).flat().length,220);assert.equal(f.calls.filter(c=>c.kind==='plans').length,2);assert.equal(f.progress.at(-1).plansTotal,10);assert.equal(f.progress.at(-1).evaluationsTotal,220);
+});
 function plan(concept,sourceIds) {
   return {id:concept.id,name:concept.name,executiveSummary:narrative,problem:narrative,solution:narrative,targetCustomer:'Manufacturing operations managers in Serbia',marketOpportunity:narrative,businessModel:'Direct pilot sales followed by maintenance contracts',competition:narrative,technology:'A modular robotic cell with integration and process monitoring',goToMarket:narrative,
     implementation:Array.from({length:3},(_,i)=>({milestone:'Deliver and measure pilot milestone '+i,weeks:i+1,owner:'Founder and engineering lead'})),
@@ -28,7 +43,7 @@ function fixture({fault,concurrency=3,provider:providerName='openai',maxRequests
       const i=PMF_RESEARCH_AREAS.indexOf(prompt.area);
       sources=[0,1].map(j=>({url:`https://source${i%3}.example/research/${i}/${j}`,title:'Public research '+i+'/'+j}));
       data={summary:narrative,findings:sources.map(source=>({claim:'A retrieved public source describes a customer or sector constraint.',sourceUrls:[source.url]})),gaps:['Customer interviews and verified supplier quotations remain outstanding.'],queries:[prompt.area+' '+prompt.brief.industry+' '+prompt.brief.region]};
-    }else if(options.kind==='concepts')data={concepts:Array.from({length:100},(_,i)=>({id:i+1,name:'Distinct robotics business '+(i+1),segment:'Manufacturing customer segment '+(i+1),oneLine:'A concrete pilot offer addressing a different process constraint '+(i+1)}))};
+    }else if(options.kind==='concepts')data={concepts:Array.from({length:options.schema.properties.concepts.minItems},(_,i)=>({id:i+1,name:'Distinct robotics business '+(i+1),segment:'Manufacturing customer segment '+(i+1),oneLine:'A concrete pilot offer addressing a different process constraint '+(i+1)}))};
     else if(options.kind==='plans')data={plans:prompt.concepts.map(concept=>plan(concept,prompt.research.sources.slice(0,2).map(s=>s.id)))};
     else if(options.kind==='agent_review')data={ratings:prompt.plans.map(item=>({ideaId:item.id,score:60+originalOrdinal.get(prompt.agent.id)+item.id%5,reasoning:narrative,evidence:['The saved plan proposes an initial investment of EUR 50,000 as an unverified assumption.'],sourceIds:[prompt.research.sources[0].id],next:'Validate the customer problem and obtain a written supplier quotation.'}))};
     const result={data,sources,usage:{inputTokens:100,outputTokens:50,totalTokens:150,webSearchCalls:options.webSearch?1:0},model:'mock-snapshot',responseId:'resp-'+calls.length};

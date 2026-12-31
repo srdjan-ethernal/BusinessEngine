@@ -1,3 +1,4 @@
+import {FORGE_DIRECTIVE} from './forge-policy.mjs';
 import {projectBudgetGuard} from './project-budget.mjs';
 import {websiteBrief} from './website-context.mjs';
 import {randomUUID,createHash} from 'node:crypto';
@@ -70,7 +71,7 @@ export function createProjectPitches({db,configuration,now=Date.now,env={},rende
   try{
    await check();await emit({event:'task_started',details:{version:row.version,snapshotRevision:row.snapshot_revision}});
    const input=JSON.stringify({audience:row.kind,requestedFocus:row.instructions,requiredSections:PITCH_SECTIONS[row.kind],task:'Create six concise, substantial sections in this exact order. The first is a spoken 30-second pitch. Include audience-specific narrative and a practical next action. Investor funding amounts and financials must be explicitly supplied, otherwise state that they are to be defined. Sales terms and Marketing claims must not exceed the evidence. Avoid generic filler.',project:JSON.parse(row.snapshot_json)});
-   const result=await settings.client.request({model:row.model,kind:'pitch_'+row.kind,name:'project_pitch',schema:pitchSchema,input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens:6500,webSearch:false,signal:controller.signal,onEvent:emit,
+   const result=await settings.client.request({model:row.model,kind:'pitch_'+row.kind,name:'project_pitch',schema:pitchSchema,input:[{role:'system',content:system+(JSON.parse(row.snapshot_json).brief?.forgePolicyVersion===1?' '+FORGE_DIRECTIVE:'')},{role:'user',content:input}],maxOutputTokens:6500,webSearch:false,signal:controller.signal,onEvent:emit,
     beforeRequest:async estimate=>{await check();const reserved=Math.max(0,Math.ceil(estimate.estimatedInputTokens))+estimate.maxOutputTokens;if(!Number.isSafeInteger(reserved))throw new Error('Invalid token estimate');const id=randomUUID(),budget=projectBudgetGuard(row.owner_id,row.business_id,reserved);
      const results=await db.batch([st(`UPDATE project_pitches SET requests=requests+1,reserved_tokens=reserved_tokens+?,updated_at=? WHERE ${guard} AND requests<3 AND input_tokens+output_tokens+reserved_tokens+?<=token_limit AND ${budget.sql}`,reserved,now(),row.id,now(),reserved,...budget.args),st(`INSERT INTO pitch_model_requests(id,pitch_id,reserved_tokens,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM project_pitches WHERE id=? AND status='running' AND requests=(SELECT COUNT(*)+1 FROM pitch_model_requests WHERE pitch_id=?))`,id,row.id,reserved,now(),row.id,row.id)]);
      if(!results[0].meta?.changes)throw Object.assign(new Error('A project-wide or pitch request/token budget limit was reached. Review Usage and limits and the server settings before trying again.'),{pitchMessage:true});return id;},

@@ -1,4 +1,5 @@
-window.DEMO_BUSINESSES = [
+// Frozen translation targets for historical browser records; never new-project templates.
+window.LEGACY_DEMO_TRANSLATIONS = [
   {
     id:'robot-factory',version:1,created:true,activeStep:4,savedAt:0,
     params:{name:'Robot factory',industry:'Robotics and automation',capital:150000,roi:18,region:'Serbia and DACH',advantages:'10 years of automation experience, a team of 3 engineers and a network of 40 manufacturing companies.',linkedin:'https://robot-factory.example/linkedin',website:'https://robot-factory.example',notes:'Modular robotic cells, installation and annual service for manufacturing companies.'},
@@ -27,5 +28,276 @@ window.DEMO_BUSINESSES = [
       description:'A plan for product recommendation content with revenue from demo affiliate commissions.',nextAction:'Start Product Market Fit and select the most promising niches.',
       activity:[{date:'2026-10-04',label:'Preparation started',description:'Saved initial parameters, audience, budget and target payback period.'}],
       assets:[{title:'Content plan',type:'Content',description:'Buying guides, comparisons and product reviews — not published yet.'},{title:'Planned website',type:'Website',description:'Demo concept for a home office blog. The business has not launched yet.'},{title:'Validation plan',type:'Draft',description:'Check the audience, traffic and conversions before adding affiliate offers.'}]}
+  }
+];
+
+// Public simulation only; IDs remain stable for saved-browser compatibility. Existing user records are not rewritten.
+window.DEMO_BUSINESSES = [
+  {
+    "id": "robot-factory",
+    "version": 1,
+    "created": true,
+    "activeStep": 4,
+    "savedAt": 0,
+    "params": {
+      "name": "Robot Factory AI",
+      "industry": "Industrial quality intelligence",
+      "capital": 150000,
+      "roi": 18,
+      "region": "Europe",
+      "forgePolicyVersion": 1,
+      "advantages": "Synthetic B2B domain team, licensed sample corpus and a company network for controlled pilots.",
+      "linkedin": "https://www.linkedin.com/company/forge-businessengine/",
+      "website": "https://robot-factory.example",
+      "notes": "Manufacturing quality directors use domain AI to prioritize inspection exceptions and produce auditable evidence. LinkedIn explainer marketing only. Paid pilot with criteria-based full refund; three annual subscription tiers; referral share 50% of gross pilot after guarantee closure."
+    },
+    "phases": [
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 18000
+      },
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 20000
+      },
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 24000
+      },
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 22000
+      }
+    ],
+    "meta": {
+      "kind": "robot",
+      "status": "active",
+      "startedOn": "2026-10-01",
+      "preparedOn": "2026-09-01",
+      "earned": 24000,
+      "profit": 6000,
+      "orders": 6,
+      "customers": 4,
+      "monthlyRevenue": [
+        {
+          "month": "Oct",
+          "value": 8000
+        },
+        {
+          "month": "Nov",
+          "value": 16000
+        }
+      ],
+      "description": "An AI-first B2B inspection platform with a proprietary industrial-domain model. All outcomes are simulated demo data.",
+      "nextAction": "Review the next B2B paid-pilot proposal and its frozen success criteria.",
+      "activity": [
+        {
+          "date": "2026-10-01",
+          "label": "Simulated paid-pilot workflow",
+          "description": "Synthetic pilot payments and annual offers illustrate the workflow; no actual customer or money movement."
+        }
+      ],
+      "assets": [
+        {
+          "title": "Proprietary domain AI plan",
+          "type": "AI model",
+          "description": "Model/data rights, owned domain pipeline and evaluation evidence. Demo illustration, not independently verified artifacts."
+        },
+        {
+          "title": "LinkedIn explainer campaign",
+          "type": "Marketing",
+          "description": "B2B posts with video scripts, actual-media preview and approval before publishing."
+        },
+        {
+          "title": "Paid pilot and annual tiers",
+          "type": "Sales",
+          "description": "Pre-agreed criteria, conditional full refund and three annual subscription tiers."
+        },
+        {
+          "title": "Referral network",
+          "type": "Partners",
+          "description": "50% of the gross paid pilot after successful guarantee closure; no automatic transfers."
+        }
+      ]
+    }
+  },
+  {
+    "id": "dropshipping",
+    "version": 1,
+    "created": true,
+    "activeStep": 4,
+    "savedAt": 0,
+    "params": {
+      "name": "AI Procurement OS",
+      "industry": "B2B procurement intelligence",
+      "capital": 60000,
+      "roi": 18,
+      "region": "Europe",
+      "forgePolicyVersion": 1,
+      "advantages": "Synthetic B2B domain team, licensed sample corpus and a company network for controlled pilots.",
+      "linkedin": "https://www.linkedin.com/company/forge-businessengine/",
+      "website": "https://procurement-ai.example",
+      "notes": "A proprietary supplier-domain RAG model uses licensed procurement data and an owner-controlled evaluation suite. LinkedIn explainer marketing only. Paid pilot with criteria-based full refund; three annual subscription tiers; referral share 50% of gross pilot after guarantee closure."
+    },
+    "phases": [
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 18000
+      },
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 20000
+      },
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 24000
+      },
+      {
+        "status": "complete",
+        "started": 0,
+        "elapsed": 22000
+      }
+    ],
+    "meta": {
+      "kind": "custom",
+      "status": "active",
+      "startedOn": "2026-10-01",
+      "preparedOn": "2026-09-01",
+      "earned": 24000,
+      "profit": 6000,
+      "orders": 6,
+      "customers": 4,
+      "monthlyRevenue": [
+        {
+          "month": "Oct",
+          "value": 8000
+        },
+        {
+          "month": "Nov",
+          "value": 16000
+        }
+      ],
+      "description": "Domain AI for procurement teams, supplier evidence and sourcing decisions. All outcomes are simulated demo data.",
+      "nextAction": "Review the next B2B paid-pilot proposal and its frozen success criteria.",
+      "activity": [
+        {
+          "date": "2026-10-01",
+          "label": "Simulated paid-pilot workflow",
+          "description": "Synthetic pilot payments and annual offers illustrate the workflow; no actual customer or money movement."
+        }
+      ],
+      "assets": [
+        {
+          "title": "Proprietary domain AI plan",
+          "type": "AI model",
+          "description": "Model/data rights, owned domain pipeline and evaluation evidence. Demo illustration, not independently verified artifacts."
+        },
+        {
+          "title": "LinkedIn explainer campaign",
+          "type": "Marketing",
+          "description": "B2B posts with video scripts, actual-media preview and approval before publishing."
+        },
+        {
+          "title": "Paid pilot and annual tiers",
+          "type": "Sales",
+          "description": "Pre-agreed criteria, conditional full refund and three annual subscription tiers."
+        },
+        {
+          "title": "Referral network",
+          "type": "Partners",
+          "description": "50% of the gross paid pilot after successful guarantee closure; no automatic transfers."
+        }
+      ]
+    }
+  },
+  {
+    "id": "amazon-referrals",
+    "version": 1,
+    "created": true,
+    "activeStep": 1,
+    "savedAt": 0,
+    "params": {
+      "name": "AI Compliance Desk",
+      "industry": "B2B compliance operations",
+      "capital": 25000,
+      "roi": 18,
+      "region": "Europe",
+      "forgePolicyVersion": 1,
+      "advantages": "Synthetic B2B domain team, licensed sample corpus and a company network for controlled pilots.",
+      "linkedin": "https://www.linkedin.com/company/forge-businessengine/",
+      "website": "https://compliance-ai.example",
+      "notes": "Develop a licensed domain corpus, retrieval pipeline and measurable evaluation before offering a paid pilot. LinkedIn explainer marketing only. Paid pilot with criteria-based full refund; three annual subscription tiers; referral share 50% of gross pilot after guarantee closure."
+    },
+    "phases": [
+      {
+        "status": "idle",
+        "started": 0,
+        "elapsed": 0
+      },
+      {
+        "status": "idle",
+        "started": 0,
+        "elapsed": 0
+      },
+      {
+        "status": "idle",
+        "started": 0,
+        "elapsed": 0
+      },
+      {
+        "status": "idle",
+        "started": 0,
+        "elapsed": 0
+      }
+    ],
+    "meta": {
+      "kind": "custom",
+      "status": "planning",
+      "startedOn": null,
+      "preparedOn": "2026-09-01",
+      "earned": 0,
+      "profit": 0,
+      "orders": 0,
+      "customers": 0,
+      "monthlyRevenue": [],
+      "description": "A planned domain-AI workspace for business compliance evidence. All outcomes are simulated demo data.",
+      "nextAction": "Prepare the B2B opportunity and proprietary domain-model development plan.",
+      "activity": [
+        {
+          "date": "2026-10-01",
+          "label": "AI-first venture planned",
+          "description": "No model, customer, payment or successful pilot is claimed."
+        }
+      ],
+      "assets": [
+        {
+          "title": "Proprietary domain AI plan",
+          "type": "AI model",
+          "description": "Model/data rights, owned domain pipeline and evaluation evidence. Demo illustration, not independently verified artifacts."
+        },
+        {
+          "title": "LinkedIn explainer campaign",
+          "type": "Marketing",
+          "description": "B2B posts with video scripts, actual-media preview and approval before publishing."
+        },
+        {
+          "title": "Paid pilot and annual tiers",
+          "type": "Sales",
+          "description": "Pre-agreed criteria, conditional full refund and three annual subscription tiers."
+        },
+        {
+          "title": "Referral network",
+          "type": "Partners",
+          "description": "50% of the gross paid pilot after successful guarantee closure; no automatic transfers."
+        }
+      ]
+    }
   }
 ];

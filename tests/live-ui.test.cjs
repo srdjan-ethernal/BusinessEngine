@@ -22,7 +22,8 @@ function fixture({ready=true,fetchHandler}={}) {
   for(const file of ['agents.js','business-data.js','evaluations.js','server-client.js'])run(read(file));
   run(read('app.js').split("\n$('#help-button').onclick=help;")[0]);
   run('showDialog=html=>window.dialog=html;toast=message=>window.lastToast=message;render=()=>{};serverReady=true;route="project";');
-  const business=clone(run('window.DEMO_BUSINESSES[2]'));
+  // This fixture represents a saved legacy 100-plan run; new FORGE defaults have separate coverage.
+  const business=clone(run('window.LEGACY_DEMO_TRANSLATIONS[2]'));
   business.id='live-business';business.revision=7;business.activeStep=1;business.results={};business.created=true;
   const capability={pmf:{provider:'openai',ready,reason:ready?'':'Configure the server API key <required>.',requestLimit:300,tokenLimit:3000000,models:{planning:'test-model'}}};
   run(`portfolio.businesses=[normalizeRecord(${JSON.stringify(business)})];state=portfolio.businesses[0];state.activeStep=1;portfolio.activeId=state.id;serverCapabilities=${JSON.stringify(capability)};`);

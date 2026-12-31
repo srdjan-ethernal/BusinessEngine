@@ -30,25 +30,27 @@ export function inheritedPmfSources(record,idea,dossierSources=[]){
   }
   return [...byId.values()];
 }
-export function gtmSchemaFor(sources){
+export function gtmSchemaFor(sources,forgeVenture=null){
   const schema=structuredClone(gtmSchema),ids=[...new Set(sources.map(source=>source.id))];
   for(const list of [schema.properties.sourceIds,schema.properties.customerBase.properties.sourceIds,schema.properties.competition.items.properties.sourceIds])list.items={...list.items,enum:ids};
+  if(forgeVenture){schema.properties.catalogue.minItems=4;schema.properties.catalogue.maxItems=4;schema.properties.catalogue.items.properties.unit={type:'string',enum:['paid pilot','annual subscription']};schema.properties.channels.minItems=1;schema.properties.channels.maxItems=1;schema.properties.channels.items.properties.channel.enum=['linkedin'];schema.properties.emailSequence.minItems=0;schema.properties.emailSequence.maxItems=0;schema.properties.social.properties.platform={type:'string',enum:['LinkedIn']};}
   return schema;
 }
-export function gtmValidationIssues(data,sources,capital){
-  const structural=schemaIssues(data,gtmSchema);if(structural.length)return structural.map(issue=>({...issue,reason:'invalid_schema'}));
+export function gtmValidationIssues(data,sources,capital,forgeVenture=null){
+  const structural=schemaIssues(data,forgeVenture?gtmSchemaFor(sources,forgeVenture):gtmSchema);if(structural.length)return structural.map(issue=>({...issue,reason:'invalid_schema'}));
   const issues=[];
   const ids=new Set(sources.map(source=>source.id));
   for(const [path,references] of [['$.sourceIds',data.sourceIds],['$.customerBase.sourceIds',data.customerBase.sourceIds],...data.competition.map((item,index)=>['$.competition['+index+'].sourceIds',item.sourceIds])])if(references.some(id=>!ids.has(id)))issues.push({path,reason:'gtm_sources',message:'The GTM strategy cites evidence that was not retrieved for this plan.'});
   if(data.customerBase.reachableAccounts>data.customerBase.estimatedAccounts)issues.push({path:'$.customerBase',reason:'gtm_customers',message:'Reachable customers exceed the estimated target market.'});
   if(new Set(data.catalogue.map(item=>item.sku.toLowerCase())).size!==data.catalogue.length)issues.push({path:'$.catalogue',reason:'gtm_catalogue',message:'Product catalogue SKUs must be unique.'});
-  const missingChannels=['website','email','social'].filter(channel=>!data.channels.some(item=>item.channel===channel));
+  if(forgeVenture){const expected=[['FORGE-PILOT',forgeVenture.paidPilot.grossPriceEur,'paid pilot'],...forgeVenture.annualTiers.map(t=>['FORGE-'+t.id.toUpperCase(),t.annualPriceEur,'annual subscription'])];if(expected.some(([sku,price,unit])=>!data.catalogue.some(c=>c.sku===sku&&c.price===price&&c.unit===unit)))issues.push({path:'$.catalogue',reason:'forge_catalogue',message:'Use the paid pilot and exactly three annual tiers with the plan’s original prices and SKUs.'});}
+  const missingChannels=(forgeVenture?['linkedin']:['website','email','social']).filter(channel=>!data.channels.some(item=>item.channel===channel));
   if(missingChannels.length)issues.push({path:'$.channels',reason:'gtm_channels',message:'The GTM strategy must include website, email and social channels.',missingChannels});
   for(const [path,items] of [['$.channels',data.channels],['$.roadmap',data.roadmap]])if(items.reduce((sum,item)=>sum+item.budgetEur,0)>capital)issues.push({path,reason:'gtm_budget',message:'The GTM acquisition budget exceeds the project capital.'});
   return issues;
 }
-export function validateGtm(data,sources,capital){
-  const issues=gtmValidationIssues(data,sources,capital);
+export function validateGtm(data,sources,capital,forgeVenture=null){
+  const issues=gtmValidationIssues(data,sources,capital,forgeVenture);
   if(issues.length){const error=new OpenAIRequestError(issues[0].message,'validation');error.reason=issues[0].reason;error.validationIssues=issues;throw error;}
   return data;
 }

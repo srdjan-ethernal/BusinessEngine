@@ -22,7 +22,8 @@ function fixture({server=false,fetchHandler}={}){
   for(const file of ['agents.js','business-data.js','evaluations.js','server-client.js'])run(read(file));
   run(read('app.js').split("\n$('#help-button').onclick=help;")[0]);
   run('window.actualRender=render;showDialog=html=>window.dialog=html;toast=message=>window.lastToast=message;render=()=>{};serverReady=true;route="project";');
-  const business=clone(run('window.DEMO_BUSINESSES[2]'));
+  // This fixture represents a saved legacy 100-plan run; new FORGE defaults have separate coverage.
+  const business=clone(run('window.LEGACY_DEMO_TRANSLATIONS[2]'));
   business.id='roster-business';business.revision=7;business.activeStep=1;business.results={};business.created=true;
   const set=record=>run(`state=normalizeRecord(${JSON.stringify(record)});portfolio.businesses=[state];portfolio.activeId=state.id;`);
   set(business);

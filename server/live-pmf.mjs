@@ -1,8 +1,9 @@
+import {FORGE_DIRECTIVE,forgeEnabled,validateForgeVenture} from './forge-policy.mjs';
 import {websiteBrief,websiteSources} from './website-context.mjs';
 import {OpenAIRequestError,validateSchema,safeSourceUrl,throwIfAborted} from './openai-client.mjs';
 import {researchSchema,conceptsSchemaFor,plansSchemaFor,ratingsSchemaFor} from './live-schemas.mjs';
 import {agentDefinitions} from './engine.mjs';
-import {ideationSettings,publicIdeationKeywords,publicPlanSearchTerms,projectPlanCount,survivingCount} from './project-parameters.mjs';
+import {ideationSettings,publicIdeationKeywords,publicPlanSearchTerms,projectPlanCount,survivingCount,projectFunnelCount} from './project-parameters.mjs';
 import {DOSSIER_VERSION,DOSSIER_PAGE_COUNT,DOSSIER_SECTIONS,DOSSIER_PARTS,dossierPartSchema,validateDossierPart,canonicalFinancialModel,dossierReviewExtract} from './dossier-spec.mjs';
 import {renderDossierPdf,validateDossierSectionLayout,validateDossierCoverLayout} from './dossier-pdf.mjs';
 import {publicResearchError} from './research-errors.mjs';
@@ -41,8 +42,8 @@ function validateConcepts(data,count=100) {
 function requireSourceIds(ids, registry, minimum=1) {
   if(!Array.isArray(ids)||new Set(ids).size<minimum||ids.some(id=>!registry.has(id)))fail('The model referenced a source that was not retrieved in this research run.');
 }
-function validatePlans(data, concepts, registry, capital) {
-  validateSchema(data,plansSchemaFor(concepts.length));
+function validatePlans(data, concepts, registry, capital,forge=false) {
+  validateSchema(data,plansSchemaFor(concepts.length,forge));if(forge)data.plans.forEach(p=>validateForgeVenture(p.forgeVenture));
   const expected=new Map(concepts.map(item=>[item.id,item]));
   if(!uniqueIds(data.plans)||data.plans.length!==expected.size||data.plans.some(plan=>!expected.has(plan.id)))fail('The plan batch did not cover the requested concept IDs.');
   for(const plan of data.plans) {
@@ -123,7 +124,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
           // resume. Keep its saved search and the existing request/token budget.
           const prior=context.previousFailure;
           const responseAllowance=prior?.taskKey===key&&prior.reason==='output_limit'?Math.min(32000,maxOutputTokens*Math.min(4,2**Math.min(2,Math.max(1,Number(prior.attempts)||1)))):maxOutputTokens;
-          result=produce?await produce():await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system},{role:'user',content:input}],maxOutputTokens:responseAllowance,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,...(context.recordEvent?{onEvent:emit}:{}),
+          result=produce?await produce():await client.request({model:chosenModel,schema,name:kind.replace(/[^a-z_]/g,'_'),input:[{role:'system',content:system+(forgeEnabled(brief)?' '+FORGE_DIRECTIVE:'')},{role:'user',content:input}],maxOutputTokens:responseAllowance,webSearch,signal,kind,beforeRequest:reserveRequest,onUsage:context.recordUsage,...(context.recordEvent?{onEvent:emit}:{}),
             ...(externalSearch&&webSearch?{searchQuery,searchCheckpoint:{load:()=>context.load(key+':search'),save:value=>context.save(key+':search',value)}}:{})});
           validateSchema(result.data,schema);await validate?.(result);
           const communicationLogFailed=result.communicationLogFailed===true;
@@ -179,9 +180,9 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
       const concepts=planCount===1?conceptsResult.data.concepts:validateConcepts(conceptsResult.data,planCount);await progress('planning');
       const planBatches=Array.from({length:Math.ceil(planCount/5)},(_,index)=>concepts.slice(index*5,index*5+5));
       const written=await pool(planBatches,concurrency,async(batch,index)=>{
-        const result=await task('plans:'+index,{kind:'plans',chosenModel:models.planning,schema:plansSchemaFor(batch.length),maxOutputTokens:16000,
-          input:JSON.stringify({task:`Write exactly ${batch.length} substantive business plan${batch.length===1?'':'s'} for these exact IDs and names, using the saved brief, ideation directives and supplied research. Keep each plan concise, around 500–700 words and below 10,000 JSON bytes. Each plan needs concrete product/customer/competition, technology, go-to-market, implementation owners/timelines, RACI, risks, measurable validation experiments and explicit financial assumptions in EUR. Mandatory counts for EACH requested plan: 3–8 implementation milestones; 3–8 RACI activities; 3–8 distinct risks, each with a specific mitigation; 3–10 distinct financial assumptions; 2–6 validation experiments; 2–12 supplied source IDs; 1–10 unresolved data gaps. Two risks are insufficient. Verify all requested plans against these counts and the schema text lengths before returning. The initial investment must not exceed initial capital. Do not claim customer validation, market figures or legal eligibility without source evidence. Cite at least two supplied source IDs, and mark forecasts and uncertain facts as hypotheses. Do not provide generic repeated templates. ${planCount===1?'This is the founder’s own idea. Expand the project name and notes; do not propose a different business.':''}`,brief,ideation,concepts:batch,research:evidence}),validate:result=>validatePlans(result.data,batch,registry,brief.capital)});
-        plansCompleted+=batch.length;await progress('planning');return validatePlans(result.data,batch,registry,brief.capital).map(plan=>({...plan,provenance:{provider,model:result.model,responseId:result.responseId,generatedAt:result.generatedAt}}));
+        const result=await task('plans:'+index,{kind:'plans',chosenModel:models.planning,schema:plansSchemaFor(batch.length,forgeEnabled(brief)),maxOutputTokens:16000,
+          input:JSON.stringify({task:`Write exactly ${batch.length} substantive business plan${batch.length===1?'':'s'} for these exact IDs and names, using the saved brief, ideation directives and supplied research. Keep each plan concise, around 500–700 words and below 10,000 JSON bytes. Each plan needs concrete product/customer/competition, technology, go-to-market, implementation owners/timelines, RACI, risks, measurable validation experiments and explicit financial assumptions in EUR. Mandatory counts for EACH requested plan: 3–8 implementation milestones; 3–8 RACI activities; 3–8 distinct risks, each with a specific mitigation; 3–10 distinct financial assumptions; 2–6 validation experiments; 2–12 supplied source IDs; 1–10 unresolved data gaps. Two risks are insufficient. Verify all requested plans against these counts and the schema text lengths before returning. The initial investment must not exceed initial capital. Do not claim customer validation, market figures or legal eligibility without source evidence. Cite at least two supplied source IDs, and mark forecasts and uncertain facts as hypotheses. Do not provide generic repeated templates. ${planCount===1?'This is the founder’s own idea. Expand the project name and notes; do not propose a different business.':''}`,brief,ideation,concepts:batch,research:evidence}),validate:result=>validatePlans(result.data,batch,registry,brief.capital,forgeEnabled(brief))});
+        plansCompleted+=batch.length;await progress('planning');return validatePlans(result.data,batch,registry,brief.capital,forgeEnabled(brief)).map(plan=>({...plan,provenance:{provider,model:result.model,responseId:result.responseId,generatedAt:result.generatedAt}}));
       },signal);
       const plans=written.flat().sort((a,b)=>a.id-b.id);
       const portfolioOverview=concepts.map(({id,name,segment})=>({id,name:name.slice(0,35),segment:segment.slice(0,20)}));
@@ -342,10 +343,10 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
         const ratings=evaluations[plan.id];
         if(ratings.length!==agentCount||new Set(ratings.map(r=>r.id)).size!==agentCount)fail('A plan is missing one or more agent assessments.');
         ratings.sort((a,b)=>agents.findIndex(agent=>agent.id===a.id)-agents.findIndex(agent=>agent.id===b.id));
-        const f=plan.financials,revenue=round(f.price*f.expectedMonthlyUnits),cash=round((f.price-f.variableCostPerUnit)*f.expectedMonthlyUnits-f.monthlyFixedCosts);
+        const f=plan.financials,annual=!!plan.forgeVenture,fm=annual?canonicalFinancialModel(plan,brief):null,revenue=annual?round(fm.monthlyRevenueEstimate):round(f.price*f.expectedMonthlyUnits),cash=annual?round(fm.monthlyOperatingProfitEstimate):round((f.price-f.variableCostPerUnit)*f.expectedMonthlyUnits-f.monthlyFixedCosts);
         const score=Math.round(ratings.reduce((sum,r)=>sum+r.score,0)/agentCount*10)/10;
-        return {id:plan.id,name:plan.name,icp:plan.targetCustomer,price:f.price,investment:f.initialInvestment,monthlyCash:cash,score,provider,model:plan.provenance.model,
-          plan:{...plan,financials:{...f,monthlyRevenueEstimate:revenue,monthlyOperatingProfit:cash,paybackMonths:cash>0?round(f.initialInvestment/cash):null,roiPercent:round((cash*brief.roi/f.initialInvestment-1)*100),currency:'EUR',isForecast:true}},
+        return {id:plan.id,name:plan.name,icp:plan.targetCustomer,price:annual?fm.annualPriceEur:f.price,investment:f.initialInvestment,monthlyCash:annual?null:cash,...(annual?{cashFlowKnown:false,monthlyOperatingProfit:cash}:{}),score,provider,model:plan.provenance.model,
+          plan:{...plan,financials:{...f,monthlyRevenueEstimate:revenue,monthlyOperatingProfit:cash,paybackMonths:cash>0?round(f.initialInvestment/cash):null,roiPercent:annual?null:round((cash*brief.roi/f.initialInvestment-1)*100),...(annual?{price:fm.price,annualPriceEur:fm.annualPriceEur,cashFlowModeled:false,monthlyOperatingCashEstimate:null,paybackMonths:null,financialBasis:fm.status}:{}),currency:'EUR',isForecast:true}},
           research:{sourceIds:plan.sourceIds},...(detailed?{report:{status:'ready',pageCount:dossiers.get(plan.id).pageCount,format:'pdf',documentVersion:DOSSIER_VERSION}}:{}),generatedAt};
       }).sort((a,b)=>b.score-a.score||a.id-b.id);
       if(new TextEncoder().encode(JSON.stringify(ideas)).byteLength>1800000)fail('The completed plans exceed the stored-output size limit.');
@@ -354,7 +355,7 @@ export function createLivePmf({client,agents,config={},renderPdf=renderDossierPd
       // Plan-specific evidence is stored with each dossier. Keeping only the
       // shared research here bounds the stage_metadata row below its 2 MB cap.
       // The evaluation read route merges each plan's saved citation registry.
-      return {stage:1,provider,generatedAt,ideas,selectedIds:ideas.slice(0,survivingCount(planCount)).map(idea=>idea.id),evaluations,agentCount,agentIds:agents.map(agent=>agent.id),...(detailed?{documentVersion:DOSSIER_VERSION}:{}),research:{...evidence,sources:baseSources,findings:baseFindings,queries:research.flatMap(part=>part.data.queries),researchedAt:new Date(Math.max(...allTimes)).toISOString(),researchStartedAt:new Date(Math.min(...allTimes)).toISOString(),...(detailed?{planSpecificResearch:'Stored with each detailed analysis; evaluation links load that proposal’s citation registry.'}:{})},usage};
+      return {stage:1,provider,generatedAt,ideas,selectedIds:ideas.slice(0,forgeEnabled(brief)?projectFunnelCount(brief,2):survivingCount(planCount)).map(idea=>idea.id),evaluations,agentCount,agentIds:agents.map(agent=>agent.id),...(detailed?{documentVersion:DOSSIER_VERSION}:{}),research:{...evidence,sources:baseSources,findings:baseFindings,queries:research.flatMap(part=>part.data.queries),researchedAt:new Date(Math.max(...allTimes)).toISOString(),researchStartedAt:new Date(Math.min(...allTimes)).toISOString(),...(detailed?{planSpecificResearch:'Stored with each detailed analysis; evaluation links load that proposal’s citation registry.'}:{})},usage};
     }
   };
 }

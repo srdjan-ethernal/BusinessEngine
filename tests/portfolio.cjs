@@ -7,7 +7,7 @@ const dist = path.join(__dirname, '..');
 const STORAGE = 'forge-businesses-v2';
 const LEGACY = 'forge-business-engine-v1';
 const INITIAL_TIME = Date.UTC(2026, 9, 11, 10, 0);
-const defaultedParameters=params=>({...params,startStep:params.startStep??2,businessPlanId:params.businessPlanId||'',gtmDocumentId:params.gtmDocumentId||'',innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity,planCount:params.planCount??100,agentIds:params.agentIds??['technical','research','pmf','product','market','finance','economics','vc','angel','exit','gtm','marketing','sales','pricing','content','partnerships','legal','operations','delivery','support','data','risk']});
+const defaultedParameters=params=>({...params,startStep:params.startStep??2,businessPlanId:params.businessPlanId||'',gtmDocumentId:params.gtmDocumentId||'',innovationLevel:params.innovationLevel===undefined?'standard':params.innovationLevel,ideaDiversity:params.ideaDiversity===undefined?'balanced':params.ideaDiversity,planCount:params.planCount??(params.forgePolicyVersion===1?10:100),agentIds:params.agentIds??['technical','research','pmf','product','market','finance','economics','vc','angel','exit','gtm','marketing','sales','pricing','content','partnerships','legal','operations','delivery','support','data','risk']});
 
 function boot(initialStorage = {}, windowOptions = {}) {
   let now = INITIAL_TIME;
@@ -63,7 +63,7 @@ const privateStorage={
 const demo=boot(privateStorage,{BUSINESS_ENGINE_DEMO:true,BUSINESS_ENGINE_TENANT:{company:{id:'private-company'},user:{id:'private-user'}},BUSINESS_ENGINE_API:'/api',BusinessServer:{}});
 assert.equal(demo.run('tenantContext'),null);
 assert.equal(demo.run('serverConfigured'),false);
-assert.deepEqual(demo.json('portfolio.businesses.map(b=>b.params.name)'),['Robot factory','Dropshipping','Amazon referrals']);
+assert.deepEqual(demo.json('portfolio.businesses.map(b=>b.params.name)'),['Robot Factory AI','AI Procurement OS','AI Compliance Desk']);
 demo.run('persist()');
 assert.equal(JSON.parse(demo.stored['businessengine-public-demo-v1']).businesses.length,3);
 for(const [key,value] of Object.entries(privateStorage))assert.equal(demo.stored[key],value);
@@ -71,7 +71,7 @@ const revisited=boot(demo.stored,{BUSINESS_ENGINE_DEMO:true});
 assert.equal(revisited.run('portfolio.businesses.length'),3);
 const { run, json } = app;
 assert.deepEqual(json('portfolio.businesses.map(b=>b.params.name)'), [
-  'Robot factory', 'Dropshipping', 'Amazon referrals',
+  'Robot Factory AI', 'AI Procurement OS', 'AI Compliance Desk',
 ]);
 assert.equal(run('portfolio.businesses.length'), 3);
 assert.equal(run('new Set(portfolio.businesses.map(b=>b.id)).size'), 3);
@@ -80,7 +80,7 @@ assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.s
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.startedOn'), null);
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").meta.earned'), 0);
 assert.equal(run('portfolio.businesses.find(b=>b.id==="amazon-referrals").phases.every(p=>p.status==="idle")'), true);
-assert.deepEqual(json('portfolio.businesses.map(b=>b.params.region)'),['Serbia and DACH','EU and Serbia','DACH'],'Existing example markets remain unchanged');
+assert.deepEqual(json('portfolio.businesses.map(b=>b.params.region)'),['Europe','Europe','Europe'],'New AI-first B2B examples target Europe');
 assert.equal(run('window.AGENTS.length'), 22);
 assert.equal(run('new Set(window.AGENTS.map(a=>a.id)).size'), 22);
 assert.equal(run('window.AGENTS.some(agent=>["robotics","government"].includes(agent.id))'),false);
@@ -102,9 +102,9 @@ const newId = run('state.id');
 assert.equal(run('portfolio.draft.id'), newId);
 
 // Same names are allowed; record identity must be separate from the name.
-run('applyParams({...state.params,name:"Robot factory",industry:"E-commerce and dropshipping",capital:8000,roi:9,advantages:"Online audience",notes:"Independent store"},true,false)');
+run('applyParams({...state.params,name:"Robot Factory AI",industry:"E-commerce and dropshipping",capital:8000,roi:9,advantages:"Online audience",notes:"Independent store"},true,false)');
 assert.equal(run('portfolio.businesses.length'), 4);
-assert.equal(run('portfolio.businesses.filter(b=>b.params.name==="Robot factory").length'), 2);
+assert.equal(run('portfolio.businesses.filter(b=>b.params.name==="Robot Factory AI").length'), 2);
 assert.equal(run('portfolio.activeId'), newId);
 assert.equal(run('portfolio.draft'), null);
 assert.equal(run('state.created'), true);
@@ -201,8 +201,8 @@ run('launchBusiness()');
 assert.equal(run('state.meta.activity.length'), launchActivity, 'Launching again must not duplicate the launch activity');
 
 // Existing financial exports and multi-stage selection remain available per business.
-assert.equal(run('allIdeas().length'), 100);
-for (const [stage, count] of [[1, 50], [2, 25], [3, 13], [4, 13]]) {
+assert.equal(run('allIdeas().length'), 10);
+for (const [stage, count] of [[1, 6], [2, 4], [3, 2], [4, 2]]) {
   assert.equal(run(`rankedIdeas(${stage}).length`), count);
 }
 assert.equal(run('rankedIdeas(2).every(x=>rankedIdeas(1).some(a=>a.id===x.id))'), true);
@@ -216,12 +216,12 @@ run('exportProject()');
 const exported = JSON.parse(run('window.lastDownload.content'));
 assert.equal(exported.project.id, newId);
 assert.equal(exported.results.length, 4);
-assert.equal(exported.results[3].ideas.length, 13);
+assert.equal(exported.results[3].ideas.length, 2);
 assert.equal(typeof exported.results[3].ideas[0].financialModel.roi, 'number');
 assert.equal(typeof exported.results[3].ideas[0].financialModel.revenue, 'number');
 run('exportCSV(4)');
 const csv = run('window.lastDownload.content');
-assert.equal(csv.split('\r\n').length, 14);
+assert.equal(csv.split('\r\n').length, 3);
 assert.equal(csv.includes('DEMO SIMULATION'), true);
 assert.equal(run("esc('<img onerror=1>')"), '&lt;img onerror=1&gt;');
 
@@ -266,7 +266,7 @@ assert.equal(boot(migrated.stored).run('portfolio.businesses.length'), 4, 'Reloa
 
 // Translate exact old v2 demo copy while preserving business identity and runtime data.
 const oldDemoRecords = json('LEGACY_DEMO_BUSINESSES');
-const englishDemoRecords = json('window.DEMO_BUSINESSES');
+const englishDemoRecords = json('window.LEGACY_DEMO_TRANSLATIONS');
 const oldV2 = {
   version: 2,
   businesses: structuredClone(oldDemoRecords),
@@ -463,7 +463,7 @@ for (const origin of ['project', 'results']) {
       assert.ok(href.startsWith('#evaluations/robot-factory/'), 'Score links are actual full-page routes');
       assert.ok(table.includes(`href="${href}"`), `Stage ${stage} score is linked from ${origin}`);
     }
-    assert.equal((table.match(/href="#evaluations\//g) || []).length, stage === 3 ? 10 : 5);
+    assert.equal((table.match(/href="#evaluations\//g) || []).length, (stage === 3 ? 2 : 1) * topFive.length);
   }
   const finalIdeaId = evaluations.run('rankedIdeas(4)[0].id');
   evaluations.run(`showIdea(${finalIdeaId},4)`);

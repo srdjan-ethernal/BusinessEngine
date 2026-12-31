@@ -12,11 +12,12 @@ export const existingMarketingSchema=object({
  objective:marketingSchema.properties.objective,successCriteria:marketingSchema.properties.successCriteria,posts:marketingSchema.properties.posts,
  websiteRecommendations:array(object({area:string(3,100),observation:string(20,600),recommendation:string(20,800),priority:{type:"string",enum:["high","medium","low"]}}),3,8)
 });
+export function marketingSchemaFor(existing=false,forge=false){const schema=structuredClone(existing?existingMarketingSchema:marketingSchema);if(forge){schema.properties.posts.minItems=3;schema.properties.posts.maxItems=3;schema.properties.posts.items.properties.platform.enum=['linkedin'];schema.properties.posts.items.properties.videoScript.minLength=80;}return schema;}
 export function validateMarketing(data,schema=marketingSchema){
   validateSchema(data,schema);
-  for(const platform of SOCIAL_PLATFORMS)if(data.posts.filter(post=>post.platform===platform).length!==3)throw new OpenAIRequestError('Prepare three posts for each of the six selected networks.','validation');
+  for(const platform of schema.properties.posts.items.properties.platform.enum)if(data.posts.filter(post=>post.platform===platform).length!==3)throw new OpenAIRequestError('Prepare three posts for each of the six selected networks.','validation');
   if(data.posts.some(post=>post.platform==='x'&&[...post.text].length>230))throw new OpenAIRequestError('X captions must leave room for the campaign link.','validation');
-  if(data.posts.some(post=>['youtube','tiktok'].includes(post.platform)&&post.videoScript.length<80))throw new OpenAIRequestError('Video networks require a usable video script.','validation');
+  if(data.posts.some(post=>(schema.properties.posts.items.properties.videoScript.minLength>=80||['youtube','tiktok'].includes(post.platform))&&post.videoScript.length<80))throw new OpenAIRequestError('Video networks require a usable video script.','validation');
   if(Buffer.byteLength(JSON.stringify(data))>65000)throw new OpenAIRequestError('The marketing package is too large. Resume for a more concise package.','validation');
   return data;
 }

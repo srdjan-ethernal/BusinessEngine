@@ -83,15 +83,15 @@ test('changing the selected review panel uses the existing reset confirmation; o
 
 test('plan count is saved, validates whole numbers and preserves a single founder idea',async()=>{
   const {generateStage}=await import('../server/engine.mjs');
-  const stored={},app=fixture({stored});app.run('newBusiness()');assert.equal(app.run('state.params.planCount'),100);
-  assert.match(app.run('setup()'),/name="planCount" type="number"[^>]*min="1" max="100" step="1"/);
+  const stored={},app=fixture({stored});app.run('newBusiness()');assert.equal(app.run('state.params.planCount'),10);
+  assert.match(app.run('setup()'),/name="planCount" type="number"[^>]*min="1" max="10" step="1"/);
   const base={...app.json('state.params'),name:'My exoskeleton idea',advantages:'Engineering team',notes:'Wearable support for warehouse workers.'};
-  for(const planCount of ['0','101','1.5','']){app.fill({...base,planCount});assert.equal(app.run('readForm()'),null);}
+  for(const planCount of ['0','11','101','1.5','']){app.fill({...base,planCount});assert.equal(app.run('readForm()'),null);}
   app.fill({...base,planCount:'1'});app.run('commitForm(true)');assert.equal(app.run('state.params.planCount'),1);
   assert.equal(app.run('allIdeas()[0].name'),'My exoskeleton idea');const id=app.run('state.id'),reopened=fixture({stored});reopened.run(`selectBusiness(${JSON.stringify(id)})`);assert.equal(reopened.run('state.params.planCount'),1);
   assert.match(reopened.run('window.BusinessViews.detail(state)'),/Number of business plans/);
   for(const count of [1,2,3,7,13,100]){
-    app.set(project(app,{name:'My own business idea',planCount:count}));const record=app.json('state');let input=count;
+    app.set(project(app,{name:'My own business idea',planCount:count,forgePolicyVersion:undefined}));const record=app.json('state');let input=count;
     for(let stage=1;stage<=4;stage++){
       const output=generateStage(record,stage);assert.equal(output.ideas.length,input);
       const kept=stage===4?input:Math.max(1,Math.ceil(input/2));assert.equal(output.selectedIds.length,kept);
@@ -107,7 +107,7 @@ test('real research notices and stage counts use the project count rather than s
   assert.match(app.run('pmfSetupNotice()'),/writes 1 detailed analysis/);assert.equal(app.run('configuredAssessments()'),22);
   assert.match(app.run('phaseView()'),/From evidence to 1 detailed business analysis/);
   assert.match(app.run('taskMarkup(0)'),/Business plans written<\/span><strong>0 \/ 1/);
-  app.run('state.params.planCount=7');assert.match(app.run('stepper()'),/7 → 4 ideas/);assert.match(app.run('stepper()'),/4 → 2 ideas/);assert.match(app.run('stepper()'),/2 → 1 ideas/);
+  app.run('state.params.planCount=7');assert.match(app.run('stepper()'),/7 → 5 ideas/);assert.match(app.run('stepper()'),/5 → 3 ideas/);assert.match(app.run('stepper()'),/3 → 2 ideas/);
 });
 
 test('form save and browser reopen preserve the new settings and show their labels in details',()=>{

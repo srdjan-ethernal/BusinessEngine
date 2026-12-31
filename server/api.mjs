@@ -1,6 +1,6 @@
 // Shared request service for the local SQLite server and the hosted D1 Worker.
 // Authentication is supplied by the host; owner IDs never come from request JSON.
-export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, insights=null, operations=null, pilots=null, knowledge=null, crm=null, myWork=null, finance=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
+export function createApi({ db, engine, marketing=null, startingInputs=null, pitches=null, sales=null, insights=null, operations=null, pilots=null, knowledge=null, crm=null, myWork=null, finance=null, forge=null, now = Date.now, durations = [18000, 20000, 24000, 22000] }) {
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_ROW = 2000000;
   const AUTO_RESUME_INTERVAL = 20 * 60 * 1000;
@@ -36,10 +36,11 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   const jobGuard = 'EXISTS (SELECT 1 FROM jobs WHERE owner_id=? AND business_id=? AND stage=? AND token=?)';
   const importGuard = 'EXISTS (SELECT 1 FROM workspace_imports WHERE owner_id=? AND token=?)';
   const insightTransition=(owner,id,stage,kind,fence,timestamp)=>insights?.transitionStatement?[insights.transitionStatement(owner,id,stage,kind,fence,timestamp)]:[];
-  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales},insights:{enabled:!!insights},operations:{enabled:!!operations},pilots:{enabled:!!pilots},knowledge:{enabled:!!knowledge},crm:{enabled:!!crm},myWork:{enabled:!!myWork},finance:{enabled:!!finance}});
+  const capabilities = () => ({...(typeof engine?.capabilities === 'function' ? engine.capabilities() : {pmf:{provider:'simulation',ready:true}}),startingInputs:{enabled:!!startingInputs},sales:{enabled:!!sales},insights:{enabled:!!insights},operations:{enabled:!!operations},pilots:{enabled:!!pilots},knowledge:{enabled:!!knowledge},crm:{enabled:!!crm},myWork:{enabled:!!myWork},finance:{enabled:!!finance},forge:{enabled:!!forge,rules:forge?1:null}});
   const configurationMessage = () => capabilities().pmf.reason || `Configure ${capabilities().pmf.keyEnv||'the model API key'} on the server before resuming.`;
   const providerName = () => capabilities().pmf.provider==='munito'?'Munito':capabilities().pmf.provider==='gemini'?'Gemini':capabilities().pmf.provider==='openai'?'OpenAI':'The model provider';
   function generationError(error) {
+    if(error?.code==='forge_policy')return 'Create a separate FORGE B2B AI-first version from Operating model before new research. Existing work is retained.';
     if(typeof engine?.describeError==='function')return engine.describeError(error);
     if(error?.code==='budget')return 'Research reached a project-wide or per-run request/token budget. Review Usage and limits and the server run settings before resuming.';
     if(error?.code==='dossier_pdf')return 'The PDF could not be formatted. Check project text or resume to rewrite the failed chapter.';
@@ -56,7 +57,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   function invalidateResearch(ownerId,id,timestamp,guardValues,fromStage=1) {
     return [...(fromStage===1?[statement(`DELETE FROM website_contexts WHERE owner_id=? AND business_id=? AND ${businessGuard}`,ownerId,id,...guardValues)]:[]),...(liveStage(1)?[statement(`UPDATE pmf_runs SET status='superseded',lease_token='',lease_expires=0,updated_at=? WHERE owner_id=? AND business_id=? AND stage>=? AND status!='superseded' AND ${businessGuard}`,timestamp,ownerId,id,fromStage,...guardValues)]:[])];
   }
-  const enrich = async (record,ownerId) => {const next=typeof engine?.enrichBusiness === 'function' ? await engine.enrichBusiness(record,ownerId) : record;return sales ? sales.enrichBusiness(next,ownerId) : next;};
+  const enrich = async (record,ownerId) => {const next=typeof engine?.enrichBusiness === 'function' ? await engine.enrichBusiness(record,ownerId) : record;const commercial=sales?await sales.enrichBusiness(next,ownerId):next;return forge?forge.enrichBusiness(commercial,ownerId):commercial;};
   // A persisted artifact is private draft work until its exact run is
   // published by the completed first stage. Reset/restart removes that marker.
   const visibleDossiers=`FROM plan_dossiers d JOIN pmf_runs r ON r.id=d.run_id AND r.owner_id=d.owner_id AND r.business_id=d.business_id AND r.status='complete' AND r.stage=1 JOIN stage_metadata m ON m.owner_id=d.owner_id AND m.business_id=d.business_id AND m.stage=1 AND json_extract(m.metadata_json,'$.dossierRunId')=d.run_id JOIN jobs j ON j.owner_id=d.owner_id AND j.business_id=d.business_id AND j.stage=1 AND j.status='complete' JOIN stage_outputs o ON o.owner_id=d.owner_id AND o.business_id=d.business_id AND o.stage=1 AND o.provider=d.provider WHERE d.owner_id=? AND EXISTS(SELECT 1 FROM json_each(o.ideas_json) idea WHERE json_extract(idea.value,'$.id')=d.idea_id)`;
@@ -248,16 +249,20 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       startStep:value.startStep===undefined?existing.startStep??2:value.startStep,
       businessPlanId:text(value.businessPlanId===undefined?existing.businessPlanId:value.businessPlanId,'Business plan attachment',96),
       gtmDocumentId:text(value.gtmDocumentId===undefined?existing.gtmDocumentId:value.gtmDocumentId,'GTM attachment',96),
-      planCount:value.planCount===undefined?existing.planCount??100:value.planCount,
+      planCount:value.planCount===undefined?existing.planCount??((value.forgePolicyVersion??existing.forgePolicyVersion)===1?10:100):value.planCount,
+      ...((value.forgePolicyVersion??existing.forgePolicyVersion)===undefined?{}:{forgePolicyVersion:value.forgePolicyVersion??existing.forgePolicyVersion}),
       ...((value.agentIds===undefined?existing.agentIds:value.agentIds)===undefined?{}:{agentIds:normalizeAgentIds(value.agentIds===undefined?existing.agentIds:value.agentIds)})
     };
     if(!Number.isInteger(result.startStep)||result.startStep<2||result.startStep>5)fail(400,'Choose Start from Step 2, 3, 4 or 5.');
+    if(result.forgePolicyVersion!==undefined&&result.forgePolicyVersion!==1)fail(400,'FORGE supports the B2B AI-first operating model only.');
+    if(existing.forgePolicyVersion===1&&result.forgePolicyVersion!==1)fail(400,'FORGE operating rules cannot be removed.');
     if(result.startStep>2)result.planCount=1;
     // Keep the default entry point implicit so existing paid runs and demo
     // score seeds retain the original parameter identity.
     if(result.startStep===2)delete result.startStep;
     if(!result.businessPlanId)delete result.businessPlanId;
     if(!result.gtmDocumentId)delete result.gtmDocumentId;
+    if(result.forgePolicyVersion===1&&result.planCount>10)fail(400,'FORGE supports 1–10 plans, with the default 10 → 6 → 4 → 2 funnel.');
     if(!Number.isInteger(result.planCount)||result.planCount<1||result.planCount>100)fail(400,'Choose a whole number of business plans from 1 to 100.');
     if(!innovationLevels.includes(result.innovationLevel))fail(400,'Choose a valid innovation level.');
     if(!ideaDiversities.includes(result.ideaDiversity))fail(400,'Choose a valid idea diversity.');
@@ -378,12 +383,13 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
 
   function hydrate(row, jobRows, outputRows,metadataRows=[],evaluationRows=[],dossierRows=[]) {
     const record = JSON.parse(row.record_json);
-    record.params.innovationLevel??='standard';record.params.ideaDiversity??='balanced';record.params.planCount??=100;
+    record.params.innovationLevel??='standard';record.params.ideaDiversity??='balanced';record.params.planCount??=record.params.forgePolicyVersion===1?10:100;
     record.revision = row.revision;
     record.savedAt = row.updated_at;
     record.phases = durations.map((duration, index) => {
       const job = jobRows.find(item => item.stage === index + 1);
       const autoResume = liveStage(index+1)?{enabled:!record.archivedAt&&(job?.status==='running'||job?.status==='paused'&&!!job.last_error),intervalMs:AUTO_RESUME_INTERVAL,nextAttemptAt:!record.archivedAt&&job?.status==='paused'&&job.last_error?job.updated_at+AUTO_RESUME_INTERVAL:null}:undefined;
+      if(forge&&record.params.forgePolicyVersion!==1&&autoResume){autoResume.enabled=false;autoResume.nextAttemptAt=null;}
       return job ? { status: job.status, started: job.started_at, elapsed: job.elapsed_ms, duration: job.duration_ms, updatedAt:job.updated_at, ...(job.last_error ? { error: job.last_error } : {}),...(autoResume?{autoResume}:{}) }
         : { status: 'idle', started: 0, elapsed: 0, duration };
     });
@@ -466,7 +472,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
         try{
           // Runtime enrichment excludes runs belonging to an obsolete brief. A
           // failed live run may resume; a fresh or imported project may not start.
-          const current=await business(job.owner_id,job.business_id);
+          const current=await business(job.owner_id,job.business_id);if(forge&&current.params.forgePolicyVersion!==1)continue;
           if(current.phases[job.stage-1].status!=='paused'||!current.phases[job.stage-1].autoResume?.enabled)continue;
           attempts++;
           await stageAction(job.owner_id,job.business_id,job.stage,'start',{expectedRevision:job.revision});
@@ -511,7 +517,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
   }
 
   async function create(ownerId, input) {
-    const record = normalize(input.record);
+    const record = normalize(input.record);if(forge){record.params.forgePolicyVersion=1;if(input.record.params.planCount===undefined)record.params.planCount=10;if(record.params.planCount>10)fail(400,'FORGE starts with 1–10 plans. The default funnel is 10 → 6 → 4 → 2.');}
     const mutation = token(), timestamp = now();
     const guardValues = [ownerId, record.id, mutation];
     const result = await db.batch([
@@ -726,6 +732,8 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       try { id = decodeURIComponent(match[1]); } catch { fail(400, 'Invalid business ID.'); }
       if (!validId(id)) fail(400, 'Invalid business ID.');
       const suffix = match[2] || '';
+      if(/^forge(?:\/|$)/.test(suffix)){if(!forge)fail(422,'FORGE operating model requires the Node server.');try{return await forge.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}
+      if(forge&&method!=='GET'&&/^sales\/(?:workspaces\/[^/]+\/)?(?:quotes|receipts)(?:\/|$)/.test(suffix)){const b=await business(ownerId,id);if(b.params.forgePolicyVersion===1){let quoteId=null;const action=/^sales\/workspaces\/([^/]+)\/(?:quotes\/([^/]+)\/status|receipts(?:\/([^/]+)\/void)?)$/.exec(suffix);if(action){if(action[2])quoteId=action[2];else if(action[3])quoteId=(await first('SELECT r.quote_id FROM sales_receipts r JOIN sales_workspaces w ON w.id=r.workspace_id WHERE r.id=? AND w.id=? AND w.owner_id=? AND w.business_id=?',action[3],action[1],ownerId,id))?.quote_id;else {try{quoteId=(await request.clone().json()).quoteId;}catch{fail(400,'Enter valid receipt data.');}}}const annual=quoteId&&await first("SELECT id FROM forge_pilots WHERE owner_id=? AND business_id=? AND status='closed' AND json_extract(data_json,'$.annualQuoteId')=?",ownerId,id,quoteId);if(!annual)fail(409,'Create paid-pilot and annual offers, and record pilot payments, in Operating model → Paid pilots. Frozen FORGE contracts cannot be changed through legacy quotes.');}}
       if(/^finance(?:\/|$)/.test(suffix)){if(!finance)fail(422,'Financial models require the Node/Hetzner workspace.');try{return await finance.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}
       if(/^crm(?:\/|$)/.test(suffix)){if(!crm)fail(422,'CRM requires the Node/Hetzner workspace.');try{return await crm.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<600)fail(error.status,error.message);throw error;}}
       if(/^knowledge(?:\/|$)/.test(suffix)){if(!knowledge)fail(422,'Project thesis and evidence require the Node/Hetzner server.');try{return await knowledge.handle(request,ownerId,await business(ownerId,id),suffix,actorId);}catch(error){if(Number.isInteger(error.status)&&error.status>=400&&error.status<500)fail(error.status,error.message);throw error;}}
@@ -738,7 +746,7 @@ export function createApi({ db, engine, marketing=null, startingInputs=null, pit
       if(/^pitches(?:\/|$)/.test(suffix)){if(!pitches)fail(422,'Project pitches require the Node/Hetzner server workspace.');return await pitches.handle(request,ownerId,id,suffix);}
       if(startingInputs&&/^starting-(?:documents|point)(?:\/|$)/.test(suffix)){const response=await startingInputs.handle(request,ownerId,id,suffix);if(response)return response;}
       if(sales&&/^sales(?:\/|$)/.test(suffix))return await sales.handle(request,ownerId,id,suffix);
-      if(marketing&&/^marketing(?:\/|$)/.test(suffix)){const response=await marketing.handle(request,ownerId,id,suffix);if(response)return response;}
+      if(marketing&&/^marketing(?:\/|$)/.test(suffix)){const response=await marketing.handle(request,ownerId,id,suffix,actorId);if(response)return response;}
       if (method === 'DELETE' && !suffix) return await remove(ownerId,id,await body(request));
       if (method === 'PUT' && !suffix) return await update(ownerId, id, await body(request));
       if (method === 'POST' && suffix === 'launch') return await launch(ownerId, id, await body(request, true));

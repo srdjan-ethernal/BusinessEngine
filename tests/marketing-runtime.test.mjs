@@ -1,3 +1,4 @@
+import {forgeBlueprint} from './fixtures/forge.mjs';
 import {randomUUID} from 'node:crypto';
 import {MarketingError} from '../server/postiz-client.mjs';
 import {createSalesService} from '../server/sales-service.mjs';
@@ -15,10 +16,17 @@ import {brief,pmfOutput,mockGtmClient} from './fixtures/gtm.mjs';
 import {registrarMock} from './fixtures/domains.mjs';
 import {marketingMock,postizMock} from './fixtures/marketing.mjs';
 const origin='https://businessengine.test';
-async function fixture({count=1,fail,mutate,registrar=registrarMock(),website='',websiteResearch=null,withSales=false}={}){
+
+test('FORGE continuation keeps six GTM candidates, prepares four LinkedIn tests and finalizes two Sales finalists',async t=>{
+ const f=await fixture({count:10,forge:true});t.after(()=>f.close());let p=await f.project();assert.equal(p.results[1].ideas.length,10);assert.equal(p.results[1].selectedIds.length,6);assert.equal(p.results[2].ideas.length,6);assert.equal(p.results[2].selectedIds.length,4);
+ await f.prepare();let saved=await f.snapshot();assert.equal(saved.campaigns.length,4);assert.ok(saved.campaigns.every(c=>c.posts.length===3&&c.posts.every(p=>p.platform==='linkedin'&&p.content.videoScript.length>=80)));
+ for(const c of saved.campaigns)await f.db.prepare("INSERT INTO marketing_traffic(campaign_id,day,source,requests) VALUES(?,'2026-12-09','linkedin',1)").bind(c.id).run();
+ const finalized=await f.call(f.scope+'/finalize','POST',{expectedProjectRevision:(await f.project()).revision});assert.equal(finalized.status,200,JSON.stringify(finalized.body));p=await f.project();assert.equal(p.results[3].ideas.length,4);assert.equal(p.results[3].selectedIds.length,2);assert.ok(p.results[3].selectedIds.every(id=>p.results[2].selectedIds.includes(id)));
+});
+async function fixture({count=1,fail,mutate,registrar=registrarMock(),website='',websiteResearch=null,withSales=false,forge=false}={}){
  const db=openSqliteDatabase(':memory:'),calls=[],social=postizMock();let timestamp=Date.UTC(2026,11,9,12);
  const agents=simulation.agentDefinitions.filter(agent=>brief.agentIds.includes(agent.id));
- const runtime=createRuntimeEngine({db,websiteResearch,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:marketingMock({calls,fail,mutate}),livePmf:{run:async()=>pmfOutput(count)},liveGtm:createLiveGtm({client:mockGtmClient(),agents,config:{provider:'openai',model:'test-model'}}),documentVersion:0,now:()=>timestamp});
+ const runtime=createRuntimeEngine({db,websiteResearch,env:{BUSINESS_ENGINE_PMF_PROVIDER:'openai'},simulation,client:marketingMock({calls,fail,mutate}),livePmf:{run:async()=>{const output=pmfOutput(count);if(forge){for(const idea of output.ideas)idea.plan.forgeVenture=forgeBlueprint('planned').venture;output.selectedIds=output.ideas.slice(0,Math.max(1,Math.ceil(count*.6))).map(i=>i.id);}return output;}},liveGtm:createLiveGtm({client:mockGtmClient(),agents,config:{provider:'openai',model:'test-model'}}),documentVersion:0,now:()=>timestamp});
  const salesCalls=[],automation=withSales?createSalesAutomation({db,websiteResearch,now:()=>timestamp,configuration:()=>({ready:true,provider:'openai',model:'test-model',client:salesDraftMock({calls:salesCalls})})}):null;
  const sales=withSales?createSalesService({db,automation,now:()=>timestamp}):null;
  const marketing=createMarketingService({db,key:Buffer.alloc(32,1),env:{PUBLIC_ORIGIN:origin},client:social,registrarClient:registrar,now:()=>timestamp}),api=createApi({db,engine:runtime,marketing,sales,now:()=>timestamp,durations:[1,1,1,1]});
@@ -28,7 +36,7 @@ async function fixture({count=1,fail,mutate,registrar=registrarMock(),website=''
  const start=stage=>call('/api/businesses/marketing-project/stages/'+stage+'/start','POST',{});
  const scope='/api/businesses/marketing-project/marketing';
  const snapshot=async()=>(await call(scope)).body;
- await call('/api/businesses','POST',{record:{id:'marketing-project',created:true,activeStep:3,params:{...brief,website,planCount:count}}});
+ await call('/api/businesses','POST',{record:{id:'marketing-project',created:true,activeStep:3,params:{...brief,website,planCount:count,...(forge?{forgePolicyVersion:1}:{})}}});
  for(const stage of [1,2]){assert.equal((await start(stage)).status,200);assert.equal((await api.processDue()).completed,1);}
  return {db,calls,social,registrar,automation,salesCalls,runtime,marketing,api,raw,call,project,start,snapshot,scope,now:()=>timestamp,advance:ms=>timestamp+=ms,async prepare(){await start(3);await api.processDue();},async action(c,action,body={}){return call(scope+'/campaigns/'+c.id+'/'+action,'POST',{expectedRevision:c.revision,...body});},async close(){await automation?.close();await marketing.close();await runtime.close();db.close();}};
 }

@@ -22,10 +22,12 @@ export const IDEA_DIVERSITIES={
 };
 export const DEFAULT_PLAN_COUNT=100;
 export function projectPlanCount(params={}){
-  const count=params.planCount===undefined?DEFAULT_PLAN_COUNT:params.planCount;
+  const count=params.planCount===undefined?(params.forgePolicyVersion===1?10:DEFAULT_PLAN_COUNT):params.planCount;
   if(!Number.isInteger(count)||count<1||count>100)throw new Error('Choose a whole number of business plans from 1 to 100.');
+  if(params.forgePolicyVersion===1&&count>10)throw new Error('FORGE starts with 1–10 business plans. The default funnel is 10 → 6 → 4 → 2.');
   return count;
 }
+export const projectFunnelCount=(params,stage)=>{const count=projectPlanCount(params);return Math.max(1,Math.ceil(count*(params.forgePolicyVersion===1?[1,.6,.4,.2][stage-1]:1/2**(stage-1))));};
 export const survivingCount=count=>Math.max(1,Math.ceil(count/2));
 export function canonicalBrief(params){
   const result={...params};
@@ -55,6 +57,6 @@ export function publicIdeationKeywords(params){
 export function publicPlanSearchTerms(params,plan){
   const tokens=value=>String(value||'').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu)||[];
   const publicTokens=new Set(tokens(params.industry+' '+params.region));
-  const privateTokens=new Set(tokens([params.name,params.advantages,params.notes,params.linkedin,params.website,params.capital].join(' ')).filter(token=>!publicTokens.has(token)));
+  const privateTokens=new Set(tokens([params.name,params.advantages,params.notes,params.linkedin,params.website,params.capital,params.forgeOperatingModel?JSON.stringify(params.forgeOperatingModel):''].join(' ')).filter(token=>!publicTokens.has(token)));
   return [...new Set(tokens(plan.name).filter(token=>token.length>=3&&!/^\d+$/.test(token)&&!privateTokens.has(token)))].join(' ').slice(0,80);
 }

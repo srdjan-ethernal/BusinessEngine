@@ -1,3 +1,4 @@
+import {forgeCatalogue} from '../../server/forge-policy.mjs';
 import {gtmSchema} from '../../server/gtm-spec.mjs';
 export function schemaValue(schema){
   if(schema.enum)return schema.enum[0];
@@ -37,7 +38,7 @@ export function mockGtmClient({calls=[],fail,provider='openai',mutate}={}){
     if(options.kind==='gtm_research'){
       sources=[{url:'https://example.org/industry',title:'Public industry statistics'},{url:'https://example.org/pricing',title:'Competitor public offers'}];
       data={summary:'Public evidence informs the pilot strategy while customer demand remains unvalidated.',findings:sources.map(source=>({claim:'Public market evidence supports testing this segment with a limited pilot.',sourceUrls:[source.url]})),gaps:['Customer willingness to pay needs interviews.'],queries:['European manufacturing inspection robotics']};
-    }else if(options.kind==='gtm_strategy')data=strategy(input.plan.id);
+    }else if(options.kind==='gtm_strategy'){data=strategy(input.plan.id);if(options.schema.properties.channels.items.properties.channel.enum.includes('linkedin')){data.catalogue=forgeCatalogue(input.plan.forgeVenture).map(i=>({...i,variableCost:0}));data.channels=[{...data.channels[0],channel:'linkedin'}];data.emailSequence=[];data.social.platform='LinkedIn';}}
     else data={ratings:input.plans.map(idea=>({ideaId:idea.id,score:input.agent.id==='finance'?Math.min(95,60+idea.id):80+idea.id/10,reasoning:'The saved evidence supports a small pilot, but willingness to pay and reachable customers remain assumptions requiring validation.',evidence:['Customer counts remain planning estimates.'],sourceIds:[idea.gtm.sourceIds[0]],next:'Interview five manufacturing decision makers before launching.'}))};
     mutate?.(data,options,input);
     return {data,sources,model:options.model||'test-model',usage:{inputTokens:100,outputTokens:200,totalTokens:300},responseId:'response-'+calls.length};

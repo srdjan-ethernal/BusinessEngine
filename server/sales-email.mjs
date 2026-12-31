@@ -10,7 +10,7 @@ const address=value=>String(value||'').trim().toLowerCase();
 const token=()=>randomBytes(24).toString('hex');
 const money=cents=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'EUR'}).format(cents/100);
 
-export function createSalesEmail({db,env={},client=createResendClient({env}),now=Date.now}={}){
+export function createSalesEmail({db,env={},client=createResendClient({env}),now=Date.now,forgePolicy=false}={}){
  const st=(sql,...args)=>db.prepare(sql).bind(...args),one=(sql,...args)=>st(sql,...args).first(),all=async(sql,...args)=>(await st(sql,...args).all()).results;
  const active=new Map();let closed=false;
  const current=id=>one('SELECT * FROM sales_workspaces WHERE id=? AND '+ACTIVE_SALES_SQL,id);
@@ -29,6 +29,7 @@ export function createSalesEmail({db,env={},client=createResendClient({env}),now
   const messages=await all('SELECT id,ordinal,day_offset,subject,body,status FROM sales_followups WHERE workspace_id=? AND opportunity_id=? AND job_id=? ORDER BY ordinal',w.id,o.id,j.id);
   if(messages.length!==4||messages.some((m,n)=>m.ordinal!==n||m.status!=='draft'))fail('All four messages must be available as drafts before automatic delivery.');
   const q=j.quote_id?await one("SELECT * FROM sales_quotes WHERE id=? AND workspace_id=? AND opportunity_id=? AND status='draft'",j.quote_id,w.id,o.id):null;if(j.quote_id&&!q)fail('The quotation is no longer a draft.');
+  if(forgePolicy){const business=await one('SELECT record_json FROM businesses WHERE owner_id=? AND id=?',w.owner_id,w.business_id);if(!business||JSON.parse(business.record_json).params.forgePolicyVersion!==1)fail('Legacy email delivery is paused. Create a FORGE B2B version and review new paid-pilot terms.');if(!o.company||!q||!await one("SELECT id FROM forge_pilots WHERE owner_id=? AND business_id=? AND ((json_extract(data_json,'$.quoteId')=? AND status='offered') OR (json_extract(data_json,'$.annualQuoteId')=? AND status='closed'))",w.owner_id,w.business_id,q.id,q.id))fail('Send only a current paid-pilot or annual subscription quote linked to this B2B workflow.');}
   if(q?.valid_until&&q.valid_until<new Date(now()).toISOString().slice(0,10))fail('The quotation has expired.');
   const extraQuotes=await all('SELECT id,status,items_json,total_cents,notes,valid_until FROM sales_quotes WHERE workspace_id=? AND opportunity_id=? ORDER BY id',w.id,o.id),s=await settings(w.id);
   return {opportunity:o,job:j,messages,quote:q,signature:s.signature,inputHash:hash({name:o.name,email:address(o.email),company:o.company,notes:o.notes,job:j.id,messages,quotes:extraQuotes,signature:s.signature})};
