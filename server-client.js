@@ -22,6 +22,7 @@
         signal: controller.signal
       });
       let data;
+      if(options.binary&&response.ok)return {bytes:await response.arrayBuffer(),contentType:response.headers.get('Content-Type')||'application/octet-stream'};
       try { data = await response.json(); } catch (_) { throw new Error('The server returned an unexpected response. Your local copy is preserved.'); }
       if (!response.ok) {
         const description = typeof data.error === 'string' ? data.error : data.error?.message || data.message;
@@ -141,6 +142,7 @@
     crmMaterialUrl(id,fileId){if(!configured||!base.startsWith('/')||base.startsWith('//'))throw new Error('Use the same-origin API.');return base+'/businesses/'+encodeURIComponent(id)+'/crm/materials/'+encodeURIComponent(fileId)+'/download';},
     projectKnowledge(id,path='',body){return request('/businesses/'+encodeURIComponent(id)+'/knowledge'+(path?'/'+path:''),body===undefined?{}:{method:'POST',body});},
     forge(id,path='',body){return request('/businesses/'+encodeURIComponent(id)+'/forge'+(path?'/'+path:''),body===undefined?{}:{method:'POST',body});},
+    forgePilotFile(id,pilotId,format,revision){if(!['pdf','export'].includes(format)||!Number.isSafeInteger(revision)||revision<0)throw new Error('Choose a pilot report and saved revision.');return request('/businesses/'+encodeURIComponent(id)+'/forge/pilots/'+encodeURIComponent(pilotId)+'/'+format+'?revision='+revision,{binary:true});},
     projectFinance(id,path='',body){return request('/businesses/'+encodeURIComponent(id)+'/finance'+(path?'/'+path:''),body===undefined?{}:{method:'POST',body});},
     comparativePilots(id,path='',body,mode='blind'){return request('/businesses/'+encodeURIComponent(id)+'/pilots'+(path?'/'+path:'')+'?mode='+encodeURIComponent(mode),body===undefined?{}:{method:'POST',body});},
     comparativeReportUrl(id,pilotId,reportId){if(!configured||!base.startsWith('/')||base.startsWith('//'))throw new Error('Use the same-origin API.');return base+'/businesses/'+encodeURIComponent(id)+'/pilots/'+encodeURIComponent(pilotId)+'/reports/'+encodeURIComponent(reportId)+'/markdown?mode=operator';},

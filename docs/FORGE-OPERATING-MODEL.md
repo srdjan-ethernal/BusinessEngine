@@ -59,6 +59,8 @@ New CRM marketing drafts and experiment distribution follow the LinkedIn rule. C
 
 An unpaid draft/offer can be closed without a sale, with a reason. Its quote and outcome remain in history. Paid pilots use delivery/guarantee/refund states instead of unpaid cancellation. The overview prioritizes due assessments, open claims, refund obligations and guarantee closure; accepted offers alone do not establish a successful pilot.
 
+Each pilot has an **Open pilot dossier** action for its frozen agreement, saved history and recorded results. Download a PDF progress/outcome snapshot or a private internal JSON export. Later model edits do not rewrite that agreement; no missing measurement or historical event is invented. See [pilot dossier and download behavior](PILOT-DOSSIER.md).
+
 There is **no payment, refund or partner-transfer processor** in this delivery. There is no card charge, automatic bank reconciliation, automatic subscription activation/renewal or real model training. Existing approved Resend delivery remains the external email mechanism. Tax calculation is not performed; gross prices are entered contract amounts. All final offers and terms retain their review steps.
 
 ## Financial interpretation

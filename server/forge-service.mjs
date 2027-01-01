@@ -2,6 +2,8 @@ import {randomUUID,createHash} from 'node:crypto';
 import {FORGE_RULES,FORGE_DIRECTIVE,forgeVentureSchema,validateForgeVenture} from './forge-policy.mjs';
 import {validateSchema} from './openai-client.mjs';
 import {ACTIVE_SALES_SQL} from './sales-state.mjs';
+import {pilotProgressReport} from './pilot-report.mjs';
+import {renderPilotReportPdf} from './dossier-pdf.mjs';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const fields=(v,keys)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))fail(400,'Unsupported FORGE input fields.');};
 const text=(v,label,min=0,max=1000)=>{if(typeof v!=='string'||v.trim().length<min||v.length>max)fail(400,'Enter a valid '+label+'.');return v.trim();};
@@ -20,6 +22,18 @@ export function createForgeService({db,now=Date.now}){
  const pilot=row=>row?{id:row.id,status:row.status,data:JSON.parse(row.data_json),blueprintId:row.blueprint_id,createdAt:row.created_at,updatedAt:row.updated_at}:null;
  const getPilot=async(owner,id,pid)=>{const p=pilot(await one('SELECT * FROM forge_pilots WHERE owner_id=? AND business_id=? AND id=?',owner,id,pid));if(!p)fail(404,'Pilot not found in this project.');return p;};
  async function context(owner,id){const b=await latest(owner,id);return {rules:FORGE_RULES,directive:FORGE_DIRECTIVE,blueprint:b,modelReady:modelReadiness(b?.data),modelReadinessNotice:'Owner-attested model evidence, not an independent verification of weights, ownership or benchmark results.'};}
+ async function pilotDossier(owner,record,pid,{offset=0,expectedRevision=null,history=true,exportAll=false}={}){
+  const revision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0;
+  if(expectedRevision!==null&&revision!==expectedRevision)fail(409,'The pilot ledger changed. Reopen the dossier before reading more history.');
+  const p=await getPilot(owner,record.id,pid),blueprint=await one('SELECT id,version,created_at AS savedAt FROM forge_blueprints WHERE owner_id=? AND business_id=? AND id=?',owner,record.id,p.blueprintId);
+  const total=history?Number((await one('SELECT COUNT(*) AS n FROM forge_events WHERE owner_id=? AND business_id=? AND pilot_id=?',owner,record.id,pid))?.n)||0:0;
+  if(exportAll&&total>2000)fail(422,'This pilot has more than 2,000 history entries. Download the project ledger or read the dossier history in pages.');
+  const rows=history?await all('SELECT request_id AS id,kind,snapshot_json,actor_id AS actorId,created_at AS createdAt FROM forge_events WHERE owner_id=? AND business_id=? AND pilot_id=? ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?',owner,record.id,pid,exportAll?2000:50,offset):[];
+  const currentRevision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0;
+  if(currentRevision!==revision)fail(409,'The pilot ledger changed while this dossier was read. Reopen it for a consistent snapshot.');
+  const project={id:record.id,name:record.params.name,revision:record.revision,archived:!!record.archivedAt},generatedAt=new Date(now()).toISOString();
+  return {application:'FORGE',schema:1,revision,generatedAt,project,pilot:{...p,commission:pilotCommission(p)},blueprint:blueprint||null,report:pilotProgressReport({project,pilot:p,blueprintVersion:blueprint?.version,revision,generatedAt}),timeline:{items:rows.map(r=>({id:r.id,kind:r.kind,actorId:r.actorId,createdAt:r.createdAt,snapshot:JSON.parse(r.snapshot_json)})),total,offset,nextOffset:offset+rows.length<total?offset+rows.length:null},notice:'Internal pilot dossier. History, references and model evidence may contain private information. The PDF omits referral identities, payouts, bank references and raw model evidence; review all free-text evidence before sharing. Reads create no AI call, email, payment or ledger entry.'};
+ }
  async function snapshot(owner,record){const c=await context(owner,record.id),p=await all('SELECT * FROM forge_pilots WHERE owner_id=? AND business_id=? ORDER BY created_at DESC,id',owner,record.id);const candidates=[];for(const output of await all('SELECT ideas_json FROM stage_outputs WHERE owner_id=? AND business_id=? ORDER BY stage',owner,record.id))for(const idea of JSON.parse(output.ideas_json))if(!candidates.some(c=>c.id===idea.id))candidates.push({id:idea.id,name:idea.name,venture:idea.plan?.forgeVenture||null});return {candidates,schema:1,project:{id:record.id,name:record.params.name,archived:!!record.archivedAt,adopted:record.params.forgePolicyVersion===1},revision:(await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision||0,...c,blueprints:await all('SELECT id,version,actor_id AS actorId,created_at AS savedAt FROM forge_blueprints WHERE owner_id=? AND business_id=? ORDER BY version DESC',owner,record.id),partners:await all('SELECT id,name,company,email,active FROM forge_partners WHERE owner_id=? AND business_id=? ORDER BY name,id',owner,record.id),pilots:p.map(r=>{const x=pilot(r);return {...x,commission:pilotCommission(x)};}),salesReady:!!await one('SELECT id FROM sales_workspaces WHERE owner_id=? AND business_id=? AND '+ACTIVE_SALES_SQL,owner,record.id),notice:'Commercial actions create reviewed drafts or owner-recorded ledger entries. No payment, refund, partner payout, publication or email is executed by this module.'};}
  async function change(owner,record,body,kind,actor,build){
   if(typeof body.requestId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(body.requestId)||!Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<0)fail(400,'Use a stable save ID and current FORGE revision.');
@@ -64,6 +78,17 @@ export function createForgeService({db,now=Date.now}){
   const actor=actorId||owner;if(request.method==='GET'){
    if(suffix==='forge')return json(await snapshot(owner,record));
    if(suffix==='forge/export')return json({application:'FORGE',exportedAt:now(),...await snapshot(owner,record),events:await all('SELECT kind,pilot_id AS pilotId,snapshot_json AS snapshotJson,actor_id AS actorId,created_at AS createdAt FROM forge_events WHERE owner_id=? AND business_id=? ORDER BY created_at,request_id',owner,record.id)});
+   const dossier=/^forge\/pilots\/([a-f0-9-]{36})\/(dossier|pdf|export)$/.exec(suffix);
+   if(dossier){
+    const q=new URL(request.url).searchParams;
+    for(const k of q.keys())if(!['offset','revision'].includes(k)||k==='offset'&&dossier[2]!=='dossier'||q.getAll(k).length!==1)fail(400,'Use valid pilot history filters.');
+    const offset=q.get('offset')||'0',revision=q.get('revision');
+    if(!/^\d{1,6}$/.test(offset)||Number(offset)>100000||revision!==null&&(!/^\d{1,10}$/.test(revision)||!Number.isSafeInteger(Number(revision)))||Number(offset)>0&&revision===null)fail(400,'Use the saved revision when paging pilot history.');
+    const out=await pilotDossier(owner,record,dossier[1],{offset:Number(offset),expectedRevision:revision===null?null:Number(revision),history:dossier[2]!=='pdf',exportAll:dossier[2]==='export'});
+    if(dossier[2]==='dossier')return json(out);
+    let bytes;if(dossier[2]==='pdf'){try{bytes=renderPilotReportPdf(out.report).bytes;}catch(e){if(e.code==='dossier_pdf')fail(422,'This saved text cannot be rendered as PDF: '+e.message+' Download the internal JSON to preserve the original text.');throw e;}}
+    return new Response(dossier[2]==='pdf'?bytes:JSON.stringify(out,null,2),{headers:{'Content-Type':dossier[2]==='pdf'?'application/pdf':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="FORGE-pilot-'+dossier[1]+(dossier[2]==='pdf'?'.pdf':'.json')+'"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+   }
    const history=/^forge\/blueprints\/([a-f0-9-]{36})$/.exec(suffix);if(history){const row=await one('SELECT * FROM forge_blueprints WHERE owner_id=? AND business_id=? AND id=?',owner,record.id,history[1]);if(!row)fail(404,'Blueprint not found in this project.');return json({...row,data:JSON.parse(row.data_json),data_json:undefined});}fail(404,'FORGE route not found.');
   }
   if(request.method!=='POST')fail(405,'FORGE action not supported.');const b=await input(request),base=['requestId','expectedRevision'];

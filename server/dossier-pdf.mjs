@@ -186,12 +186,12 @@ function sectionLayout(section,fonts){
   return {size,bodyLines,leading:size*1.39,gap:size*.52,table:sectionTable(fitted,fonts,CONTENT,8.4),bodyStart,referenceHeight,contentEnd:end};
 }
 
-function renderSectionPages(section,{fonts,sources,title,firstPage,sectionNumber}){
+function renderSectionPages(section,{fonts,sources,title,firstPage,sectionNumber,sectionLabel='ANALYSIS',evidenceLabel}){
   const layout=sectionLayout(section,fonts),output=[],references=[...new Set(section.sourceIds)].map(id=>({id,...sources.get(id)}));
   const footnotes=references.slice(0,12);let target,y;
   function next(){
     target=page(fonts);base(target,firstPage+output.length,title);
-    target.text('ANALYSIS  /  '+String(sectionNumber).padStart(2,'0')+(output.length?'  /  CONTINUED':''),MARGIN,79,8.5,{bold:true,tint:ACCENT});
+    target.text(sectionLabel+'  /  '+String(sectionNumber).padStart(2,'0')+(output.length?'  /  CONTINUED':''),MARGIN,79,8.5,{bold:true,tint:ACCENT});
     target.paragraph(section.title,MARGIN,112,CONTENT,20,{bold:true,leading:25});y=layout.bodyStart;output.push(target);
   }
   next();
@@ -232,7 +232,7 @@ function renderSectionPages(section,{fonts,sources,title,firstPage,sectionNumber
   }
   for(const page of output){
     const top=HEIGHT-61-layout.referenceHeight+15;
-    page.rule(top-12);page.text(footnotes.length?'EVIDENCE LINKS  /  source IDs used in this section':'EVIDENCE STATUS  /  assumptions and open questions require validation',MARGIN,top,7.7,{bold:true,tint:MUTED});links(page,footnotes,top+17);
+    page.rule(top-12);page.text(evidenceLabel||(footnotes.length?'EVIDENCE LINKS  /  source IDs used in this section':'EVIDENCE STATUS  /  assumptions and open questions require validation'),MARGIN,top,7.7,{bold:true,tint:MUTED});links(page,footnotes,top+17);
   }
   for(let offset=12;offset<references.length;offset+=120){next();target.text('ADDITIONAL EVIDENCE LINKS',MARGIN,y,9,{bold:true,tint:MUTED});links(target,references.slice(offset,offset+120),y+24);}
   return {pages:output,fontSize:layout.size,bodyStart:layout.bodyStart,bodyEnd,contentEnd:layout.contentEnd};
@@ -250,17 +250,17 @@ export function validateDossierSectionLayout(section,{sources=[]}={}){
 function coverPage(dossier,options,fonts){
   const title=clean(dossier.title),brief={...dossier.brief,...options};
   const cover=page(fonts);base(cover,1,title);
-  cover.rect(MARGIN,83,42,5,ACCENT);cover.text(options.pitchType?'PROJECT PITCH / '+options.pitchType.toUpperCase():'DETAILED BUSINESS ANALYSIS',MARGIN,122,10,{bold:true,tint:ACCENT});
+  cover.rect(MARGIN,83,42,5,ACCENT);cover.text(options.documentType||(options.pitchType?'PROJECT PITCH / '+options.pitchType.toUpperCase():'DETAILED BUSINESS ANALYSIS'),MARGIN,122,10,{bold:true,tint:ACCENT});
   const titleBottom=cover.paragraph(title,MARGIN,183,CONTENT,30,{bold:true,leading:38});
   if(titleBottom>440)fail('The report title is too long to fit the cover.');
-  cover.text(options.pitchType?'SAVED PROJECT SNAPSHOT':'IDEA '+String(dossier.ideaId).padStart(3,'0')+'  /  PRODUCT MARKET FIT',MARGIN,475,10,{bold:true,tint:ACCENT});
+  cover.text(options.snapshotLabel||(options.pitchType?'SAVED PROJECT SNAPSHOT':'IDEA '+String(dossier.ideaId).padStart(3,'0')+'  /  PRODUCT MARKET FIT'),MARGIN,475,10,{bold:true,tint:ACCENT});
   let coverY=cover.paragraph(clean(brief.name||options.projectName||'Business proposal'),MARGIN,509,CONTENT,14,{bold:true,leading:19});
   coverY=cover.paragraph([brief.industry,brief.region].filter(Boolean).join('  /  '),MARGIN,coverY+12,CONTENT,11,{tint:MUTED,leading:16});
   if(coverY>616)fail('The project metadata is too long to fit the report cover.');
-  cover.rule(646);cover.text('RESEARCH SNAPSHOT',MARGIN,675,8,{bold:true,tint:ACCENT});
+  cover.rule(646);cover.text(options.metadataLabel||'RESEARCH SNAPSHOT',MARGIN,675,8,{bold:true,tint:ACCENT});
   const metadataEnd=cover.paragraph(clean(dossier.generatedAt).slice(0,10)+'  |  '+clean(dossier.provider||'AI')+'  |  '+clean(dossier.model||'Saved analysis'),MARGIN,697,CONTENT,9,{tint:MUTED,leading:12});
   if(metadataEnd>727)fail('The saved model metadata is too long for the report cover.');
-  cover.paragraph('Evidence, estimates and open questions are separated throughout this report. Financial forecasts and market sizing remain hypotheses until validated with customers and attributable data.',MARGIN,732,CONTENT,9,{tint:MUTED,leading:13});
+  cover.paragraph(options.evidenceNotice||'Evidence, estimates and open questions are separated throughout this report. Financial forecasts and market sizing remain hypotheses until validated with customers and attributable data.',MARGIN,732,CONTENT,9,{tint:MUTED,leading:13});
   return {cover,titleBottom,metadataEnd,projectMetadataEnd:coverY};
 }
 
@@ -281,6 +281,11 @@ export function renderPitchPdf(pitch){
   return renderReportPdf({...pitch,version:1,ideaId:1,sources:[],sections:pitch.sections.map((section,index)=>({id:'pitch_'+index,title:section.title,body:section.body,sourceIds:[]}))},{pitchType:pitch.kind},6);
 }
 
+export function renderPilotReportPdf(report){
+  if(!Array.isArray(report.sections)||report.sections.length!==6)fail('A pilot report requires all six saved-ledger sections.');
+  return renderReportPdf(report,{sectionLabel:'PILOT RECORD',evidenceLabel:'OWNER-RECORDED EVIDENCE / not independently verified',documentType:'PAID PILOT / PROGRESS AND OUTCOME',snapshotLabel:'OWNER-RECORDED PILOT SNAPSHOT',metadataLabel:'REPORT SNAPSHOT',subject:'Owner-recorded paid-pilot progress and outcome',evidenceNotice:'Owner-recorded progress and measurements, not independently verified. This report is not an invoice, payment confirmation or signed agreement. Review all free-text evidence before sharing.'},6);
+}
+
 function renderReportPdf(dossier,options,sectionCount){
   const sources=check(dossier,sectionCount),fonts=freshFonts(),pages=[];
   const title=clean(dossier.title);
@@ -296,7 +301,7 @@ function renderReportPdf(dossier,options,sectionCount){
     titleLines.forEach((line,offset)=>contents.text(line||'',MARGIN+32,y+offset*11,10.2));
     contents.text(String(first+1).padStart(2,'0'),WIDTH-MARGIN-17,y,9,{bold:true,tint:MUTED});
     contents.annotations.push({rect:[MARGIN,y-12,WIDTH-MARGIN,y+12],page:first});
-    pages.push(...renderSectionPages(section,{fonts,sources,title,firstPage:first+1,sectionNumber:index+1}).pages);
+    pages.push(...renderSectionPages(section,{fonts,sources,title,firstPage:first+1,sectionNumber:index+1,sectionLabel:options.sectionLabel,evidenceLabel:options.evidenceLabel}).pages);
   });
   pages.forEach((target,index)=>target.text(String(index+1).padStart(2,'0')+' / '+pages.length,WIDTH-MARGIN-43,HEIGHT-27,8,{tint:MUTED}));
 
@@ -313,7 +318,7 @@ function renderReportPdf(dossier,options,sectionCount){
   });
   pdf.set(pageTree,'<< /Type /Pages /Count '+pages.length+' /Kids ['+pageIds.map(id=>id+' 0 R').join(' ')+'] >>');
   pdf.set(catalog,'<< /Type /Catalog /Pages '+pageTree+' 0 R /PageLayout /OneColumn /Lang (en) >>');
-  const info=pdf.add('<< /Title <'+utf16(title)+'> /Author (BusinessEngine) /Subject ('+(options.pitchType?'Project pitch':'Detailed business analysis and validation plan')+') /Creator (BusinessEngine dossier renderer v1) >>');
+  const info=pdf.add('<< /Title <'+utf16(title)+'> /Author (BusinessEngine) /Subject '+pdfString(options.subject||(options.pitchType?'Project pitch':'Detailed business analysis and validation plan'))+' /Creator (BusinessEngine dossier renderer v1) >>');
   const bytes=pdf.bytes(catalog,info);
   const fileName='business-plan-'+String(dossier.ideaId).padStart(3,'0')+'-'+title.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70).toLowerCase()+'.pdf';
   return {bytes,pageCount:pages.length,fileName};
