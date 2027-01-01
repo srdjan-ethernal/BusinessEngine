@@ -67,6 +67,8 @@ Pilot criterion assessments can be [saved as partial drafts and resumed later](P
 
 [Annual customer onboarding](ANNUAL-ONBOARDING.md) adds five delivery checks with evidence, blockers and optional dates. Preparation can start before payment; recording customer handover separately requires a fully recorded accepted annual offer, completed checks and explicit review. My work follows preparation and later financial corrections. A reasoned reopening retains prior handover history without activating an account or subscription.
 
+[Customer success reviews](CUSTOMER-SUCCESS.md) follow recorded handover with actual customer outcomes, health observations, evidence and next actions. Review dates create My work follow-ups; reminders can be paused with a reason and resumed through a new plan. Earlier observations remain in pilot history. Reviews do not renew contracts, resolve financial obligations or send messages.
+
 There is **no payment, refund or partner-transfer processor** in this delivery. There is no card charge, automatic bank reconciliation, automatic subscription activation/renewal or real model training. Existing approved Resend delivery remains the external email mechanism. Tax calculation is not performed; gross prices are entered contract amounts. All final offers and terms retain their review steps.
 
 ## Financial interpretation

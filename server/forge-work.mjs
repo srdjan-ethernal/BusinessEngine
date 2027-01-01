@@ -1,6 +1,6 @@
 // These are projections of the commercial ledger, never a second task ledger.
 // Resolving an item in Operating model removes it from the next read.
-export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment','annual_onboarding'];
+export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment','annual_onboarding','customer_success'];
 export function appendForgeWork({use,scope,cols,parts}){
  const data=path=>`json_extract(p.data_json,'$.${path}')`;
  const company=`COALESCE(${data('buyerCompany')},'B2B buyer')`;
@@ -41,6 +41,15 @@ export function appendForgeWork({use,scope,cols,parts}){
    JOIN sales_workspaces w ON w.id=q.workspace_id AND w.owner_id=p.owner_id AND w.business_id=p.business_id
    JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
    WHERE ${scoped} AND p.status='closed' AND (CASE WHEN ${handed} THEN NOT (${financial}) ELSE (q.status IN ('draft','accepted') AND ((${financial}) OR json_type(p.data_json,'$.annualOnboarding.items')='array')) END)`);
+ }
+
+ if(use('customer_success')){
+  const scoped=scope('p');
+  parts.push(`SELECT ${cols("'customer_success:'||p.id",'p.business_id','p.id','customer_success',`CASE WHEN json_extract(p.data_json,'$.customerSuccess.lastReview.health') IN ('at_risk','blocked') THEN 'Review customer risk: ' ELSE 'Customer success review: ' END||${company}`,"COALESCE(json_extract(p.data_json,'$.customerSuccess.lastReview.nextAction'),'Plan the first review of actual customer outcomes after recorded handover. No customer result or renewal is assumed.')","COALESCE(json_extract(p.data_json,'$.customerSuccess.nextReviewOn'),'')","''")}
+   FROM forge_pilots p JOIN sales_quotes q ON q.id=json_extract(p.data_json,'$.annualQuoteId') AND q.opportunity_id=json_extract(p.data_json,'$.annualOpportunityId')
+   JOIN sales_workspaces w ON w.id=q.workspace_id AND w.owner_id=p.owner_id AND w.business_id=p.business_id
+   JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
+   WHERE ${scoped} AND p.status='closed' AND json_type(p.data_json,'$.annualOnboarding.handover')='object' AND COALESCE(json_extract(p.data_json,'$.customerSuccess.paused'),0)=0`);
  }
 
 }
