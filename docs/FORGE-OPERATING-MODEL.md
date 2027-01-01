@@ -63,6 +63,8 @@ Each pilot has an **Open pilot dossier** action for its frozen agreement, saved 
 
 Pilot criterion assessments can be [saved as partial drafts and resumed later](PILOT-ASSESSMENT-DRAFTS.md). Drafts remain separate from completed measurements and financial obligations. Finalization requires complete evidence after the agreed delivery duration; changed claim context and concurrent saved work receive explicit review before use.
 
+[Annual conversion tracking](ANNUAL-CONVERSION.md) follows the linked Sales quote through buyer decisions, partial/full receipts and corrections. Each pilot links to its original annual quote, My work shows outstanding accepted balances, and dossier downloads bind the displayed Sales revision. Annual amounts remain separate from pilot receipts and do not establish subscription activation or ARR.
+
 There is **no payment, refund or partner-transfer processor** in this delivery. There is no card charge, automatic bank reconciliation, automatic subscription activation/renewal or real model training. Existing approved Resend delivery remains the external email mechanism. Tax calculation is not performed; gross prices are entered contract amounts. All final offers and terms retain their review steps.
 
 ## Financial interpretation

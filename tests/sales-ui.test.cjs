@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-function fixture(server){
+function fixture(server,options={}){
  const errors={textContent:'',hidden:true,scrollIntoView(){},querySelector(){return {focus(){}};}},root={innerHTML:'',isConnected:true,contains(){return true;},querySelector(){return errors;},querySelectorAll(){return [];}};
  const timers=new Map();let timerId=0;
  let business={id:'p1',revision:7,params:{name:'Owner project'}};const context=vm.createContext({window:{BUSINESS_ENGINE_API:'/api'},Intl,Date,Map,Number,String,JSON,FormData:class{},setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id)});vm.runInContext(fs.readFileSync(path.join(__dirname,'../sales-workspace.js'),'utf8'),context);
- const ui=context.window.BusinessSales.create({root,getBusiness:()=>business,server,toast(){}});
+ const ui=context.window.BusinessSales.create({root,getBusiness:()=>business,server,toast(){},...options});
  const click=(action,key='')=>root.onclick({target:{closest:selector=>selector==='[data-sales-action]'?{dataset:{salesAction:action,id:key}}:null}});
  const tab=name=>root.onclick({target:{closest:selector=>selector==='[data-sales-tab]'?{dataset:{salesTab:name}}:null}});
  return {ui,root,errors,click,tab,timers,select:next=>business=next};
@@ -34,4 +34,15 @@ test('recipient approval shows all four escaped messages and the exact address b
  assert.match(f.errors.innerHTML,/review@example.com/);assert.match(f.errors.innerHTML,/Approve and schedule/);assert.match(f.errors.innerHTML,/approve these four messages/);
  for(let i=0;i<4;i++)assert.match(f.errors.innerHTML,new RegExp('Message '+i));
  assert.doesNotMatch(f.errors.innerHTML,/<script>|<img src=x>/);f.ui.close();
+});
+
+
+test('annual quote source links select the original workspace and isolate its receipt records',async()=>{
+ const s=data(),calls=[];s.workspace.automation={available:true,enabled:false,ready:false};s.workspace.quotes=[{id:'pilot',opportunity_id:'o1',reference:'PILOT-REFERENCE',status:'accepted',total_cents:100001},{id:'annual',opportunity_id:'o1',reference:'ANNUAL-REFERENCE',status:'accepted',total_cents:360000}];s.workspace.receipts=[{id:'pilot-r',quote_id:'pilot',reference:'PILOT-RECEIPT',status:'recorded',amount_cents:100001,received_on:'2026-12-01'},{id:'annual-r',quote_id:'annual',reference:'ANNUAL-RECEIPT',status:'recorded',amount_cents:100000,received_on:'2026-12-06'}];s.workspace.forgeContracts=[{status:'closed',quoteId:'pilot',annualQuoteId:'annual'}];
+ const f=fixture({sales:async(...args)=>{calls.push(args);return s;}},{initialTab:'receipts',initialWorkspace:'w1',initialQuote:'annual'});f.select({id:'p1',revision:7,params:{forgePolicyVersion:1}});await f.ui.open();assert.equal(calls[0][1],'?workspace=w1');assert.match(f.root.innerHTML,/aria-label="Selected quotation"/);assert.match(f.root.innerHTML,/ANNUAL-RECEIPT/);assert.doesNotMatch(f.root.innerHTML,/PILOT-RECEIPT/);assert.match(f.root.innerHTML,/Record receipt for selected quote/);
+ f.tab('Quotations');assert.match(f.root.innerHTML,/data-selected-quote="annual"/);assert.ok(f.root.innerHTML.indexOf('data-selected-quote="annual"')<f.root.innerHTML.indexOf('PILOT-REFERENCE'));f.click('clear-quote-selection');const tick=[...f.timers.values()][0];f.timers.clear();await tick();f.tab('Receipts');assert.match(f.root.innerHTML,/PILOT-RECEIPT/);assert.doesNotMatch(f.root.innerHTML,/aria-label="Selected quotation"/,'Background refresh must preserve a cleared quote selection');f.ui.close();
+});
+
+test('a missing or foreign quote selection never searches another workspace or project',async()=>{
+ const calls=[],f=fixture({sales:async(...args)=>{calls.push(args);return data();}},{initialWorkspace:'w1',initialQuote:'foreign-quote'});await f.ui.open();assert.match(f.root.innerHTML,/selected quotation is unavailable/);assert.equal(calls.length,1);assert.equal(calls[0][0],'p1');f.ui.close();
 });

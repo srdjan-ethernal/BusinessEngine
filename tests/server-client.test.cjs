@@ -49,6 +49,7 @@ function response(data, status = 200) {return {ok: status >= 200 && status < 300
 test('pilot binary downloads stay same-origin, retain the saved revision and surface JSON failures',async()=>{
  const app=harness(true,async()=>new Response('%PDF-fixture',{headers:{'Content-Type':'application/pdf'}}));
  const file=await app.run('window.BusinessServer.forgePilotFile("project", "pilot", "pdf", 7)');assert.equal(Buffer.from(file.bytes).toString(),'%PDF-fixture');assert.equal(file.contentType,'application/pdf');assert.equal(app.calls.at(-1).url,'/api/businesses/project/forge/pilots/pilot/pdf?revision=7');assert.equal(app.calls.at(-1).credentials,'same-origin');
+ await app.run('window.BusinessServer.forgePilotFile("project", "pilot", "pdf", 7, 12)');assert.equal(app.calls.at(-1).url,'/api/businesses/project/forge/pilots/pilot/pdf?revision=7&salesRevision=12');assert.throws(()=>app.run('window.BusinessServer.forgePilotFile("project", "pilot", "pdf", 7, -1)'));
  assert.throws(()=>app.run('window.BusinessServer.forgePilotFile("project", "pilot", "unsafe", 7)'));
  const failed=harness(true,async()=>new Response(JSON.stringify({error:'The pilot ledger changed.'}),{status:409,headers:{'Content-Type':'application/json'}}));await assert.rejects(failed.run('window.BusinessServer.forgePilotFile("project", "pilot", "export", 7)'),/ledger changed/);
 });

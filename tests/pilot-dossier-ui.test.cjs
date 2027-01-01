@@ -12,3 +12,7 @@ test('PDF and JSON downloads use the displayed revision and a closed dossier sup
 test('revision conflicts preserve an actionable reload and never generate an empty download',async()=>{
  const f=fixture(),files=[],c=f.ui.create({root:f.node('root'),businessId:'project',pilotId:'pilot',current:()=>true,download:(...args)=>files.push(args),server:{forge:async()=>sample(),forgePilotFile:async()=>{throw Error('The pilot ledger changed. Reopen the dossier.');}}});c.open();await tick();await f.files[0].onclick();assert.match(f.node('[data-pilot-status]').textContent,/ledger changed/);assert.equal(files.length,0);assert.equal(f.files[0].disabled,false);
 });
+
+test('annual Sales revisions bind dossier pagination and downloaded files to the displayed financial state',async()=>{
+ const f=fixture(),calls=[],s=sample();s.annualOffer={workspaceRevision:12};const c=f.ui.create({root:f.node('root'),businessId:'project',pilotId:'pilot',current:()=>true,download(){},server:{forge:async(...args)=>{calls.push(args);return s;},forgePilotFile:async(...args)=>{calls.push(args);return {bytes:'fixture',contentType:'application/pdf'};}}});c.open();await tick();await f.files[0].onclick();assert.deepEqual(calls[1],['project','pilot','pdf',7,12]);await f.node('[data-pilot-next]').onclick();assert.match(calls[2][1],/offset=50&revision=7&salesRevision=12/);c.close();
+});

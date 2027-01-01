@@ -1,6 +1,6 @@
 // These are projections of the commercial ledger, never a second task ledger.
 // Resolving an item in Operating model removes it from the next read.
-export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer'];
+export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment'];
 export function appendForgeWork({use,scope,cols,parts}){
  const data=path=>`json_extract(p.data_json,'$.${path}')`;
  const company=`COALESCE(${data('buyerCompany')},'B2B buyer')`;
@@ -23,4 +23,12 @@ export function appendForgeWork({use,scope,cols,parts}){
  push('annual_offer',`'Prepare annual subscription offer: '||${company}`,
   "'Choose one of the three frozen annual tiers and review the offer with the buyer. A closed pilot does not activate or bill a subscription.'","''",
   `p.status='closed' AND ${data('refund')} IS NULL AND COALESCE(${data('annualQuoteId')},'')=''`);
+ if(use('annual_payment')){
+  const scoped=scope('p');
+  parts.push(`SELECT DISTINCT ${cols("'annual_payment:'||q.id",'p.business_id','q.id','annual_payment',"'Review annual payment: '||o.company","'Accepted annual quote '||q.reference||' has an outstanding owner-recorded balance. Open its original Sales workspace; historical records may be read only. No due date or bank verification is inferred.'","''","''","''",'w.id',"'receipts'")}
+   FROM forge_pilots p JOIN sales_quotes q ON q.id=json_extract(p.data_json,'$.annualQuoteId') AND q.opportunity_id=json_extract(p.data_json,'$.annualOpportunityId')
+   JOIN sales_workspaces w ON w.id=q.workspace_id AND w.owner_id=p.owner_id AND w.business_id=p.business_id
+   JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
+   WHERE ${scoped} AND q.status='accepted' AND q.total_cents>COALESCE((SELECT SUM(r.amount_cents) FROM sales_receipts r WHERE r.workspace_id=q.workspace_id AND r.quote_id=q.id AND r.status='recorded'),0)`);
+ }
 }
