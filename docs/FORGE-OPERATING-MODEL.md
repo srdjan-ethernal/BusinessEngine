@@ -65,6 +65,8 @@ Pilot criterion assessments can be [saved as partial drafts and resumed later](P
 
 [Annual conversion tracking](ANNUAL-CONVERSION.md) follows the linked Sales quote through buyer decisions, partial/full receipts and corrections. Each pilot links to its original annual quote, My work shows outstanding accepted balances, and dossier downloads bind the displayed Sales revision. Annual amounts remain separate from pilot receipts and do not establish subscription activation or ARR.
 
+[Annual customer onboarding](ANNUAL-ONBOARDING.md) adds five delivery checks with evidence, blockers and optional dates. Preparation can start before payment; recording customer handover separately requires a fully recorded accepted annual offer, completed checks and explicit review. My work follows preparation and later financial corrections. A reasoned reopening retains prior handover history without activating an account or subscription.
+
 There is **no payment, refund or partner-transfer processor** in this delivery. There is no card charge, automatic bank reconciliation, automatic subscription activation/renewal or real model training. Existing approved Resend delivery remains the external email mechanism. Tax calculation is not performed; gross prices are entered contract amounts. All final offers and terms retain their review steps.
 
 ## Financial interpretation

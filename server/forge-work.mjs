@@ -1,6 +1,6 @@
 // These are projections of the commercial ledger, never a second task ledger.
 // Resolving an item in Operating model removes it from the next read.
-export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment'];
+export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment','annual_onboarding'];
 export function appendForgeWork({use,scope,cols,parts}){
  const data=path=>`json_extract(p.data_json,'$.${path}')`;
  const company=`COALESCE(${data('buyerCompany')},'B2B buyer')`;
@@ -31,4 +31,16 @@ export function appendForgeWork({use,scope,cols,parts}){
    JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
    WHERE ${scoped} AND q.status='accepted' AND q.total_cents>COALESCE((SELECT SUM(r.amount_cents) FROM sales_receipts r WHERE r.workspace_id=q.workspace_id AND r.quote_id=q.id AND r.status='recorded'),0)`);
  }
+ if(use('annual_onboarding')){
+  const scoped=scope('p'),received="COALESCE((SELECT SUM(r.amount_cents) FROM sales_receipts r WHERE r.workspace_id=q.workspace_id AND r.quote_id=q.id AND r.status='recorded'),0)",
+   financial=`q.status='accepted' AND ${received}=q.total_cents AND q.total_cents=CAST(round((SELECT json_extract(t.value,'$.annualPriceEur') FROM json_each(p.data_json,'$.annualTiers') t WHERE json_extract(t.value,'$.id')=json_extract(p.data_json,'$.annualTier'))*100) AS INTEGER)`,
+   handed="json_type(p.data_json,'$.annualOnboarding.handover')='object'",
+   due="COALESCE((SELECT MIN(json_extract(i.value,'$.dueOn')) FROM json_each(p.data_json,'$.annualOnboarding.items') i WHERE json_extract(i.value,'$.status')!='done' AND json_extract(i.value,'$.dueOn')!=''),'')";
+  parts.push(`SELECT ${cols("'annual_onboarding:'||p.id",'p.business_id','p.id','annual_onboarding',`CASE WHEN ${handed} THEN 'Review recorded customer handover: ' ELSE 'Prepare annual customer onboarding: ' END||${company}`,"'Review the customer checklist, blockers and annual Sales records. Handover is an owner-recorded review, not automatic account creation or service activation.'",`CASE WHEN ${handed} THEN '' ELSE ${due} END`,"''")}
+   FROM forge_pilots p JOIN sales_quotes q ON q.id=json_extract(p.data_json,'$.annualQuoteId') AND q.opportunity_id=json_extract(p.data_json,'$.annualOpportunityId')
+   JOIN sales_workspaces w ON w.id=q.workspace_id AND w.owner_id=p.owner_id AND w.business_id=p.business_id
+   JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
+   WHERE ${scoped} AND p.status='closed' AND (CASE WHEN ${handed} THEN NOT (${financial}) ELSE (q.status IN ('draft','accepted') AND ((${financial}) OR json_type(p.data_json,'$.annualOnboarding.items')='array')) END)`);
+ }
+
 }

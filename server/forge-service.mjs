@@ -5,6 +5,7 @@ import {ACTIVE_SALES_SQL} from './sales-state.mjs';
 import {pilotProgressReport} from './pilot-report.mjs';
 import {renderPilotReportPdf} from './dossier-pdf.mjs';
 import {createAnnualOfferReader,annualOfferTotals} from './annual-offer.mjs';
+import {onboardingItems,onboardingState} from './annual-onboarding.mjs';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const fields=(v,keys)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))fail(400,'Unsupported FORGE input fields.');};
 const text=(v,label,min=0,max=1000)=>{if(typeof v!=='string'||v.trim().length<min||v.length>max)fail(400,'Enter a valid '+label+'.');return v.trim();};
@@ -23,6 +24,11 @@ export function createForgeService({db,now=Date.now}){
  const latest=async(owner,id)=>{const r=await one('SELECT * FROM forge_blueprints WHERE owner_id=? AND business_id=? ORDER BY version DESC LIMIT 1',owner,id);return r?{id:r.id,version:r.version,data:JSON.parse(r.data_json),actorId:r.actor_id,savedAt:r.created_at}:null;};
  const pilot=row=>row?{id:row.id,status:row.status,data:JSON.parse(row.data_json),blueprintId:row.blueprint_id,createdAt:row.created_at,updatedAt:row.updated_at}:null;
  const getPilot=async(owner,id,pid)=>{const p=pilot(await one('SELECT * FROM forge_pilots WHERE owner_id=? AND business_id=? AND id=?',owner,id,pid));if(!p)fail(404,'Pilot not found in this project.');return p;};
+ async function onboardingEditor(owner,record,pid){
+  const revision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0,p=await getPilot(owner,record.id,pid),annualOffer=await annualOffers.read(owner,record.id,p.data);
+  if(Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)!==revision||!await annualOffers.unchanged(owner,record.id,annualOffer))fail(409,'The pilot or annual Sales records changed. Reload onboarding.');
+  return {revision,today:today(),pilot:{id:p.id,buyerCompany:p.data.buyerCompany},annualOffer,...onboardingState(p,annualOffer,!!record.archivedAt)};
+ }
  const assessmentContext=p=>({status:p.status,claimRecordedAt:p.data.claim?.recordedAt||null,assessmentAt:p.data.assessment?.assessedAt||null});
  async function assessmentEditor(owner,record,pid){
   const revision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0,p=await getPilot(owner,record.id,pid),day=today();
@@ -91,6 +97,7 @@ export function createForgeService({db,now=Date.now}){
   const actor=actorId||owner;if(request.method==='GET'){
    if(suffix==='forge'){const out=await snapshot(owner,record);return json({...out,annualTotals:annualOfferTotals(out.pilots)});}
    if(suffix==='forge/export')return json({application:'FORGE',exportedAt:now(),...await snapshot(owner,record),events:await all('SELECT kind,pilot_id AS pilotId,snapshot_json AS snapshotJson,actor_id AS actorId,created_at AS createdAt FROM forge_events WHERE owner_id=? AND business_id=? ORDER BY created_at,request_id',owner,record.id)});
+   const onboarding=/^forge\/pilots\/([a-f0-9-]{36})\/onboarding$/.exec(suffix);if(onboarding)return json(await onboardingEditor(owner,record,onboarding[1]));
    const assessment=/^forge\/pilots\/([a-f0-9-]{36})\/assessment$/.exec(suffix);if(assessment)return json(await assessmentEditor(owner,record,assessment[1]));
    const dossier=/^forge\/pilots\/([a-f0-9-]{36})\/(dossier|pdf|export)$/.exec(suffix);
    if(dossier){
@@ -122,6 +129,28 @@ export function createForgeService({db,now=Date.now}){
     const partner=b.partnerId?await one('SELECT id,name,company,email FROM forge_partners WHERE id=? AND owner_id=? AND business_id=? AND active=1',b.partnerId,owner,record.id):null;if(b.partnerId&&!partner)fail(404,'Choose an active referral partner from this project.');
     const id=randomUUID(),data={...terms(blueprint.data.venture,startOn),buyerCompany,buyerName,buyerEmail,candidateId:b.candidateId,partner,agreementReference,modelEvidence:blueprint.data.modelEvidence};
     return {queries:[st(`INSERT INTO forge_pilots(id,owner_id,business_id,blueprint_id,status,data_json,actor_id,created_at,updated_at) SELECT ?,?,?,?,'draft',?,?,?,? WHERE ${guard}`,id,owner,record.id,blueprint.id,JSON.stringify(data),actor,at,at,...args)],result:{pilotId:id},saved:{status:'draft',data}};
+   });
+  }
+  const onboardingAction=/^forge\/pilots\/([a-f0-9-]{36})\/(onboarding-save|onboarding-handover|onboarding-reopen)$/.exec(suffix);
+  if(onboardingAction){
+   const kind=onboardingAction[2];fields(b,[...base,'expectedSalesRevision',...(kind==='onboarding-save'?['items']:kind==='onboarding-handover'?['handedOverOn','reviewed']:['reason'])]);
+   if(!Number.isSafeInteger(b.expectedSalesRevision)||b.expectedSalesRevision<0)fail(400,'Use the displayed annual Sales revision.');
+   return change(owner,record,b,kind,actor,async(guard,args,at)=>{
+    const p=await getPilot(owner,record.id,onboardingAction[1]),annual=await annualOffers.read(owner,record.id,p.data),state=onboardingState(p,annual,!!record.archivedAt);
+    if(!annual?.available||annual.workspaceRevision!==b.expectedSalesRevision||p.status!=='closed')fail(409,'The annual quote is unavailable or changed. Reload onboarding before saving.');
+    const data=structuredClone(p.data);
+    if(kind==='onboarding-save'){
+     if(!state.canEdit)fail(409,'Reopen the recorded handover with a reason before editing its checklist.');
+     data.annualOnboarding={items:onboardingItems(b.items),savedAt:at,actorId:actor};
+    }else if(kind==='onboarding-handover'){
+     if(!state.canHandover||b.reviewed!==true)fail(409,'Review all five completed steps and the accepted, fully recorded annual payment at the frozen tier price before recording handover.');
+     const handedOverOn=date(b.handedOverOn,'actual customer handover date');if(handedOverOn>today())fail(400,'An actual customer handover cannot be in the future.');
+     data.annualOnboarding={...data.annualOnboarding,handover:{handedOverOn,recordedAt:at,actorId:actor,quoteId:annual.quoteId,totalCents:annual.totalCents,salesRevision:annual.workspaceRevision}};
+    }else{
+     if(!state.canReopen)fail(409,'There is no recorded handover to reopen.');
+     const reason=text(b.reason,'reason for reopening onboarding',10,1500);data.annualOnboarding={...data.annualOnboarding,handover:null,reopened:{reason,recordedAt:at,actorId:actor},savedAt:at,actorId:actor};
+    }
+    return {queries:[st(`UPDATE forge_pilots SET data_json=?,updated_at=? WHERE owner_id=? AND business_id=? AND id=? AND ${guard}`,JSON.stringify(data),at,owner,record.id,p.id,...args)],precondition:{sql:'EXISTS(SELECT 1 FROM sales_workspaces WHERE owner_id=? AND business_id=? AND id=? AND revision=?)',args:[owner,record.id,annual.workspaceId,annual.workspaceRevision]},result:{pilotId:p.id,status:p.status},saved:{status:p.status,data}};
    });
   }
   const action=/^forge\/pilots\/([a-f0-9-]{36})\/(offer|cancel|payment|start|assess|assessment-draft|assessment-draft-discard|claim|refund|close|commission|annual)$/.exec(suffix);if(!action)fail(404,'FORGE action not found.');
