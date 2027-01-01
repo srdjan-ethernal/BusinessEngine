@@ -21,6 +21,14 @@ export function createForgeService({db,now=Date.now}){
  const latest=async(owner,id)=>{const r=await one('SELECT * FROM forge_blueprints WHERE owner_id=? AND business_id=? ORDER BY version DESC LIMIT 1',owner,id);return r?{id:r.id,version:r.version,data:JSON.parse(r.data_json),actorId:r.actor_id,savedAt:r.created_at}:null;};
  const pilot=row=>row?{id:row.id,status:row.status,data:JSON.parse(row.data_json),blueprintId:row.blueprint_id,createdAt:row.created_at,updatedAt:row.updated_at}:null;
  const getPilot=async(owner,id,pid)=>{const p=pilot(await one('SELECT * FROM forge_pilots WHERE owner_id=? AND business_id=? AND id=?',owner,id,pid));if(!p)fail(404,'Pilot not found in this project.');return p;};
+ const assessmentContext=p=>({status:p.status,claimRecordedAt:p.data.claim?.recordedAt||null,assessmentAt:p.data.assessment?.assessedAt||null});
+ async function assessmentEditor(owner,record,pid){
+  const revision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0,p=await getPilot(owner,record.id,pid),day=today();
+  const currentRevision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0;
+  if(revision!==currentRevision)fail(409,'The pilot changed while its assessment was read. Reopen the editor.');
+  const editable=!record.archivedAt&&['active','claim_open'].includes(p.status),draft=p.data.assessmentDraft||null;
+  return {revision,project:{id:record.id,archived:!!record.archivedAt},pilot:{id:p.id,buyerCompany:p.data.buyerCompany,status:p.status,criteria:p.data.criteria,endsOn:p.data.endsOn||null},draft,previousAssessment:p.data.assessment||null,claim:p.data.claim||null,canSave:editable,canFinalize:editable&&!!p.data.endsOn&&day>=p.data.endsOn,today:day,draftContextChanged:!!draft&&hash(draft.context||{})!==hash(assessmentContext(p)),notice:'A saved draft is preparation, not a completed assessment. It changes no pilot outcome, guarantee, receipt or referral eligibility. Finalization requires every criterion, evidence and explicit review after delivery ends.'};
+ }
  async function context(owner,id){const b=await latest(owner,id);return {rules:FORGE_RULES,directive:FORGE_DIRECTIVE,blueprint:b,modelReady:modelReadiness(b?.data),modelReadinessNotice:'Owner-attested model evidence, not an independent verification of weights, ownership or benchmark results.'};}
  async function pilotDossier(owner,record,pid,{offset=0,expectedRevision=null,history=true,exportAll=false}={}){
   const revision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0;
@@ -78,6 +86,7 @@ export function createForgeService({db,now=Date.now}){
   const actor=actorId||owner;if(request.method==='GET'){
    if(suffix==='forge')return json(await snapshot(owner,record));
    if(suffix==='forge/export')return json({application:'FORGE',exportedAt:now(),...await snapshot(owner,record),events:await all('SELECT kind,pilot_id AS pilotId,snapshot_json AS snapshotJson,actor_id AS actorId,created_at AS createdAt FROM forge_events WHERE owner_id=? AND business_id=? ORDER BY created_at,request_id',owner,record.id)});
+   const assessment=/^forge\/pilots\/([a-f0-9-]{36})\/assessment$/.exec(suffix);if(assessment)return json(await assessmentEditor(owner,record,assessment[1]));
    const dossier=/^forge\/pilots\/([a-f0-9-]{36})\/(dossier|pdf|export)$/.exec(suffix);
    if(dossier){
     const q=new URL(request.url).searchParams;
@@ -110,8 +119,8 @@ export function createForgeService({db,now=Date.now}){
     return {queries:[st(`INSERT INTO forge_pilots(id,owner_id,business_id,blueprint_id,status,data_json,actor_id,created_at,updated_at) SELECT ?,?,?,?,'draft',?,?,?,? WHERE ${guard}`,id,owner,record.id,blueprint.id,JSON.stringify(data),actor,at,at,...args)],result:{pilotId:id},saved:{status:'draft',data}};
    });
   }
-  const action=/^forge\/pilots\/([a-f0-9-]{36})\/(offer|cancel|payment|start|assess|claim|refund|close|commission|annual)$/.exec(suffix);if(!action)fail(404,'FORGE action not found.');
-  fields(b,[...base,'reference','startedOn','results','notes','tierId']);
+  const action=/^forge\/pilots\/([a-f0-9-]{36})\/(offer|cancel|payment|start|assess|assessment-draft|assessment-draft-discard|claim|refund|close|commission|annual)$/.exec(suffix);if(!action)fail(404,'FORGE action not found.');
+  fields(b,[...base,'reference','startedOn','results','notes','tierId','draftVersion','reviewed','contextReviewed']);
   return change(owner,record,b,action[2],actor,async(guard,args,at)=>{
    const p=await getPilot(owner,record.id,action[1]),data=structuredClone(p.data),queries=[];let status=p.status,precondition;
    const reference=()=>text(b.reference,'ledger / agreement reference',5,1000);
@@ -126,9 +135,19 @@ export function createForgeService({db,now=Date.now}){
     precondition={sql:"EXISTS(SELECT 1 FROM sales_quotes q JOIN sales_workspaces w ON w.id=q.workspace_id WHERE q.id=? AND q.status='draft' AND q.total_cents=? AND w.revision=? AND "+ACTIVE_SALES_SQL.replace(/^status=/,'w.status=').replaceAll('sales_workspaces.','w.')+')',args:[data.quoteId,data.grossCents,q.workspace_revision]};
    }else if(action[2]==='start'){
     if(status!=='paid')fail(409,'Record full pilot payment before starting delivery.');const startedOn=date(b.startedOn,'actual pilot start');if(startedOn>today())fail(400,'An actual start cannot be in the future.');if(startedOn!==data.startOn)fail(409,'The start date is part of the agreed pilot contract. Create newly agreed terms rather than silently moving the guarantee deadline.');data.startedOn=startedOn;data.endsOn=addDays(startedOn,data.durationDays);data.assessmentDeadline=addDays(data.endsOn,data.assessmentWindowDays);status='active';
+   }else if(action[2]==='assessment-draft'){
+    if(!['active','claim_open'].includes(status))fail(409,'Assessment drafts are editable only during delivery or review of an open claim.');
+    if(!Array.isArray(b.results)||b.results.length!==data.criteria.length)fail(400,'Include one draft entry for every frozen criterion.');
+    const results=b.results.map(r=>{fields(r,['met','evidence']);if(r.met!==null&&typeof r.met!=='boolean')fail(400,'Choose met, not met or not assessed for each draft criterion.');return {met:r.met,evidence:text(r.evidence,'draft evidence',0,1500)};});
+    if(b.contextReviewed!==undefined&&typeof b.contextReviewed!=='boolean')fail(400,'Record whether the changed claim context was reviewed.');
+    const changedContext=data.assessmentDraft&&hash(data.assessmentDraft.context||{})!==hash(assessmentContext(p)),context=changedContext&&b.contextReviewed!==true?data.assessmentDraft.context:assessmentContext(p);
+    data.assessmentDraftVersion=(data.assessmentDraftVersion||0)+1;data.assessmentDraft={version:data.assessmentDraftVersion,results,context,savedAt:at,actorId:actor};
+   }else if(action[2]==='assessment-draft-discard'){
+    if(!['active','claim_open'].includes(status)||!data.assessmentDraft)fail(409,'There is no editable assessment draft to discard.');delete data.assessmentDraft;
    }else if(action[2]==='assess'){
     if(!['active','claim_open'].includes(status)||!data.endsOn||today()<data.endsOn)fail(409,'Assess the pilot after its agreed delivery duration.');if(!Array.isArray(b.results)||b.results.length!==data.criteria.length)fail(400,'Assess every agreed success criterion.');
-    const results=b.results.map((r,i)=>{fields(r,['met','evidence']);if(typeof r.met!=='boolean')fail(400,'Record whether each criterion was met.');return {criterion:data.criteria[i],met:r.met,evidence:text(r.evidence,'assessment evidence',10,1500)};});data.assessment={results,assessedAt:at,actorId:actor};if(data.claim&&results.every(r=>r.met)){data.resolvedClaims=[...(data.resolvedClaims||[]),{...data.claim,resolvedAt:at,resolution:'All agreed criteria met',assessment:data.assessment}];delete data.claim;}status=results.every(r=>r.met)?'passed':'refund_due';
+    if(b.draftVersion!==undefined){if(!Number.isSafeInteger(b.draftVersion)||b.draftVersion<0||b.draftVersion!==(data.assessmentDraft?.version||0)||b.reviewed!==true)fail(409,'Review the current assessment draft before finalizing.');if(data.assessmentDraft&&hash(data.assessmentDraft.context||{})!==hash(assessmentContext(p))&&b.contextReviewed!==true)fail(409,'A new claim or assessment changed this draft context. Review it explicitly before finalizing.');}
+    const results=b.results.map((r,i)=>{fields(r,['met','evidence']);if(typeof r.met!=='boolean')fail(400,'Record whether each criterion was met.');return {criterion:data.criteria[i],met:r.met,evidence:text(r.evidence,'assessment evidence',10,1500)};});data.assessment={results,assessedAt:at,actorId:actor};delete data.assessmentDraft;if(data.claim&&results.every(r=>r.met)){data.resolvedClaims=[...(data.resolvedClaims||[]),{...data.claim,resolvedAt:at,resolution:'All agreed criteria met',assessment:data.assessment}];delete data.claim;}status=results.every(r=>r.met)?'passed':'refund_due';
    }else if(action[2]==='claim'){
     if(!['paid','active','passed'].includes(status)||today()>data.assessmentDeadline)fail(409,'Record guarantee claims while the pilot guarantee is open.');data.claim={reference:reference(),notes:text(b.notes,'claim and unmet criteria',10,2000),recordedAt:at};status='claim_open';
    }else if(action[2]==='refund'){

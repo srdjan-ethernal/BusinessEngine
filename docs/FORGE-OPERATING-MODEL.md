@@ -61,6 +61,8 @@ An unpaid draft/offer can be closed without a sale, with a reason. Its quote and
 
 Each pilot has an **Open pilot dossier** action for its frozen agreement, saved history and recorded results. Download a PDF progress/outcome snapshot or a private internal JSON export. Later model edits do not rewrite that agreement; no missing measurement or historical event is invented. See [pilot dossier and download behavior](PILOT-DOSSIER.md).
 
+Pilot criterion assessments can be [saved as partial drafts and resumed later](PILOT-ASSESSMENT-DRAFTS.md). Drafts remain separate from completed measurements and financial obligations. Finalization requires complete evidence after the agreed delivery duration; changed claim context and concurrent saved work receive explicit review before use.
+
 There is **no payment, refund or partner-transfer processor** in this delivery. There is no card charge, automatic bank reconciliation, automatic subscription activation/renewal or real model training. Existing approved Resend delivery remains the external email mechanism. Tax calculation is not performed; gross prices are entered contract amounts. All final offers and terms retain their review steps.
 
 ## Financial interpretation
