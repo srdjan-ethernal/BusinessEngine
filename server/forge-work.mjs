@@ -1,0 +1,26 @@
+// These are projections of the commercial ledger, never a second task ledger.
+// Resolving an item in Operating model removes it from the next read.
+export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer'];
+export function appendForgeWork({use,scope,cols,parts}){
+ const data=path=>`json_extract(p.data_json,'$.${path}')`;
+ const company=`COALESCE(${data('buyerCompany')},'B2B buyer')`;
+ const push=(kind,title,detail,due,where,priority='2')=>{
+  if(!use(kind))return;
+  const scoped=scope('p');
+  parts.push(`SELECT ${cols(`'${kind}:'||p.id`,'p.business_id','p.id',kind,title,detail,due,"''","''","''","''",priority)} FROM forge_pilots p WHERE ${scoped} AND ${where}`);
+ };
+ push('pilot_delivery',`CASE p.status WHEN 'draft' THEN 'Prepare paid-pilot offer: ' WHEN 'offered' THEN 'Review unpaid pilot offer: ' WHEN 'paid' THEN 'Record delivery start: ' ELSE 'Assess pilot criteria: ' END||${company}`,
+  `CASE p.status WHEN 'draft' THEN 'Review the frozen scope and criteria before creating an offer draft.' WHEN 'offered' THEN 'Payment is not recorded. Follow up with the buyer; do not infer payment from an accepted offer.' WHEN 'paid' THEN 'Full payment is recorded. Confirm the agreed start and record actual delivery.' ELSE 'Compare every pre-agreed target with measured evidence; passing is not assumed.' END`,
+  `CASE p.status WHEN 'paid' THEN COALESCE(${data('startOn')},'') WHEN 'active' THEN COALESCE(${data('endsOn')},'') ELSE '' END`,
+  "p.status IN ('draft','offered','paid','active')");
+ push('pilot_guarantee',`CASE p.status WHEN 'claim_open' THEN 'Review guarantee claim: ' WHEN 'refund_due' THEN 'Resolve full-refund obligation: ' ELSE 'Review guarantee closure: ' END||${company}`,
+  `CASE p.status WHEN 'claim_open' THEN 'Open claim requires human review. A claim is not proof of failed criteria; assessment must wait until delivery ends.' WHEN 'refund_due' THEN 'Failed agreed criteria require a full gross-pilot refund. Complete the transfer externally, then record its reference.' ELSE 'Close only after the assessment/claim deadline, with successful criteria and no unresolved claim or refund.' END`,
+  `CASE WHEN p.status='passed' THEN COALESCE(date(${data('assessmentDeadline')},'+1 day'),'') ELSE '' END`,
+  "p.status IN ('claim_open','refund_due','passed')",`CASE WHEN p.status IN ('claim_open','refund_due') THEN 0 ELSE 2 END`);
+ push('referral_payout',`'Review eligible referral payout: '||${company}`,
+  "'50% of the gross pilot price is eligible. Verify the actual external transfer before recording a payout; FORGE sends no money.'","''",
+  `p.status='closed' AND ${data('partner')} IS NOT NULL AND ${data('payment.amountCents')}=${data('grossCents')} AND ${data('refund')} IS NULL AND ${data('claim')} IS NULL AND ${data('commissionPayment')} IS NULL`);
+ push('annual_offer',`'Prepare annual subscription offer: '||${company}`,
+  "'Choose one of the three frozen annual tiers and review the offer with the buyer. A closed pilot does not activate or bill a subscription.'","''",
+  `p.status='closed' AND ${data('refund')} IS NULL AND COALESCE(${data('annualQuoteId')},'')=''`);
+}

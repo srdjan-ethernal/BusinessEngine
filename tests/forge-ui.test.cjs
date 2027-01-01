@@ -6,6 +6,17 @@ function create(f,server,extra={}){return f.ui.create({root:f.node('root'),serve
 test('operating-model view displays all seven rules, escapes submitted text and distinguishes actual evidence from plans',async()=>{
  const f=ui(),d=await data();create(f,{forge:async()=>d}).open();await tick();const html=f.node('root').innerHTML;assert.match(html,/B2B only/);assert.match(html,/Three annual subscription tiers/);assert.match(html,/50% gross pilot/);assert.match(html,/paid-pilot entry enabled/);assert.match(html,/&lt;img/);assert.doesNotMatch(html,/<img src=x/);assert.match(html,/base model; RAG does not imply ownership/);
 });
+
+test('pilot deep links show the exact owned pilot before the long registry and keep it rendered once',async()=>{
+ const f=ui(),d=await data(),v=d.blueprint.data.venture,pilot=(id,company)=>({id,status:'refund_due',data:{buyerCompany:company,buyerName:'Synthetic buyer',buyerEmail:'buyer@example.test',grossCents:100001,assessmentDeadline:'2026-12-05',scope:'Synthetic frozen scope',criteria:v.paidPilot.criteria,annualTiers:v.annualTiers,agreementReference:'Synthetic agreement'},commission:{eligible:false,paid:false}});
+ d.pilots=[pilot('first','Synthetic first company'),pilot('selected','<img src=x onerror=bad>')];
+ create(f,{forge:async()=>d},{initialPilot:'selected'}).open();await tick();const html=f.node('root').innerHTML;
+ assert.match(html,/aria-label="Selected paid pilot"/);assert.ok(html.indexOf('data-forge-pilot="selected"')<html.indexOf('data-forge-editor'));assert.equal(html.split('data-forge-pilot="selected"').length-1,1);assert.match(html,/data-forge-pilot="first"/);assert.match(html,/data-forge-action="refund" data-pilot="selected"/);assert.match(html,/&lt;img src=x/);assert.doesNotMatch(html,/<img src=x/);
+});
+
+test('an unavailable pilot link stays inside the owned project and makes no additional record request',async()=>{
+ const f=ui(),d=await data(),paths=[];create(f,{forge:async(id,path)=>{paths.push([id,path]);return d;}},{initialPilot:'foreign-pilot'}).open();await tick();assert.match(f.node('root').innerHTML,/not available in the current project/);assert.match(f.node('root').innerHTML,/href="#forge\/p"/);assert.deepEqual(paths,[['p','']]);
+});
 test('public demo makes no company request and a closed route ignores a late operating-model response',async()=>{
  const f=ui();let calls=0;create(f,{forge:async()=>{calls++;return data();}},{enabled:false}).open();assert.equal(calls,0);assert.match(f.node('root').innerHTML,/Public demo/);
  let resolve;const c=create(f,{forge:()=>new Promise(r=>resolve=r)});c.open();const before=f.node('root').innerHTML;c.close();resolve(await data());await tick();assert.equal(f.node('root').innerHTML,before);

@@ -61,7 +61,7 @@ for(const [provider,count,documentVersion,agentIds] of [['gemini',1,1],['gemini'
 test('two concurrent projects use separate chosen panels in the same runtime',async()=>{
   const apiKey='mock-concurrent-panel-key',searchApiKey='tvly-mock-concurrent-panel-key',industry='Robotics and automation',region='Europe';
   const http=createGeminiHttpMock({apiKey,searchApiKey,industry,region,year:2026}),client=createGeminiClient({apiKey,fetchImpl:http.fetchImpl,searchClient:createTavilyClient({apiKey:searchApiKey,fetchImpl:http.fetchImpl})}),db=openSqliteDatabase(':memory:');
-  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'gemini',GEMINI_API_KEY:apiKey,TAVILY_API_KEY:searchApiKey},simulation,client,documentVersion:0,now:()=>Date.UTC(2026,11,9,12)}),api=createApi({db,engine:runtime});
+  const runtime=createRuntimeEngine({db,env:{BUSINESS_ENGINE_PMF_PROVIDER:'gemini',GEMINI_API_KEY:apiKey,TAVILY_API_KEY:searchApiKey},simulation,client,documentVersion:0,now:()=>Date.UTC(2026,11,9,12)}),api=createApi({db,engine:runtime,now:()=>Date.UTC(2026,11,9,12)});
   const call=async(path,body)=>{const response=await api.fetch(new Request('https://panels.test'+path,{method:'POST',headers:{Origin:'https://panels.test','Content-Type':'application/json'},body:JSON.stringify(body)}),'owner');assert.ok(response.ok,await response.clone().text());};
   try{
     for(const [id,agentIds] of [['finance-only',['finance']],['technical-and-legal',['technical','legal']]]){
@@ -70,7 +70,7 @@ test('two concurrent projects use separate chosen panels in the same runtime',as
     }
     await api.processDue(undefined,{dispatchLive:true});await api.drainBackground();
     for(const [id,expected] of [['finance-only',['finance']],['technical-and-legal',['technical','legal']]]){
-      const run=await db.prepare('SELECT * FROM pmf_runs WHERE business_id=?').bind(id).first();assert.equal(run.status,'complete');assert.deepEqual(JSON.parse(run.config_json).agentIds,expected);assert.equal(run.requests,17+expected.length);
+      const run=await db.prepare('SELECT * FROM pmf_runs WHERE business_id=?').bind(id).first();assert.equal(run.status,'complete',JSON.stringify({businessId:id,progress:JSON.parse(run.progress_json)}));assert.deepEqual(JSON.parse(run.config_json).agentIds,expected);assert.equal(run.requests,17+expected.length);
       const calls=http.requests.filter(request=>request.kind==='ratings_json'&&request.prompt.brief.name===id);assert.deepEqual(calls.map(request=>request.prompt.agent.id).sort(),[...expected].sort());
       const saved=JSON.parse((await db.prepare('SELECT ratings_json FROM idea_evaluations WHERE business_id=? AND stage=1 AND idea_id=1').bind(id).first()).ratings_json);assert.deepEqual(saved.map(rating=>rating.id).sort(),[...expected].sort());
     }
