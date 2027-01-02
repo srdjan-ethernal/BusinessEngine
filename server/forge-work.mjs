@@ -1,6 +1,6 @@
 // These are projections of the commercial ledger, never a second task ledger.
 // Resolving an item in Operating model removes it from the next read.
-export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment','annual_onboarding','customer_success'];
+export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment','annual_onboarding','customer_success','annual_renewal'];
 export function appendForgeWork({use,scope,cols,parts}){
  const data=path=>`json_extract(p.data_json,'$.${path}')`;
  const company=`COALESCE(${data('buyerCompany')},'B2B buyer')`;
@@ -50,6 +50,16 @@ export function appendForgeWork({use,scope,cols,parts}){
    JOIN sales_workspaces w ON w.id=q.workspace_id AND w.owner_id=p.owner_id AND w.business_id=p.business_id
    JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
    WHERE ${scoped} AND p.status='closed' AND json_type(p.data_json,'$.annualOnboarding.handover')='object' AND COALESCE(json_extract(p.data_json,'$.customerSuccess.paused'),0)=0`);
+ }
+
+ if(use('annual_renewal')){
+  const scoped=scope('p');
+  parts.push(`SELECT ${cols("'annual_renewal:'||p.id",'p.business_id','p.id','annual_renewal',`CASE WHEN json_extract(p.data_json,'$.annualTerm.quoteId')!=q.id THEN 'Review changed annual quote link: ' WHEN json_type(p.data_json,'$.annualTerm')='object' THEN 'Review annual renewal: ' ELSE 'Record annual agreement dates: ' END||${company}`,"'Review the recorded agreement, customer evidence and renewal timing. No automatic renewal, cancellation, service activation or payment is performed.'","CASE WHEN json_extract(p.data_json,'$.annualTerm.quoteId')!=q.id THEN '' ELSE COALESCE(json_extract(p.data_json,'$.annualTerm.renewalReview.nextReviewOn'),json_extract(p.data_json,'$.annualTerm.reviewOn'),'') END","''")}
+   FROM forge_pilots p JOIN sales_quotes q ON q.id=json_extract(p.data_json,'$.annualQuoteId') AND q.opportunity_id=json_extract(p.data_json,'$.annualOpportunityId')
+   JOIN sales_workspaces w ON w.id=q.workspace_id AND w.owner_id=p.owner_id AND w.business_id=p.business_id
+   JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
+   WHERE ${scoped} AND p.status='closed' AND q.status='accepted' AND json_type(p.data_json,'$.annualOnboarding.handover')='object'
+   AND (json_extract(p.data_json,'$.annualTerm.quoteId')!=q.id OR COALESCE(json_extract(p.data_json,'$.annualTerm.renewalReview.decision'),'')!='not_renewing')`);
  }
 
 }

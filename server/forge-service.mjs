@@ -7,6 +7,7 @@ import {renderPilotReportPdf} from './dossier-pdf.mjs';
 import {createAnnualOfferReader,annualOfferTotals} from './annual-offer.mjs';
 import {onboardingItems,onboardingState} from './annual-onboarding.mjs';
 import {CUSTOMER_HEALTH,customerSuccessState} from './customer-success.mjs';
+import {annualTermState} from './annual-term.mjs';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const fields=(v,keys)=>{if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))fail(400,'Unsupported FORGE input fields.');};
 const text=(v,label,min=0,max=1000)=>{if(typeof v!=='string'||v.trim().length<min||v.length>max)fail(400,'Enter a valid '+label+'.');return v.trim();};
@@ -25,10 +26,10 @@ export function createForgeService({db,now=Date.now}){
  const latest=async(owner,id)=>{const r=await one('SELECT * FROM forge_blueprints WHERE owner_id=? AND business_id=? ORDER BY version DESC LIMIT 1',owner,id);return r?{id:r.id,version:r.version,data:JSON.parse(r.data_json),actorId:r.actor_id,savedAt:r.created_at}:null;};
  const pilot=row=>row?{id:row.id,status:row.status,data:JSON.parse(row.data_json),blueprintId:row.blueprint_id,createdAt:row.created_at,updatedAt:row.updated_at}:null;
  const getPilot=async(owner,id,pid)=>{const p=pilot(await one('SELECT * FROM forge_pilots WHERE owner_id=? AND business_id=? AND id=?',owner,id,pid));if(!p)fail(404,'Pilot not found in this project.');return p;};
- async function customerEditor(owner,record,pid,success=false){
+ async function customerEditor(owner,record,pid,mode='onboarding'){
   const revision=Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)||0,p=await getPilot(owner,record.id,pid),annualOffer=await annualOffers.read(owner,record.id,p.data);
   if(Number((await one('SELECT revision FROM forge_projects WHERE owner_id=? AND business_id=?',owner,record.id))?.revision)!==revision||!await annualOffers.unchanged(owner,record.id,annualOffer))fail(409,'The pilot or annual Sales records changed. Reload this customer workspace.');
-  return {revision,today:today(),pilot:{id:p.id,buyerCompany:p.data.buyerCompany},annualOffer,...(success?customerSuccessState(p,annualOffer,!!record.archivedAt):onboardingState(p,annualOffer,!!record.archivedAt))};
+  return {revision,today:today(),pilot:{id:p.id,buyerCompany:p.data.buyerCompany},annualOffer,...(mode==='term'?annualTermState(p,annualOffer,!!record.archivedAt,today()):mode==='success'?customerSuccessState(p,annualOffer,!!record.archivedAt):onboardingState(p,annualOffer,!!record.archivedAt))};
  }
  const assessmentContext=p=>({status:p.status,claimRecordedAt:p.data.claim?.recordedAt||null,assessmentAt:p.data.assessment?.assessedAt||null});
  async function assessmentEditor(owner,record,pid){
@@ -98,7 +99,8 @@ export function createForgeService({db,now=Date.now}){
   const actor=actorId||owner;if(request.method==='GET'){
    if(suffix==='forge'){const out=await snapshot(owner,record);return json({...out,annualTotals:annualOfferTotals(out.pilots)});}
    if(suffix==='forge/export')return json({application:'FORGE',exportedAt:now(),...await snapshot(owner,record),events:await all('SELECT kind,pilot_id AS pilotId,snapshot_json AS snapshotJson,actor_id AS actorId,created_at AS createdAt FROM forge_events WHERE owner_id=? AND business_id=? ORDER BY created_at,request_id',owner,record.id)});
-   const success=/^forge\/pilots\/([a-f0-9-]{36})\/customer-success$/.exec(suffix);if(success)return json(await customerEditor(owner,record,success[1],true));
+   const term=/^forge\/pilots\/([a-f0-9-]{36})\/annual-term$/.exec(suffix);if(term)return json(await customerEditor(owner,record,term[1],'term'));
+   const success=/^forge\/pilots\/([a-f0-9-]{36})\/customer-success$/.exec(suffix);if(success)return json(await customerEditor(owner,record,success[1],'success'));
    const onboarding=/^forge\/pilots\/([a-f0-9-]{36})\/onboarding$/.exec(suffix);if(onboarding)return json(await customerEditor(owner,record,onboarding[1]));
    const assessment=/^forge\/pilots\/([a-f0-9-]{36})\/assessment$/.exec(suffix);if(assessment)return json(await assessmentEditor(owner,record,assessment[1]));
    const dossier=/^forge\/pilots\/([a-f0-9-]{36})\/(dossier|pdf|export)$/.exec(suffix);
@@ -131,6 +133,29 @@ export function createForgeService({db,now=Date.now}){
     const partner=b.partnerId?await one('SELECT id,name,company,email FROM forge_partners WHERE id=? AND owner_id=? AND business_id=? AND active=1',b.partnerId,owner,record.id):null;if(b.partnerId&&!partner)fail(404,'Choose an active referral partner from this project.');
     const id=randomUUID(),data={...terms(blueprint.data.venture,startOn),buyerCompany,buyerName,buyerEmail,candidateId:b.candidateId,partner,agreementReference,modelEvidence:blueprint.data.modelEvidence};
     return {queries:[st(`INSERT INTO forge_pilots(id,owner_id,business_id,blueprint_id,status,data_json,actor_id,created_at,updated_at) SELECT ?,?,?,?,'draft',?,?,?,? WHERE ${guard}`,id,owner,record.id,blueprint.id,JSON.stringify(data),actor,at,at,...args)],result:{pilotId:id},saved:{status:'draft',data}};
+   });
+  }
+  const termAction=/^forge\/pilots\/([a-f0-9-]{36})\/(term-save|renewal-review)$/.exec(suffix);
+  if(termAction){
+   const kind=termAction[2];fields(b,[...base,'expectedSalesRevision','reviewed',...(kind==='term-save'?['startsOn','endsOn','reviewOn','agreementReference','reason']:['reviewedOn','decision','evidence','nextReviewOn'])]);
+   if(!Number.isSafeInteger(b.expectedSalesRevision)||b.expectedSalesRevision<0||b.reviewed!==true)fail(400,'Review the displayed annual agreement and Sales context before saving.');
+   return change(owner,record,b,kind,actor,async(guard,args,at)=>{
+    const p=await getPilot(owner,record.id,termAction[1]),annual=await annualOffers.read(owner,record.id,p.data),state=annualTermState(p,annual,!!record.archivedAt,today());
+    if(!state.canEdit||annual.workspaceRevision!==b.expectedSalesRevision)fail(409,'Record customer handover and reload the accepted annual offer before changing agreement dates or renewal reviews.');
+    const data=structuredClone(p.data),prior=data.annualTerm;
+    if(kind==='term-save'){
+     const startsOn=date(b.startsOn,'agreed annual start'),endsOn=date(b.endsOn,'agreed annual end'),reviewOn=date(b.reviewOn,'renewal review date'),days=(Date.parse(endsOn)-Date.parse(startsOn))/86400000+1;
+     if(![365,366].includes(days)||reviewOn<startsOn||reviewOn>endsOn)fail(400,'Record a 365 or 366 day inclusive annual period and a renewal review date within it.');
+     const reason=prior?text(b.reason,'reason for correcting the recorded term',10,1500):text(b.reason??'','term note',0,1500);
+     data.annualTerm={version:(prior?.version||0)+1,quoteId:annual.quoteId,startsOn,endsOn,reviewOn,agreementReference:text(b.agreementReference,'annual agreement reference',10,1500),reason,recordedAt:at,actorId:actor};
+    }else{
+     if(!prior||state.quoteChanged)fail(409,'Record the annual agreement dates for this exact quote before reviewing renewal.');
+     const reviewedOn=date(b.reviewedOn,'actual renewal discussion date');if(reviewedOn>today()||reviewedOn<prior.startsOn||prior.renewalReview&&reviewedOn<prior.renewalReview.reviewedOn)fail(400,'Record a discussion within or after the annual period, no earlier than the last review and no later than today.');
+     if(!['follow_up','not_renewing'].includes(b.decision))fail(400,'Choose a follow-up discussion or an owner-recorded customer non-renewal decision.');
+     let nextReviewOn='';if(b.decision==='follow_up'){nextReviewOn=date(b.nextReviewOn,'next renewal discussion date');if(nextReviewOn<=reviewedOn)fail(400,'Plan the next discussion after this actual review date.');}else if(b.nextReviewOn!==undefined&&b.nextReviewOn!=='')fail(400,'A recorded non-renewal decision has no next reminder date.');
+     data.annualTerm={...prior,renewalReview:{reviewedOn,decision:b.decision,evidence:text(b.evidence,'customer renewal discussion evidence',10,1500),nextReviewOn,recordedAt:at,actorId:actor}};
+    }
+    return {queries:[st(`UPDATE forge_pilots SET data_json=?,updated_at=? WHERE owner_id=? AND business_id=? AND id=? AND ${guard}`,JSON.stringify(data),at,owner,record.id,p.id,...args)],precondition:{sql:'EXISTS(SELECT 1 FROM sales_workspaces WHERE owner_id=? AND business_id=? AND id=? AND revision=?)',args:[owner,record.id,annual.workspaceId,annual.workspaceRevision]},result:{pilotId:p.id,status:p.status},saved:{status:p.status,data}};
    });
   }
   const successAction=/^forge\/pilots\/([a-f0-9-]{36})\/(success-schedule|success-review|success-pause)$/.exec(suffix);
