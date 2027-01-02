@@ -1,6 +1,6 @@
 // These are projections of the commercial ledger, never a second task ledger.
 // Resolving an item in Operating model removes it from the next read.
-export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment','annual_onboarding','customer_success','annual_renewal'];
+export const forgeWorkKinds=['pilot_delivery','pilot_guarantee','referral_payout','annual_offer','annual_payment','annual_onboarding','customer_success','annual_renewal','renewal_commercial'];
 export function appendForgeWork({use,scope,cols,parts}){
  const data=path=>`json_extract(p.data_json,'$.${path}')`;
  const company=`COALESCE(${data('buyerCompany')},'B2B buyer')`;
@@ -60,6 +60,16 @@ export function appendForgeWork({use,scope,cols,parts}){
    JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
    WHERE ${scoped} AND p.status='closed' AND q.status='accepted' AND json_type(p.data_json,'$.annualOnboarding.handover')='object'
    AND (json_extract(p.data_json,'$.annualTerm.quoteId')!=q.id OR COALESCE(json_extract(p.data_json,'$.annualTerm.renewalReview.decision'),'')!='not_renewing')`);
+ }
+
+ if(use('renewal_commercial')){
+  const scoped=scope('p'),received="COALESCE((SELECT SUM(r.amount_cents) FROM sales_receipts r WHERE r.workspace_id=q.workspace_id AND r.quote_id=q.id AND r.status='recorded'),0)";
+  parts.push(`SELECT DISTINCT ${cols("'renewal_commercial:'||q.id",'p.business_id','q.id','renewal_commercial',"CASE q.status WHEN 'draft' THEN 'Review renewal offer: ' ELSE 'Review renewal payment: ' END||o.company","'Review the exact annual renewal quote in its original Sales workspace. Buyer responses and receipts are owner-recorded; no due date or service renewal is inferred.'","''","''","''",'w.id',"CASE q.status WHEN 'draft' THEN 'quotations' ELSE 'receipts' END")}
+   FROM forge_pilots p JOIN json_each(p.data_json,'$.renewalOffers') ro
+   JOIN sales_quotes q ON q.id=json_extract(ro.value,'$.quoteId') AND q.opportunity_id=json_extract(ro.value,'$.opportunityId')
+   JOIN sales_workspaces w ON w.id=q.workspace_id AND w.owner_id=p.owner_id AND w.business_id=p.business_id
+   JOIN sales_opportunities o ON o.id=q.opportunity_id AND o.workspace_id=w.id AND o.candidate_id=json_extract(p.data_json,'$.candidateId')
+   WHERE ${scoped} AND p.status='closed' AND (q.status='draft' OR (q.status='accepted' AND ${received}<q.total_cents))`);
  }
 
 }
